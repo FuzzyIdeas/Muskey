@@ -387,12 +387,18 @@ final class LibraryPresets: ObservableObject {
 
     // MARK: Playing
 
-    /// A new queue of the preset, as the paths of its songs. It follows the song at the path `after`, when one plays.
-    func queue(of preset: SongPreset, recent: [String], after: String? = nil) -> [String] {
+    /// A new queue of the preset, as the paths of its songs. It follows the song at the path `after`, when one plays. With
+    /// `oneKey`, every song plays in one key, and the keys say nothing about what follows well.
+    func queue(of preset: SongPreset, recent: [String], after: String? = nil, oneKey: Bool = false) -> [String] {
         guard let library, ready else { return [] }
         let matches = PresetMixer.matches(preset, in: library) { FileManager.default.isReadableFile(atPath: $0) }
         var random = SystemRandomNumberGenerator()
-        let queue = PresetMixer.queue(of: matches, song: { path in self.item(path).map { ($0, self.songs[path]?.title ?? "") } },
+        let item = { (path: String) -> SmartShuffle.Item? in
+            var item = self.item(path)
+            if oneKey { item?.key = nil }
+            return item
+        }
+        let queue = PresetMixer.queue(of: matches, song: { path in item(path).map { ($0, self.songs[path]?.title ?? "") } },
                                       seldom: Set(last[preset.id] ?? []).union(recent.prefix(PresetMixer.length)), after: after.flatMap(item), using: &random)
         last[preset.id] = queue
         return queue

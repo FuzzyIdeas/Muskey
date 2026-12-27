@@ -2334,7 +2334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let key = self.knownKey(for: name)?.key
                     let sound = LibraryPresets.shared.item(song.url.path)
                     return SmartShuffle.Item(id: song.url.path, artist: song.artist ?? album.artist, album: album.title,
-                                             key: key.map { ($0.pitchClass, $0.minor) } ?? sound?.key,
+                                             key: self.keptKey != nil ? nil : key.map { ($0.pitchClass, $0.minor) } ?? sound?.key,
                                              bpm: self.keyCache.bpm(for: name).map { $0 * self.bpmScale(of: name) } ?? sound?.bpm, sound: sound?.sound)
                 }
                 log("albums: shuffling an album of \(album.songs.count) songs")
@@ -5154,7 +5154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let presets = LibraryPresets.shared
         guard let preset = presets.list[id], preset.removed != true else { return "That preset was deleted" }
         guard model.mic == nil, model.saving == nil else { return "Muskey is recording" }
-        let songs = presets.queue(of: preset, recent: RecentSongs.load().map(\.url.path), after: after)
+        let songs = presets.queue(of: preset, recent: RecentSongs.load().map(\.url.path), after: after, oneKey: keptKey != nil)
         guard !songs.isEmpty else { return presets.library == nil ? "Analyze the library first" : "No songs match" }
         log("presets: playing \(songs.count) songs of a preset")
         open(songs.map { URL(fileURLWithPath: $0) }, follows: false)
@@ -7190,7 +7190,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 (artist, from) = (item.artist ?? "", item.album ?? "")
             }
             let sound = MainActor.assumeIsolated { LibraryPresets.shared.item(path(item.url)) }
-            return SmartShuffle.Item(id: item.id.uuidString, artist: artist, album: from, key: key.map { ($0.pitchClass, $0.minor) } ?? sound?.key,
+            // Keep key brings every song to one key.
+            return SmartShuffle.Item(id: item.id.uuidString, artist: artist, album: from,
+                                     key: keptKey != nil ? nil : key.map { ($0.pitchClass, $0.minor) } ?? sound?.key,
                                      bpm: bpm ?? sound?.bpm, sound: sound?.sound)
         }
         let order = SmartShuffle.order(items, first: current.uuidString, recent: recent).compactMap(UUID.init(uuidString:))

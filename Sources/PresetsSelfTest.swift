@@ -111,7 +111,8 @@ enum PresetsSelfTest {
         }
         // The last song isn't measured.
         let measured = albums.flatMap(\.songs).enumerated().dropLast().map { i, song in
-            WebLibrary.Measured(path: song.url.path, hash: nil, title: song.title, artist: song.artist ?? "", album: "Album", duration: 200, sound: sounds[i].sound.text, bpm: sounds[i].bpm)
+            WebLibrary.Measured(path: song.url.path, hash: nil, title: song.title, artist: song.artist ?? "", album: "Album", duration: 200, sound: sounds[i].sound.text, bpm: sounds[i].bpm,
+                                key: ["Am", "F#m", "Eb", "C"][i % 4])
         }
         let presets = LibraryPresets(defaults: defaults)
         report(!presets.ready && presets.newestFirst.isEmpty, "presets          no presets before the library is analyzed")
@@ -120,6 +121,9 @@ enum PresetsSelfTest {
         let matched = presets.library.map { library in SongPreset.starters.flatMap { PresetMixer.matches($0, in: library) } } ?? []
         report(hidden.count == 20 && presets.library?.count == 380 && !matched.isEmpty && hidden.isDisjoint(with: matched),
                "presets          the songs of hidden albums and hidden Singles are never picked")
+        let keyed = (0 ..< 4).map { presets.item(albums[0].songs[$0].url.path)?.key }
+        report(keyed.map { $0?.tonic } == [9, 6, 3, 0] && keyed.map { $0?.minor } == [true, true, false, false],
+               "presets          the keys in the songs' tags count in the order of a queue")
         let unlisted = albums[2].songs[0].url.path
         report(presets.example(unlisted) != nil && presets.item(unlisted)?.sound?.direction.count == SoundHeads.size,
                "presets          a song of a hidden album can still be an example, and its album is shuffled by how it sounds")

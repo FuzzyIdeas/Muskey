@@ -278,11 +278,11 @@ enum PresetMixer {
         return SmartShuffle.queue(of: songs.map(\.item), choice, after: after, using: &random)
     }
 
-    /// The most songs by one artist in a queue: two, or more when the matches are by so few artists that two queues in a row
-    /// would play the same songs.
+    /// The most songs by one artist in a queue: two, or three when the matches are by so few artists that two queues in a row
+    /// would play mostly the same songs.
     private static func mostByOne(_ matches: [String], names: (String) -> Names?) -> Int {
         let counts = Dictionary(grouping: matches.compactMap { names($0)?.artist.lowercased() }) { $0 }.values.map(\.count)
-        return (2 ..< 6).first { most in counts.reduce(0) { $0 + min($1, most) } >= length * 5 / 3 } ?? 6
+        return counts.reduce(0) { $0 + min($1, 2) } >= length * 5 / 3 ? 2 : 3
     }
 
     /// How much less often the last match is drawn than the best one, as the power of e, and how often a song of the last

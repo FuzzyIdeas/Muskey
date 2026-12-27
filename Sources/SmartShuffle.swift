@@ -401,7 +401,7 @@ enum SmartShuffle {
             }
             return (keys, tempo, artist)
         }
-        // Unoptimised code takes thirty times as long.
+        // Debug builds run fewer shuffles, since unoptimised code takes thirty times as long.
         #if DEBUG
             let runs = 40
         #else
