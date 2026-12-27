@@ -140,6 +140,8 @@ actor WebLibrary {
         var sound: String?
         /// The content whose listen measured nothing, such as a jingle or silence, so it isn't tried again.
         var soundFailed: String?
+        /// The same for a file whose instruments the separation model couldn't hear.
+        var stemsFailed: String?
         /// What the tags were read for, which `current` raises when a new tag is read: a file read before is read
         /// again in the background, and its old tags serve until then.
         var version: Int?
@@ -346,8 +348,9 @@ actor WebLibrary {
             kept.melodyLow = old.melodyLow
             kept.melodyHigh = old.melodyHigh
             kept.melodyFrom = old.melodyFrom
-            kept.sound = tags.sound ?? old.sound
+            kept.sound = SongSound.fuller(tags.sound, old.sound)
             kept.soundFailed = old.soundFailed
+            kept.stemsFailed = old.stemsFailed
         } else if let old = self.tags[url.path], old.duration > 0, abs(old.duration - tags.duration) < 0.02 {
             // The same audio with tags that another Mac or the iPhone wrote, which a sync brought. What the listens found
             // stays, and what the new tags say about the key and the tempo counts first.
@@ -361,7 +364,7 @@ actor WebLibrary {
             kept.melodyLow = old.melodyLow
             kept.melodyHigh = old.melodyHigh
             kept.melodyFrom = old.melodyFrom
-            kept.sound = tags.sound ?? old.sound
+            kept.sound = SongSound.fuller(tags.sound, old.sound)
         }
         self.tags[url.path] = kept
         dirty = true
@@ -576,36 +579,55 @@ actor WebLibrary {
 
     // MARK: How songs sound
 
-    /// The songs of the folders that no listen measured yet, in the order of the folders, and how many there are to measure
-    /// in all. A song shorter than a jingle, or whose listen measured nothing, counts in neither.
-    func unmeasured(_ index: FolderIndex) async -> (left: [URL], total: Int) {
+    /// The songs of the folders that no listen measured yet, in the order of the folders, the measured ones whose instruments
+    /// the separation model hasn't heard while it is installed (`partial`), and how many there are to measure in all. A song
+    /// shorter than a jingle, or whose listen measured nothing, counts in none of them.
+    func unmeasured(_ index: FolderIndex) async -> (left: [URL], partial: [URL], total: Int) {
         load()
-        var left: [URL] = [], total = 0
+        var left: [URL] = [], partial: [URL] = [], total = 0
+        let hears = StemSampler.installed
         for song in index.songs {
             let path = song.url.path
             if tags[path] == nil, let read = await Self.read(song.url) { keep(read, for: song.url) }
             guard let tag = tags[path], tag.duration >= SongListener.shortest, tag.soundFailed == nil || tag.soundFailed != tag.hash else { continue }
             total += 1
-            if tag.sound == nil { left.append(song.url) }
+            if tag.sound == nil {
+                left.append(song.url)
+            } else if hears, tag.stemsFailed == nil || tag.stemsFailed != tag.hash, !SongSound.hasStems(tag.sound ?? "") {
+                partial.append(song.url)
+            }
         }
-        return (left, total)
+        return (left, partial, total)
     }
 
     /// Listens to a song and keeps how it sounds, with its key, tempo and loudness when they aren't known either: in the
     /// file's tags in one write, or here when the tags aren't written. False when the listen measured nothing, and nil
     /// when it should be tried again later. Without `writes`, the measures stay here, for a song whose file another Mac
-    /// writes.
-    func measure(_ url: URL, writes: Bool = true, known: @Sendable ([[String?]]) async -> [KnownSong?]) async -> Bool? {
+    /// writes. With `instruments`, the separation model hears how much of the song each instrument has, also for a song that
+    /// has every other measure.
+    func measure(_ url: URL, writes: Bool = true, instruments: InstrumentEar? = nil, known: @Sendable ([[String?]]) async -> [KnownSong?]) async -> Bool? {
         let path = url.path
         guard let read = await Self.read(url) else { return nil }
         // Another device may have measured the song since the list was made.
-        if read.sound != nil {
+        let before = SongSound(text: read.sound)
+        if let before, before.stems != nil || instruments == nil {
             keep(read, for: url)
             return true
         }
-        let heard: (sound: SongSound, peak: Double)
+        var heard: (sound: SongSound, peak: Double?), deaf = false
         do {
-            heard = try await Task.detached(priority: .utility) { try SongListener.listen(to: url) }.value
+            if let before { heard = (before, nil) } else {
+                let new = try await Task.detached(priority: .utility) { try SongListener.listen(to: url) }.value
+                heard = (new.sound, new.peak)
+            }
+            if let instruments {
+                do {
+                    heard.sound.keep(stems: try await instruments.amounts(of: url))
+                } catch let failure as StemSampler.Failure {
+                    log.notice("library: the instruments of a song weren't heard (\(String(describing: failure), privacy: .public))")
+                    deaf = true
+                }
+            }
         } catch {
             log.notice("library: a song wasn't measured (\(String(describing: error), privacy: .public))")
             switch error {
@@ -621,6 +643,12 @@ actor WebLibrary {
         guard !Task.isCancelled else { return nil }
         // A file that changed while the listen ran is a new download or another edit: it waits for the next round.
         guard ContentHash.of(url) == read.hash else { return nil }
+        if before != nil, deaf {
+            if tags[path]?.hash != read.hash { keep(read, for: url) }
+            tags[path]?.stemsFailed = read.hash
+            dirty = true
+            return true
+        }
         if writes, Self.savesAnalysis {
             let values = AnalysisTags.Values(key: found.key.flatMap(AnalysisTags.parseKey).map(AnalysisTags.keyText), bpm: found.bpm,
                                              loudness: heard.sound.loudness, peak: heard.peak, sound: heard.sound)
@@ -628,11 +656,13 @@ actor WebLibrary {
             // counts as unmeasured right after it was measured.
             justMeasured.insert(path)
             if await AnalysisTags.write(values, to: url), let new = await Self.read(url), new.sound != nil {
-                if tags[path]?.hash != new.hash { keep(new, for: url) }
+                if tags[path]?.hash != new.hash || tags[path]?.sound != new.sound { keep(new, for: url) }
+                if deaf { tags[path]?.stemsFailed = new.hash }
                 return true
             }
         }
         if tags[path]?.hash != read.hash { keep(read, for: url) }
+        if deaf { tags[path]?.stemsFailed = read.hash }
         tags[path]?.sound = heard.sound.text
         if read.loudness == nil {
             tags[path]?.loudness = heard.sound.loudness
@@ -812,7 +842,7 @@ actor WebLibrary {
                 new.melodyLow = old.melodyLow
                 new.melodyHigh = old.melodyHigh
                 new.melodyFrom = old.melodyFrom.map { stems[$0] ?? $0 }
-                new.sound = new.sound ?? old.sound
+                new.sound = SongSound.fuller(new.sound, old.sound)
             }
             // Analyze writes only measures, one song after the other, and the covers in memory stay.
             coversChange = coversChange || change.from != change.to.path || old == nil || old?.artist != new.artist || old?.album != new.album

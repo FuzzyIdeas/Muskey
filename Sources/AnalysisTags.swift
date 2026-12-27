@@ -115,8 +115,11 @@ enum AnalysisTags {
             change.trackGain = ReplayGain.gainText(ReplayGain.gain(forLoudness: loudness))
             if tags.trackPeak == nil, let peak = values.peak, peak > 0 { change.trackPeak = ReplayGain.peakText(peak) }
         }
-        // Measures of an older version are replaced.
-        if let sound = values.sound, SongSound(text: tags.sound) == nil { change.sound = sound.text }
+        // Measures of an older version are replaced, and so are ones without the instruments.
+        if let sound = values.sound {
+            let written = SongSound(text: tags.sound)
+            if written == nil || written?.stems == nil && sound.stems != nil { change.sound = sound.text }
+        }
         return change.isEmpty ? nil : change
     }
 

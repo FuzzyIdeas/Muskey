@@ -420,8 +420,11 @@ func stemFill(_ level: Float) -> CGFloat {
     return CGFloat(min(1, max(0, (20 * log10(Double(level)) + 48) / 42)))
 }
 
-private struct StemHalo: View {
+struct StemHalo: View {
     let stem: Stem
+    /// The name, symbol and tooltip of an instrument that is no stem of a song, such as one of a preset. Its volume only
+    /// takes the place of the name while it changes.
+    var look: (title: String, symbol: String, help: String)?
     let key: Int
     let on: Bool
     /// How loud the stem plays, from 0 to 1, while the stems are separated.
@@ -449,17 +452,20 @@ private struct StemHalo: View {
     private var side: CGFloat { (crowded ? 28 : compact ? 32 : 40) * (expanded ? 1 : 0.8) }
 
     /// A volume other than 100% shows as a ring around the circle, and the halo of the level moves out past it.
-    private var ringShown: Bool { volume != 1 || adjusting }
+    private var ringShown: Bool { volume != 1 || adjusting || look != nil }
     /// Seven stems on the card leave no room for the halo past the ring, so the ring sits inside the halo's reach.
     private var ringInset: CGFloat { crowded ? -2.5 : -4.5 }
 
     var body: some View {
         Button { action(NSEvent.modifierFlags.contains(.option)) } label: {
-            VStack(spacing: compact ? 5 : 6) {
+            VStack(spacing: look != nil ? 10 : compact ? 5 : 6) {
                 ZStack {
-                    Circle()
-                        .stroke(stem.color(scheme, opacity: on ? 0.25 + 0.5 * level : 0), lineWidth: 2)
-                        .padding((crowded ? -2 - 3 * level : -3 - 5 * level) + (ringShown && !crowded ? ringInset - 1 : 0))
+                    // An instrument of a preset plays nothing, so it has no level to show.
+                    if look == nil {
+                        Circle()
+                            .stroke(stem.color(scheme, opacity: on ? 0.25 + 0.5 * level : 0), lineWidth: 2)
+                            .padding((crowded ? -2 - 3 * level : -3 - 5 * level) + (ringShown && !crowded ? ringInset - 1 : 0))
+                    }
                     if ringShown {
                         VolumeRing(volume: volume, color: on ? stem.ring(volume: volume, scheme, opacity: 0.95) : Color.oklch(scheme == .dark ? 0.68 : 0.6, 0.2, 25, opacity: 0.45),
                                    track: palette.ink.opacity(0.12), tick: palette.ink.opacity(0.4), width: crowded ? 2 : 2.5)
@@ -481,7 +487,7 @@ private struct StemHalo: View {
                                 Circle().strokeBorder(red(0.2), lineWidth: 2)
                             }
                         }
-                    Image(systemName: solo ? "headphones" : stem.symbol)
+                    Image(systemName: solo ? "headphones" : look?.symbol ?? stem.symbol)
                         .font(.system(size: (crowded ? 11 : compact ? 12 : 15) * (expanded ? 1 : 0.85), weight: .semibold))
                         .offset(y: lift)
                         .foregroundStyle(on ? stem.ink(scheme) : solo ? palette.ink : palette.muted.opacity(0.45))
@@ -496,7 +502,7 @@ private struct StemHalo: View {
                             .transition(.opacity)
                     }
                 }
-                Text(adjusting || volume != 1 ? "\(Int((volume * 100).rounded()))%" : stem.short)
+                Text(adjusting || volume != 1 && look == nil ? "\(Int((volume * 100).rounded()))%" : look?.title ?? stem.short)
                     .contentTransition(.numericText(value: volume))
                     .monospacedDigit()
                     .font(.system(size: crowded ? 10 : compact ? 10.5 : 12, weight: .semibold, design: .rounded))
@@ -514,7 +520,7 @@ private struct StemHalo: View {
             if !inside { scrolled = false }
         }
         .onChange(of: adjusting) { if adjusting { scrolled = true } }
-        .help(adjusting || scrolled ? "" : key == 0
+        .help(adjusting || scrolled ? "" : look != nil ? look!.help : key == 0
             ? "\(on ? "Mute" : "Play") the \(stem.name.lowercased()) · Play only the \(stem.name.lowercased()) (⌥-click)" + (volume != 1 || !on ? " · Play at 100% (double-click)" : "")
             : "\(on ? "Mute" : "Play") the \(stem.name.lowercased()) (\(key)) · Play only the \(stem.name.lowercased()) (hold \(key) or ⌥-click)"
             + (volume != 1 || !on ? " · Play at 100% (double-click or press \(key) twice)" : ""))
@@ -577,7 +583,7 @@ private struct StemKeyBadge: View {
 
 /// A small capsule button in the header of the stems, for Play all: the capsule darkens and the text turns to ink
 /// under the pointer, and dims while pressed.
-private struct PillButtonStyle: ButtonStyle {
+struct PillButtonStyle: ButtonStyle {
     let palette: Palette
 
     func makeBody(configuration: Configuration) -> some View {

@@ -5,7 +5,13 @@ import Foundation
 /// place from 0 to 1 among the measured songs, so 0.9 for energy is a song with more energy than nine in ten. Measures of
 /// different songs only mean something next to each other.
 enum SongTrait: String, CaseIterable, Codable, Sendable {
-    case energy, happiness, danceability, tempo, pace, acoustic, vocals, rap, electricGuitar, acousticGuitar, piano, synthesizer, strings, brass, drums
+    case energy, happiness, danceability, tempo, pace, acoustic, vocals, rap, electricGuitar, acousticGuitar, piano, synthesizer, strings
+    /// Saxophones, trumpets, flutes and the like. The presets that were saved before the flutes counted name it so.
+    case winds = "brass"
+    case drums, bass
+
+    /// The traits that are an amount of an instrument or of a voice, in the order that a preset shows them.
+    static let instruments: [SongTrait] = [.vocals, .rap, .drums, .bass, .piano, .acousticGuitar, .electricGuitar, .synthesizer, .strings, .winds]
 
     var name: String {
         switch self {
@@ -22,24 +28,65 @@ enum SongTrait: String, CaseIterable, Codable, Sendable {
         case .piano: String(localized: "Piano")
         case .synthesizer: String(localized: "Synthesizer")
         case .strings: String(localized: "Strings")
-        case .brass: String(localized: "Brass")
+        case .winds: String(localized: "Winds")
         case .drums: String(localized: "Drums")
+        case .bass: String(localized: "Bass")
         }
     }
 }
 
-/// The numbers that read a fingerprint: how happy a song with it sounds to people, and the direction that songs are
-/// compared by. Both were fitted to the songs and ratings of DEAM (Aljanaki, Yang and Soleymani, CC BY-NC 4.0), never to
-/// a streaming service's values.
+/// The circle of an instrument on a preset's screen, which has the look of the instrument's circle in the player.
+extension SongTrait {
+    var stem: Stem {
+        switch self {
+        case .drums: .drums
+        case .bass: .bass
+        case .piano: .piano
+        case .acousticGuitar: .acousticGuitar
+        case .electricGuitar: .electricGuitar
+        case .synthesizer: .keys
+        case .strings: .strings
+        case .winds: .winds
+        default: .vocals
+        }
+    }
+
+    /// The name under the circle, where a guitar's symbol already says which instrument it is.
+    var short: String {
+        switch self {
+        case .acousticGuitar: String(localized: "Acoustic")
+        case .electricGuitar: String(localized: "Electric")
+        case .synthesizer: String(localized: "Synth")
+        default: name
+        }
+    }
+
+    /// Rap shares the colour of the vocals, so it has a symbol of its own.
+    var symbol: String { self == .rap ? "quote.bubble.fill" : stem.symbol }
+}
+
+/// The numbers that read a fingerprint: how happy a song with it sounds to people, the direction that songs are compared by,
+/// and how much of each instrument a song has. The first two were fitted to the songs and ratings of DEAM (Aljanaki, Yang and
+/// Soleymani, CC BY-NC 4.0), never to a streaming service's values. The instruments were fitted to what the separation model
+/// finds in songs, so that a song gets its amounts from the measures in its tags, without being separated.
 struct SoundHeads: Sendable {
     static let size = 64
     static let shared: SoundHeads? = Bundle.main.url(forResource: "SongSoundHeads", withExtension: "bin").flatMap(SoundHeads.init(url:))
 
     private let mean: [Float], deviation: [Float], happiness: [Float], axes: [Float], offsets: [Float]
+    /// For the fingerprint, the levels of the sounds and the five other measures, in that order: their means and deviations,
+    /// and a row of weights with an offset for each amount (`Amount`).
+    private let soundMean: [Float], soundDeviation: [Float], amountWeights: [Float], amountOffsets: [Float]
+
+    /// What the separation model tells apart in a song.
+    enum Amount: Int, CaseIterable { case bass, drums, other, vocals, guitar, piano, winds }
+
+    private static let measures = SongSound.size + SongSound.labels.count + 5
 
     init?(url: URL) {
         let n = SongSound.size
-        guard let data = try? Data(contentsOf: url), data.count == (2 * n + 2 * (n + 1) + Self.size * n + Self.size) * 4 else { return nil }
+        guard let data = try? Data(contentsOf: url), data.count == (2 * n + 2 * (n + 1) + Self.size * n + Self.size + Self.measures * (2 + Amount.allCases.count) + Amount.allCases.count) * 4
+        else { return nil }
         let numbers = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
         var at = 0
         func take(_ count: Int) -> [Float] {
@@ -52,6 +99,47 @@ struct SoundHeads: Sendable {
         _ = take(n + 1)
         axes = take(Self.size * n)
         offsets = take(Self.size)
+        soundMean = take(Self.measures)
+        soundDeviation = take(Self.measures)
+        amountWeights = take(Self.measures * Amount.allCases.count)
+        amountOffsets = take(Amount.allCases.count)
+    }
+
+    /// How much of the song each instrument has, in the order of `SongTrait.instruments`: 0 for a song without it, and 1 for an
+    /// instrument that plays from the start to the end as loud as the whole song.
+    func amounts(_ sound: SongSound) -> [Float] {
+        if let stems = sound.stems { return Self.amounts(stems.map { Float($0) / 255 }, sound) }
+        let numbers = [sound.danceability, sound.onsets, sound.brightness, sound.loudness, sound.range].map(Float.init)
+        let x = vDSP.clip(vDSP.divide(vDSP.subtract(sound.features + SongSound.labels.map { Float(sound.level($0)) } + numbers, soundMean), soundDeviation), to: -6 ... 6)
+        var found = [Float](repeating: 0, count: Amount.allCases.count)
+        vDSP_mmul(amountWeights, 1, x, 1, &found, 1, vDSP_Length(found.count), 1, vDSP_Length(Self.measures))
+        found = vDSP.clip(vDSP.add(found, amountOffsets), to: 0 ... 1)
+        return Self.amounts(found, sound)
+    }
+
+    /// The amounts of the instruments that the separation model doesn't tell apart, such as the acoustic and the electric
+    /// guitar, share the amount of their stem by how sure the sound classifier is of each.
+    static func amounts(_ found: [Float], _ sound: SongSound) -> [Float] {
+        func most(_ labels: String...) -> Double { labels.map(sound.confidence).max() ?? 0 }
+        func share(_ part: Double, of whole: Double) -> Float { Float(part / max(whole, 1e-6)) }
+        func amount(_ part: Amount) -> Float { found[part.rawValue] }
+        let acoustic = most("acoustic_guitar", "ukulele", "banjo", "mandolin"), electric = most("electric_guitar", "steel_guitar_slide_guitar")
+        let spoken = most("rapping", "speech"), sung = most("singing", "choir_singing", "humming")
+        let synthesizer = most("synthesizer", "electronic_organ", "theremin"), strings = most("bowed_string_instrument", "violin_fiddle", "cello", "orchestra")
+        return SongTrait.instruments.map { instrument in
+            switch instrument {
+            case .rap: amount(.vocals) * share(spoken, of: spoken + sung)
+            case .drums: amount(.drums)
+            case .bass: amount(.bass)
+            case .piano: amount(.piano)
+            case .acousticGuitar: amount(.guitar) * share(acoustic, of: acoustic + electric)
+            case .electricGuitar: amount(.guitar) * share(electric, of: acoustic + electric)
+            case .synthesizer: amount(.other) * share(synthesizer, of: synthesizer + strings)
+            case .strings: amount(.other) * share(strings, of: synthesizer + strings)
+            case .winds: amount(.winds)
+            default: amount(.vocals)
+            }
+        }
     }
 
     /// How happy the song sounds, about 1 to 9, and its direction, of length 1.
@@ -80,6 +168,8 @@ struct SoundLibrary: Sendable {
     let index: [String: Int]
     /// The places of the songs in each trait, in the order of `SongTrait.allCases`.
     private let places: [[Float]]
+    /// How much of each instrument the songs have, in the order of `SongTrait.instruments`.
+    private let amounts: [[Float]]
     /// The directions of the songs one after the other, of length 1 each.
     private let directions: [Float]
     private let ruler: Ruler
@@ -94,9 +184,11 @@ struct SoundLibrary: Sendable {
         index = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let read = songs.map { heads.read($0.sound) }
         directions = read.flatMap(\.direction)
-        let ruler = Ruler(songs, happiness: read.map(\.happiness))
+        let amounts = songs.map { heads.amounts($0.sound) }
+        self.amounts = SongTrait.instruments.indices.map { i in amounts.map { $0[i] } }
+        let ruler = Ruler(songs, happiness: read.map(\.happiness), amounts: amounts)
         self.ruler = ruler
-        let rows = zip(songs, read).map { ruler.places(of: $0.sound, bpm: $0.bpm, happiness: $1.happiness) }
+        let rows = songs.indices.map { ruler.places(of: songs[$0].sound, bpm: songs[$0].bpm, happiness: read[$0].happiness, amounts: amounts[$0]) }
         places = SongTrait.allCases.indices.map { t in rows.map { Float($0[t]) } }
     }
 
@@ -109,24 +201,28 @@ struct SoundLibrary: Sendable {
     }
 
     /// What a song is like next to the others of the library: its place in every trait, in the order of
-    /// `SongTrait.allCases`, and its direction.
+    /// `SongTrait.allCases`, its direction, and how much of each instrument it has, in the order of `SongTrait.instruments`.
     struct Heard: Sendable {
         var places: [Double]
         var direction: [Float]
+        var amounts: [Float] = []
     }
 
     func heard(_ id: String) -> Heard? {
         guard let i = index[id], let direction = direction(of: id) else { return nil }
-        return Heard(places: places.map { Double($0[i]) }, direction: direction)
+        return Heard(places: places.map { Double($0[i]) }, direction: direction, amounts: amounts.map { $0[i] })
     }
 
     /// The places and the direction of a song that may not be in the library, such as an example that was deleted since.
     func read(_ sound: SongSound, bpm: Double?) -> Heard {
-        let found = heads.read(sound)
-        return Heard(places: ruler.places(of: sound, bpm: bpm, happiness: found.happiness), direction: found.direction)
+        let found = heads.read(sound), amounts = heads.amounts(sound)
+        return Heard(places: ruler.places(of: sound, bpm: bpm, happiness: found.happiness, amounts: amounts), direction: found.direction, amounts: amounts)
     }
 
     func places(of trait: SongTrait) -> [Float] { places[SongTrait.allCases.firstIndex(of: trait)!] }
+
+    /// How much of an instrument every song has, from 0 to 1. Nil for a trait that is no instrument.
+    func amounts(of trait: SongTrait) -> [Float]? { SongTrait.instruments.firstIndex(of: trait).map { amounts[$0] } }
 
     /// How alike every song sounds to `direction`, from -1 to 1.
     func likeness(to direction: [Float]) -> [Float] {
@@ -163,7 +259,7 @@ struct SoundLibrary: Sendable {
         private var playedValues: [Double] = [], beatValues: [Double] = [], loudness: [Double] = []
         private var sorted: [[Double]] = []
 
-        init(_ songs: [Song], happiness: [Double]) {
+        init(_ songs: [Song], happiness: [Double], amounts: [[Float]]) {
             played = Group(["acoustic_guitar", "guitar_strum", "plucked_string_instrument", "piano", "bowed_string_instrument", "violin_fiddle", "cello",
                             "double_bass", "harp"], songs)
             beats = Group(["drum_kit", "bass_drum", "snare_drum", "hi_hat", "synthesizer", "disc_scratching", "rapping", "electronic_organ",
@@ -171,18 +267,16 @@ struct SoundLibrary: Sendable {
             playedValues = songs.map { [played] in played.value($0.sound) }.sorted()
             beatValues = songs.map { [beats] in beats.value($0.sound) }.sorted()
             loudness = songs.map(\.sound.loudness).sorted()
-            let rows = zip(songs, happiness).map { values(of: $0.sound, bpm: $0.bpm, happiness: $1) }
+            let rows = songs.indices.map { values(of: songs[$0].sound, bpm: songs[$0].bpm, happiness: happiness[$0], amounts: amounts[$0]) }
             sorted = SongTrait.allCases.indices.map { t in rows.compactMap { $0[t] }.sorted() }
         }
 
-        func places(of sound: SongSound, bpm: Double?, happiness: Double) -> [Double] {
+        func places(of sound: SongSound, bpm: Double?, happiness: Double, amounts: [Float]) -> [Double] {
             // A song without a tempo stands in the middle, where the tempo counts neither for it nor against it.
-            zip(values(of: sound, bpm: bpm, happiness: happiness), sorted).map { value, all in value.map { Self.place($0, in: all) } ?? 0.5 }
+            zip(values(of: sound, bpm: bpm, happiness: happiness, amounts: amounts), sorted).map { value, all in value.map { Self.place($0, in: all) } ?? 0.5 }
         }
 
-        private func values(of sound: SongSound, bpm: Double?, happiness: Double) -> [Double?] {
-            func most(_ labels: String...) -> Double { labels.map(sound.level).max() ?? 0 }
-            func mean(_ labels: String...) -> Double { labels.map(sound.level).reduce(0, +) / Double(labels.count) }
+        private func values(of sound: SongSound, bpm: Double?, happiness: Double, amounts: [Float]) -> [Double?] {
             func share(_ value: Double) -> Double { min(max(value, 0), 1) }
             return SongTrait.allCases.map { trait in
                 switch trait {
@@ -193,15 +287,7 @@ struct SoundLibrary: Sendable {
                 case .pace: sound.onsets
                 case .acoustic: 0.4 * Self.place(played.value(sound), in: playedValues) + 0.4 * (1 - Self.place(beats.value(sound), in: beatValues))
                     + 0.2 * (1 - Self.place(sound.loudness, in: loudness))
-                case .vocals: most("singing", "rapping", "choir_singing")
-                case .rap: sound.level("rapping")
-                case .electricGuitar: sound.level("electric_guitar")
-                case .acousticGuitar: mean("acoustic_guitar", "guitar_strum")
-                case .piano: most("piano", "electric_piano")
-                case .synthesizer: sound.level("synthesizer")
-                case .strings: most("bowed_string_instrument", "violin_fiddle", "cello")
-                case .brass: most("brass_instrument", "trumpet", "saxophone")
-                case .drums: mean("drum_kit", "snare_drum", "bass_drum")
+                default: SongTrait.instruments.firstIndex(of: trait).map { Double(amounts[$0]) }
                 }
             }
         }

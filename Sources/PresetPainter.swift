@@ -14,7 +14,7 @@ enum PresetPainter {
     }
 
     /// What a preset says about its music. One of Muskey's that takes sad and happy songs alike says nothing about the mood.
-    static func known(_ preset: SongPreset) -> Set<SongTrait> { Set(preset.examples.isEmpty ? Array(preset.ranges.keys) : SongTrait.allCases) }
+    static func known(_ preset: SongPreset) -> Set<SongTrait> { Set(preset.examples.isEmpty ? Array(preset.ranges.keys) + preset.instruments.keys : SongTrait.allCases) }
 
     /// The sleeve for a preset. How the music sounds only rules out the ones that would be wrong, and the rest are drawn almost
     /// evenly, so that every press gives something else. A sleeve that belongs to the music, by its instruments or by a word
@@ -84,7 +84,7 @@ enum PresetPainter {
         if let vocals = traits[.vocals], vocals < 0.25 { lines.append("Nobody sings in it.") }
         let instruments: [(SongTrait, String)] = [
             (.electricGuitar, "an electric guitar"), (.acousticGuitar, "an acoustic guitar"), (.piano, "a piano"), (.synthesizer, "synthesizers"),
-            (.strings, "strings"), (.brass, "brass"), (.drums, "drums"),
+            (.strings, "strings"), (.winds, "brass and woodwinds"), (.drums, "drums"),
         ]
         let heard = instruments.filter { (traits[$0.0] ?? 0) > 0.8 }.map(\.1)
         if !heard.isEmpty { lines.append("The sound that stands out is \(heard.prefix(2).joined(separator: " and ")).") }
@@ -177,6 +177,7 @@ enum PresetPainter {
         let ranges = library.map { PresetMixer.ranges(of: preset, in: $0) } ?? preset.ranges
         // A trait that the songs differ in says nothing about the preset.
         let traits = ranges.filter { $0.value.spread < 0.27 }.mapValues(\.middle)
+            .merging(preset.instruments.filter { $0.value != 1 }.mapValues { $0 < 1 ? $0 / 2 : $0 - 0.5 }) { $1 }
         let pick = pick(for: look, name: preset.name, known: known, traits: traits, after: preset.art?.styles ?? [], besides: others, using: &random)
         return (prompt(name: preset.name, feeling: feeling(look, known: known, traits: traits), pick: pick, ideas: preset.art?.ideas ?? []), pick)
     }

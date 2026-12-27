@@ -301,6 +301,9 @@ struct WeightedRow: Layout {
 struct StemCircleFace<Glow: View>: View {
     @Environment(\.colorScheme) private var scheme
     let stem: Stem
+    /// The name and symbol of an instrument that is no stem of a song, such as one of a preset. Its volume only takes the
+    /// place of the name while it changes.
+    var look: (title: String, symbol: String)?
     let volume: Float
     /// The instrument changed, and still plays as it was until its stem is separated, so a muted one keeps the look of
     /// one that plays until it stops for real.
@@ -354,8 +357,8 @@ struct StemCircleFace<Glow: View>: View {
     }
 
     private func name(muted: Bool) -> String {
-        if !muted, adjusting || abs(volume - 1) > 0.001 { return "\(Int((volume * 100).rounded()))%" }
-        return stem.short
+        if adjusting || !muted && look == nil && abs(volume - 1) > 0.001 { return "\(Int((volume * 100).rounded()))%" }
+        return look?.title ?? stem.short
     }
 
     /// The orb's tone of the instrument, lit from inside while it plays.
@@ -387,7 +390,7 @@ struct StemCircleFace<Glow: View>: View {
                 Orb(color: tone(dark: dark), light: Double(volume), pressed: pressed)
                     .animation(.snappy(duration: 0.15), value: volume)
             }
-            Image(systemName: stem.symbol)
+            Image(systemName: look?.symbol ?? stem.symbol)
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(muted ? Theme.muted.opacity(0.5) : glyph)
         }

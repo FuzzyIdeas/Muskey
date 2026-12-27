@@ -39,8 +39,10 @@ enum SmartShuffle {
         static let tempoDouble = 0.12
         /// For a jump across the whole library in each trait. A big jump costs more than two small ones.
         static let traits: [(trait: SongTrait, weight: Double)] = [
-            (.energy, 5), (.danceability, 2.6), (.happiness, 2.2), (.pace, 1.6), (.acoustic, 1.8), (.drums, 0.8), (.vocals, 0.8),
+            (.energy, 5), (.danceability, 2.6), (.happiness, 2.2), (.pace, 1.6), (.acoustic, 1.8),
         ]
+        /// For two songs without an instrument in common, less the more of them they share.
+        static let instruments = 2.2
         /// For two songs that sound nothing alike, less the more alike they sound.
         static let sound = 2.6
         /// For a value that one of the two songs doesn't have, about what two songs taken by chance cost.
@@ -222,6 +224,8 @@ enum SmartShuffle {
         private let measured: [Bool]
         private let places: [Double]
         private let directions: [Float]
+        /// How much of each instrument the songs have, song after song.
+        private let amounts: [Float]
         private let weights: [Double]
         private let size: Int
         /// Songs with the same number have the same artist or album. Under 0 for a song without one.
@@ -252,6 +256,8 @@ enum SmartShuffle {
             measured = items.map { $0.sound.map { $0.direction.count == size } ?? false }
             places = items.flatMap { item in traits.map { item.sound?.places[$0] ?? 0 } }
             directions = zip(items, measured).flatMap { $1 ? $0.sound!.direction : [Float](repeating: 0, count: size) }
+            let instruments = SongTrait.instruments.count
+            amounts = items.flatMap { item in item.sound.flatMap { $0.amounts.count == instruments ? $0.amounts : nil } ?? [Float](repeating: 0, count: instruments) }
             weights = Weights.traits.map(\.weight)
             self.size = size
             artists = numbers(items.map(\.artist))
@@ -271,7 +277,7 @@ enum SmartShuffle {
             hasTempos = tempos.contains { !$0.isNaN }
             hasSounds = measured.contains(true)
             chance = Weights.chance + Weights.chanceOfFew / Double(max(items.count, 1))
-            unknownSound = weights.reduce(Weights.sound * 0.72) { $0 + SmartShuffle.jump(0.3) * $1 }
+            unknownSound = weights.reduce(Weights.sound * 0.72 + Weights.instruments * 0.45) { $0 + SmartShuffle.jump(0.3) * $1 }
         }
 
         /// What it costs to play `b` right after `a`, whoever plays them.
@@ -299,11 +305,27 @@ enum SmartShuffle {
                     cost += Weights.sound * (1 - alike)
                     let from = a * weights.count, to = b * weights.count
                     for t in weights.indices { cost += weights[t] * SmartShuffle.jump(places[from + t] - places[to + t]) }
+                    cost += Weights.instruments * apartInInstruments(a, b)
                 } else {
                     cost += unknownSound
                 }
             }
             return cost
+        }
+
+        /// The share of the instruments of two songs that only one of them has, from 0 to 1. Songs with next to no instrument
+        /// that Muskey knows have nothing to differ in.
+        private func apartInInstruments(_ a: Int, _ b: Int) -> Double {
+            let count = SongTrait.instruments.count
+            var apart: Float = 0, most: Float = 0
+            amounts.withUnsafeBufferPointer { all in
+                for i in 0 ..< count {
+                    let from = all[a * count + i], to = all[b * count + i]
+                    apart += abs(from - to)
+                    most += max(from, to)
+                }
+            }
+            return Double(apart / max(most, 0.5))
         }
 
         /// What it costs that two songs of one artist or one album are only `lag` songs apart.

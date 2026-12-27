@@ -69,7 +69,11 @@ final class PresetUITests: SongsFaceTestCase {
             usleep(800_000)
         }
         shoot("preset-made")
-        XCTAssertTrue(app.staticTexts["Closest songs"].waitForExistence(timeout: 5))
+        // The closest songs are under the first screen, after the instruments.
+        let closest = app.staticTexts["Closest songs"]
+        for _ in 0 ..< 5 where !closest.waitForExistence(timeout: 1) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(closest.exists)
+        shoot("preset-closest")
         XCTAssertTrue(save.isEnabled)
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 5))
@@ -105,6 +109,51 @@ final class PresetPlacesUITests: SongsFaceTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
         shoot("settings-model")
         app.alerts.buttons["Cancel"].firstMatch.tap()
+    }
+
+    /// The circles of the instruments: a tap, a slide, a hold and Reset, and what Save keeps.
+    func testTheInstrumentsOfAPreset() {
+        launch("library", ["--mock-presets", "--albums=60", "--album-view=grid"] + paintedCovers)
+        let tile = app.buttons["preset-tile.Calm"]
+        _ = tile.waitForExistence(timeout: 4)
+        for _ in 0 ..< 5 where !tile.exists || !tile.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        tile.press(forDuration: 0.8)
+        XCTAssertTrue(app.textFields["preset-name"].waitForExistence(timeout: 5))
+        func circle(_ name: String) -> XCUIElement { app.descendants(matching: .any)["preset-instrument-" + name] }
+        func becomes(_ element: XCUIElement, _ value: String) -> Bool {
+            for _ in 0 ..< 20 where element.value as? String != value { usleep(100_000) }
+            return element.value as? String == value
+        }
+        let vocals = circle("vocals"), piano = circle("piano"), winds = circle("brass"), reset = app.buttons["preset-instruments-reset"]
+        for _ in 0 ..< 4 where !(winds.exists && winds.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(winds.isHittable)
+        XCTAssertEqual(vocals.value as? String, "100%")
+        XCTAssertFalse(reset.exists && reset.isHittable)
+        vocals.tap()
+        XCTAssertTrue(becomes(vocals, "0%"))
+        let start = piano.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -70)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        let raised = Int((piano.value as? String ?? "").dropLast()) ?? 0
+        XCTAssertGreaterThan(raised, 120, "a slide up raises the piano")
+        XCTAssertTrue(winds.isHittable, "the list stays still under a slide")
+        usleep(600_000)
+        shoot("instruments-set")
+        app.buttons["preset-save"].tap()
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        tile.press(forDuration: 0.8)
+        for _ in 0 ..< 4 where !(winds.exists && winds.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertEqual(vocals.value as? String, "0%", "Save keeps the instruments")
+        XCTAssertEqual(piano.value as? String, "\(raised)%")
+        winds.press(forDuration: 0.8)
+        XCTAssertTrue(becomes(piano, "0%"), "a hold keeps only one instrument")
+        XCTAssertEqual(winds.value as? String, "150%")
+        usleep(600_000)
+        shoot("instruments-only")
+        reset.tap()
+        XCTAssertTrue(becomes(winds, "100%"))
+        XCTAssertEqual(vocals.value as? String, "100%")
+        shoot("instruments-reset")
     }
 
     /// New cover on the preset's screen paints a picture, which stays with Save and can be removed.

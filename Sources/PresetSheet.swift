@@ -23,7 +23,7 @@ struct PresetDraft: Equatable {
 
     private var name: String { preset.name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    var canSave: Bool { !name.isEmpty && (!preset.examples.isEmpty || !preset.ranges.isEmpty) }
+    var canSave: Bool { !name.isEmpty && preset.hasWishes }
 
     var saved: SongPreset {
         var saved = preset
@@ -31,7 +31,7 @@ struct PresetDraft: Equatable {
         return saved
     }
 
-    func has(_ sound: String) -> Bool { preset.examples.contains { $0.sound == sound } }
+    func has(_ sound: String) -> Bool { preset.examples.contains { $0.mark == SongSound.mark(sound) } }
 
     /// False for a song that the preset has already. The first song names a new preset that has no name yet, so that it can
     /// be saved at once.
@@ -46,9 +46,9 @@ struct PresetDraft: Equatable {
     /// The songs of the library that match the preset the best, without the ones that it was made from. A song that the
     /// library has in several albums comes once.
     func closest(in library: SoundLibrary, most: Int = 12, sound: (String) -> String?) -> [String] {
-        var seen = Set(preset.examples.map(\.sound)), closest: [String] = []
+        var seen = Set(preset.examples.map { String($0.mark) }), closest: [String] = []
         for id in PresetMixer.matches(preset, in: library) where closest.count < most {
-            if let sound = sound(id), seen.insert(sound).inserted { closest.append(id) }
+            if let sound = sound(id), seen.insert(String(SongSound.mark(sound))).inserted { closest.append(id) }
         }
         return closest
     }
@@ -82,6 +82,9 @@ struct PresetDraft: Equatable {
     /// The songs played last, to start a preset from.
     @Published private(set) var recent: [Song] = []
     @Published private(set) var common: [Common] = []
+    /// How much of each instrument the preset wants, as its circles show it.
+    @Published private(set) var instruments: [SongTrait: Double] = [:]
+    let scroll = ScrollFeel()
     @Published private(set) var closest: [Song] = []
     /// Songs picked before they were measured, which join the preset once they are.
     @Published private(set) var waiting: [Song] = []
@@ -103,7 +106,7 @@ struct PresetDraft: Equatable {
     private var measures: Task<Void, Never>?
     private var library: JumpLibrary?
     private var songs: [String: Song] = [:]
-    /// The path of a song by its measures, which an example of a preset is known by.
+    /// The path of a song by the mark of its measures, which an example of a preset is known by.
     private var paths: [String: String] = [:]
     private var watches: Set<AnyCancellable> = []
 
@@ -162,7 +165,7 @@ struct PresetDraft: Equatable {
     }
 
     /// The song of the library that an example is, for its cover. Nil after the song was deleted.
-    func song(of example: SongPreset.Example) -> Song? { paths[example.sound].map { song($0) } }
+    func song(of example: SongPreset.Example) -> Song? { paths[String(example.mark)].map { song($0) } }
 
     func isMeasured(_ song: Song) -> Bool { presets.songs[song.id] != nil }
 
@@ -171,7 +174,7 @@ struct PresetDraft: Equatable {
     }
 
     private func presetsChanged() {
-        paths = Dictionary(presets.songs.map { ($0.value.sound, $0.key) }, uniquingKeysWith: min)
+        paths = Dictionary(presets.songs.map { (String(SongSound.mark($0.value.sound)), $0.key) }, uniquingKeysWith: min)
         let measured = waiting.filter { isMeasured($0) }
         waiting.removeAll { song in measured.contains { $0.id == song.id } }
         for song in measured { add(song) }
@@ -186,7 +189,8 @@ struct PresetDraft: Equatable {
 
     /// What the songs have in common and the songs that sound the closest change with every song added or removed.
     private func refresh() {
-        guard let library = presets.library, presets.ready, !draft.preset.examples.isEmpty || !draft.preset.ranges.isEmpty else {
+        instruments = PresetMixer.instruments(of: draft.preset, in: presets.library)
+        guard let library = presets.library, presets.ready, draft.preset.hasWishes else {
             common = []
             return closest = []
         }
@@ -217,7 +221,7 @@ struct PresetDraft: Equatable {
     }
 
     func remove(_ example: SongPreset.Example) {
-        draft.preset.examples.removeAll { $0.sound == example.sound }
+        draft.preset.examples.removeAll { $0.mark == example.mark }
         refresh()
     }
 
@@ -252,6 +256,98 @@ struct PresetDraft: Equatable {
             self?.measuring = nil
             self?.measures = nil
         }
+    }
+
+    // MARK: Instruments
+
+    /// The songs that sound the closest follow a slide a few times a second.
+    private var following: Task<Void, Never>?
+    private var tapped: (instrument: SongTrait, at: Date)?
+    /// The scroll over a circle that goes on: the instrument, its value when it began, and the fingers' travel in points.
+    private var scrolling: (instrument: SongTrait, start: Double, travel: CGFloat)?
+    private var scrolledAt = Date.distantPast
+    private var scrollEnd: DispatchWorkItem?
+
+    /// Somebody set an instrument by hand.
+    var hasOwnInstruments: Bool { draft.preset.instruments != draft.preset.ownInstruments }
+
+    func set(_ instrument: SongTrait, to value: Double) {
+        draft.preset.set(instrument, to: value)
+        follow()
+    }
+
+    /// A click keeps the songs with an instrument out, or lets them in again. A second click right after it gives the
+    /// instrument back to the songs of the preset.
+    func click(_ instrument: SongTrait) {
+        if let tapped, tapped.instrument == instrument, Date().timeIntervalSince(tapped.at) < NSEvent.doubleClickInterval {
+            self.tapped = nil
+            draft.preset.reset(instrument)
+        } else {
+            tapped = (instrument, Date())
+            draft.preset.toggle(instrument, at: instruments[instrument] ?? 1)
+        }
+        follow()
+    }
+
+    func only(_ instrument: SongTrait) {
+        draft.preset.only(instrument)
+        follow()
+    }
+
+    func resetInstruments() {
+        draft.preset.instruments = draft.preset.ownInstruments
+        follow()
+    }
+
+    private func follow() {
+        instruments = PresetMixer.instruments(of: draft.preset, in: presets.library)
+        guard following == nil else { return }
+        following = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            self?.following = nil
+            self?.refresh()
+        }
+    }
+
+    /// A scroll that begins over a circle changes its instrument by 1% for every 3 points, as over an instrument in the HUD,
+    /// until the fingers lift. True for a scroll that it took.
+    func scrolled(_ event: NSEvent, in view: NSView?) -> Bool {
+        if !event.momentumPhase.isEmpty { return Date().timeIntervalSince(scrolledAt) < 0.5 }
+        if event.phase == .ended || event.phase == .cancelled { return endScroll() }
+        let wheel = event.phase.isEmpty
+        if let view, event.phase == .began || event.phase == .mayBegin || wheel {
+            let local = view.convert(event.locationInWindow, from: nil)
+            let point = CGPoint(x: local.x, y: view.isFlipped ? local.y : view.bounds.height - local.y)
+            let under = scroll.frames.values.lazy.compactMap { place -> SongTrait? in
+                if case let .instrument(instrument) = place.region, place.frame.contains(point) { instrument } else { nil }
+            }.first
+            if !wheel || under != nil && scrolling?.instrument != under { scrolling = under.map { ($0, instruments[$0] ?? 1, 0) } }
+        }
+        guard var current = scrolling else { return false }
+        current.travel += (event.isDirectionInvertedFromDevice ? -1 : 1) * event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 8)
+        scrolling = current
+        if current.travel != 0 {
+            if scroll.region == nil { AppDelegate.hideToolTip() }
+            scroll.region = .instrument(current.instrument)
+            scroll.lift = tanh(current.travel / 60)
+            set(current.instrument, to: SongPreset.caught(current.start + Double(current.travel) / 300))
+        }
+        if wheel {
+            scrollEnd?.cancel()
+            let end = DispatchWorkItem { [weak self] in _ = self?.endScroll() }
+            scrollEnd = end
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: end)
+        }
+        return true
+    }
+
+    private func endScroll() -> Bool {
+        guard scrolling != nil else { return false }
+        scrolling = nil
+        scrolledAt = Date()
+        scroll.region = nil
+        scroll.lift = 0
+        return true
     }
 
     // MARK: Cover
@@ -298,6 +394,7 @@ struct PresetDraft: Equatable {
         if !saved { PresetPainting.shared.cancel(draft.preset.id) }
         PresetPainting.shared.forget(draft.preset.id)
         measures?.cancel()
+        following?.cancel()
         watches = []
     }
 }
@@ -309,7 +406,7 @@ struct PresetDraft: Equatable {
 
     var onShown: (Bool) -> Void = { _ in }
 
-    static let size = CGSize(width: 720, height: 546)
+    static let size = CGSize(width: 720, height: 666)
     static let margin: CGFloat = 20
 
     private var panel: PresetSheetPanel?
@@ -355,6 +452,7 @@ private final class PresetSheetPanel: NSPanel {
         if event.type == .keyDown, event.keyCode == 53, (firstResponder as? NSTextView)?.hasMarkedText() != true {
             return MainActor.assumeIsolated { model?.escape() } ?? ()
         }
+        if event.type == .scrollWheel, MainActor.assumeIsolated({ model?.scrolled(event, in: contentView) }) == true { return }
         super.sendEvent(event)
     }
 
@@ -388,6 +486,8 @@ struct PresetSheetView: View {
     var body: some View {
         VStack(spacing: 0) {
             heading
+            line
+            PresetInstrumentsRow(model: model, palette: palette)
             line
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -493,7 +593,7 @@ struct PresetSheetView: View {
                     model.retry(song)
                 }
             }
-            if preset.ranges.isEmpty, preset.examples.count + model.waiting.count < 3 {
+            if !preset.isStarter, preset.examples.count + model.waiting.count < 3 {
                 Text("3 to 5 songs work best")
                     .font(.system(size: 11.5, weight: .medium, design: .rounded))
                     .foregroundStyle(palette.muted.opacity(0.8))
@@ -603,6 +703,84 @@ struct PresetSheetView: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 46)
+    }
+}
+
+/// The instruments of the preset as circles, which work as the ones of a song in the HUD: a click keeps the songs with the
+/// instrument out, an Option-click keeps only it, and a scroll or a drag up and down sets how much of it the songs have.
+private struct PresetInstrumentsRow: View {
+    @ObservedObject var model: PresetSheetModel
+    let palette: Palette
+
+    static let height: CGFloat = 119
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text("Instruments")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.muted.opacity(0.8))
+                    .accessibilityAddTraits(.isHeader)
+                if model.hasOwnInstruments {
+                    Button("Reset") { model.resetInstruments() }
+                        .buttonStyle(PillButtonStyle(palette: palette))
+                        .focusable(false)
+                        .transition(.opacity)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(height: 18)
+            .padding(.horizontal, 16)
+            HStack(spacing: 0) {
+                ForEach(SongTrait.instruments, id: \.self) { instrument in
+                    ScrollLifted(region: .instrument(instrument), scroll: model.scroll, scale: 1.1, depth: 3.5) { lift, scrolling in
+                        PresetInstrumentCircle(instrument: instrument, value: model.instruments[instrument] ?? 1, scrolling: scrolling, lift: lift, model: model, palette: palette)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.horizontal, 8)
+        }
+        .padding(.top, 11)
+        .frame(height: Self.height, alignment: .top)
+        .animation(.easeOut(duration: 0.15), value: model.hasOwnInstruments)
+    }
+}
+
+private struct PresetInstrumentCircle: View {
+    let instrument: SongTrait
+    let value: Double
+    let scrolling: Bool
+    let lift: CGFloat
+    let model: PresetSheetModel
+    let palette: Palette
+    /// The value that a drag began at. The click that ends a drag does nothing.
+    @State private var dragged: Double?
+    @State private var dragEnded = Date.distantPast
+
+    var body: some View {
+        let name = instrument.name.lowercased(), on = value > 0.005
+        StemHalo(stem: instrument.stem, look: (instrument.short, instrument.symbol, "\(on ? "Skip" : "Allow") songs with \(name) · Only \(name) (⌥-click) · Reset (double-click)"),
+                 key: 0, on: on, level: value <= 1 ? 0.3 * value : 0.3 + (value - 1), volume: value, adjusting: scrolling || dragged != nil, lift: lift,
+                 palette: palette, compact: false) { only in
+            guard dragged == nil, Date().timeIntervalSince(dragEnded) > 0.1 else { return }
+            if only { model.only(instrument) } else { model.click(instrument) }
+        }
+        .focusable(false)
+        .simultaneousGesture(DragGesture(minimumDistance: 4)
+            .onChanged { drag in
+                if dragged == nil { dragged = value }
+                model.set(instrument, to: SongPreset.caught((dragged ?? value) - Double(drag.translation.height) / 150))
+            }
+            .onEnded { _ in
+                dragged = nil
+                dragEnded = Date()
+            })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(instrument.name)
+        .accessibilityValue("\(Int((value * 100).rounded()))%")
+        .accessibilityAdjustableAction { model.set(instrument, to: SongPreset.caught(value + ($0 == .increment ? 0.1 : -0.1))) }
+        .accessibilityAction { model.click(instrument) }
     }
 }
 

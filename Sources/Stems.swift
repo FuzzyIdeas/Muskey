@@ -279,32 +279,9 @@ final class StemModel: @unchecked Sendable {
 
     /// The stems of `Self.chunk` frames of stereo audio, as [stem][channel][frame], in the order of the model's heads.
     func separate(_ channels: [[Float]]) throws -> [[[Float]]] {
-        let frames = Self.frames, bins = Spectrogram.bins, width = bins * 4
+        let frames = Self.frames, bins = Spectrogram.bins
         let spectra = channels.map { spectrogram.forward($0) }
-        let input = try MLMultiArray(shape: [1, NSNumber(value: frames), NSNumber(value: width)], dataType: .float32)
-        input.withUnsafeMutableBytes { raw, _ in
-            let p = raw.bindMemory(to: Float.self).baseAddress!
-            for (c, spectrum) in spectra.enumerated() {
-                for i in 0 ..< frames * bins {
-                    p[i * 4 + c * 2] = spectrum.real[i]
-                    p[i * 4 + c * 2 + 1] = spectrum.imaginary[i]
-                }
-            }
-        }
-        let features = try MLDictionaryFeatureProvider(dictionary: ["spec": MLFeatureValue(multiArray: input)])
-        var masks: MLMultiArray?
-        // Masks that are all zero or not numbers, which a virtual GPU gives back now and then, would write silence over
-        // the window: it is separated once more, and a window that fails again fails the separation.
-        for attempt in 0 ..< 2 {
-            let output = try model.prediction(from: features)
-            masks = output.featureValue(for: "masks")?.multiArrayValue
-            if let masks, Self.usable(masks) { break }
-            log.error("stems: the model gave back \(masks == nil ? "no masks" : "empty masks", privacy: .public) for a window\(attempt == 0 ? ", separating it again" : "", privacy: .public)")
-            masks = nil
-        }
-        Self.cacheLock.withLock { _ = Self.ran.insert(kind) }
-        guard let masks else { throw StemError.noOutput }
-
+        let masks = try masks(of: spectra)
         let strides = masks.strides.map(\.intValue)
         var stems: [[[Float]]] = []
         var real = [Float](repeating: 0, count: frames * bins), imaginary = [Float](repeating: 0, count: frames * bins)
@@ -329,6 +306,40 @@ final class StemModel: @unchecked Sendable {
             }
         }
         return stems
+    }
+
+    typealias Spectrum = (real: [Float], imaginary: [Float])
+
+    func spectra(of channels: [[Float]]) -> [Spectrum] { channels.map { spectrogram.forward($0) } }
+
+    /// What the model multiplies each bin of a window with to get each stem, as [1][stem][frame][bin, channel, real and
+    /// imaginary part].
+    func masks(of spectra: [Spectrum]) throws -> MLMultiArray {
+        let frames = Self.frames, bins = Spectrogram.bins, width = bins * 4
+        let input = try MLMultiArray(shape: [1, NSNumber(value: frames), NSNumber(value: width)], dataType: .float32)
+        input.withUnsafeMutableBytes { raw, _ in
+            let p = raw.bindMemory(to: Float.self).baseAddress!
+            for (c, spectrum) in spectra.enumerated() {
+                for i in 0 ..< frames * bins {
+                    p[i * 4 + c * 2] = spectrum.real[i]
+                    p[i * 4 + c * 2 + 1] = spectrum.imaginary[i]
+                }
+            }
+        }
+        let features = try MLDictionaryFeatureProvider(dictionary: ["spec": MLFeatureValue(multiArray: input)])
+        var masks: MLMultiArray?
+        // Masks that are all zero or not numbers, which a virtual GPU gives back now and then, would write silence over
+        // the window: it is separated once more, and a window that fails again fails the separation.
+        for attempt in 0 ..< 2 {
+            let output = try model.prediction(from: features)
+            masks = output.featureValue(for: "masks")?.multiArrayValue
+            if let masks, Self.usable(masks) { break }
+            log.error("stems: the model gave back \(masks == nil ? "no masks" : "empty masks", privacy: .public) for a window\(attempt == 0 ? ", separating it again" : "", privacy: .public)")
+            masks = nil
+        }
+        Self.cacheLock.withLock { if Self.cached[kind] === self { Self.ran.insert(kind) } }
+        guard let masks else { throw StemError.noOutput }
+        return masks
     }
 }
 

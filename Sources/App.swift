@@ -569,6 +569,8 @@ enum ScrollRegion: Hashable {
     case timeBar
     /// The waveform, where a scroll moves the song as over the time bar, and ⌘ with a scroll zooms.
     case waveform
+    /// An instrument of the preset that is edited.
+    case instrument(SongTrait)
 
     /// A scroll here moves the song, sideways as well as up and down.
     var seeks: Bool { self == .timeBar || self == .waveform }
@@ -4687,6 +4689,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         StemsSpeed.live = { [separating = pitch.separatingLive] in separating.value }
         CLIService.shared.stemsLive = { [separating = pitch.separatingLive] in separating.value }
         accurate.live = { [separating = pitch.separatingLive] in separating.value }
+        LibraryAnalyzer.shared.stemsLive = { [separating = pitch.separatingLive] in separating.value }
         accurate.progress = { [weak self] part in
             guard let self, let job = accurate.job, job.state.active else { return }
             accurateActivity = .separating(name: job.name, progress: part, left: accurate.secondsLeft)
@@ -7857,13 +7860,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let across = current.region == .waveform ? closeUpShare : 1
             let fraction = min(max(current.start + Double(current.travel) / 400 * across, 0), 1)
             if model.scrub != fraction { model.scrub = fraction }
+        case .instrument: return false
         }
         return true
     }
 
     /// AppKit keeps a tooltip on screen through a scroll that the monitor takes, even after the view drops its text,
     /// so the one over a stem is put away when the scroll starts to change the volume.
-    private static func hideToolTip() {
+    static func hideToolTip() {
         guard let manager = NSClassFromString("NSToolTipManager") as? NSObject.Type,
               manager.responds(to: NSSelectorFromString("sharedToolTipManager")),
               let shared = manager.perform(NSSelectorFromString("sharedToolTipManager"))?.takeUnretainedValue() as? NSObject
@@ -7918,6 +7922,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .tempo: model.speedAdjustable ? currentSpeed : nil
         case let .stem(stem): model.stemsAvailable ? model.stemVolumes[stem] ?? 1 : nil
         case .timeBar, .waveform: model.seekable ? playedFraction : nil
+        // The preset's sheet takes the scrolls over it (`PresetSheetModel.scrolled`).
+        case .instrument: nil
         }
     }
 

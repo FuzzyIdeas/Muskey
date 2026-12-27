@@ -13,9 +13,11 @@ enum PresetsSelfTest {
             let loud = Double(i % 10) / 10
             func near(_ value: Double, _ spread: Double) -> Double { value + Double.random(in: -spread ... spread, using: &random) }
             let features = (0 ..< SongSound.size).map { k in Float(sin(Double(k) * (1 + loud)) + Double.random(in: -0.3 ... 0.3, using: &random)) }
-            let sound = SongSound(features: features, confidences: ["electric_guitar": i % 3 == 0 ? 0.6 : 0.01, "singing": i % 4 == 0 ? 0.01 : 0.7, "drum_kit": loud * 0.8],
+            var sound = SongSound(features: features, confidences: ["electric_guitar": i % 3 == 0 ? 0.6 : 0.01, "singing": i % 4 == 0 ? 0.01 : 0.7, "drum_kit": loud * 0.8],
                                   danceability: near(1 + loud, 0.1), onsets: near(1 + loud * 5, 0.3), brightness: near(900 + loud * 2500, 100),
                                   loudness: near(-20 + loud * 13, 0.5), range: 6)!
+            // Bass, drums, other, vocals, guitar, piano and winds, as the separation model would hear them.
+            sound.keep(stems: [Float(loud) * 0.7, Float(loud) * 0.8, 0.1, i % 4 == 0 ? 0 : 0.6, i % 3 == 0 ? 0.7 : 0, i % 5 == 0 ? 0.7 : 0, 0])
             return SoundLibrary.Song(id: "song-\(i)", sound: sound, bpm: 70 + loud * 80)
         }
     }
@@ -37,7 +39,7 @@ enum PresetsSelfTest {
         let matches = PresetMixer.matches(quiet, in: library)
         let calm = matches.prefix(40).filter { Int($0.dropFirst(5))! % 10 <= 2 }.count
         report(calm >= 36 && matches.count >= 40, "presets          \(calm) of the 40 best matches of four quiet songs are quiet")
-        let telling = PresetMixer.telling(PresetMixer.ranges(of: quiet, in: library))
+        let telling = PresetMixer.telling(quiet, in: library)
         report(telling.contains { $0.trait == .energy && $0.range.middle < 0.3 }, "presets          the four songs have their low energy in common")
 
         let names: (String) -> PresetMixer.Names? = { id in
@@ -66,8 +68,83 @@ enum PresetsSelfTest {
                "presets          two devices end with the same presets")
         report(PresetCover.draw(PresetCover.Look(quiet), name: quiet.name, pixels: 200)?.width == 200 && PresetCover.Look(quiet).energy < 0.4,
                "presets          a cover drawn from the examples")
+        instruments(songs, library, example, using: &random, report: report)
         art(quiet, report: report)
         draft(songs, library, example, report: report)
+    }
+
+    /// The instruments of the songs, and what a preset wants of them.
+    private static func instruments(_ songs: [SoundLibrary.Song], _ library: SoundLibrary, _ example: (Int) -> SongPreset.Example, using random: inout SmartShuffle.Seeded,
+                                    report: (Bool, String) -> Void) {
+        func amount(_ instrument: SongTrait, _ id: String) -> Double { Double(library.amounts(of: instrument)![library.index[id]!]) }
+        var bare = songs[3].sound
+        bare.stems = nil
+        let full = songs[3].sound.text, plain = bare.text
+        report(SongSound(text: full)?.stems == songs[3].sound.stems && SongSound(text: plain)?.text == plain && SongSound.mark(full) == SongSound.mark(plain) && full != plain
+            && SongSound.hasStems(full) && !SongSound.hasStems(plain) && SongSound.fuller(plain, full) == full && SongSound.fuller(full, plain) == full
+            && SongSound.fuller(plain, songs[4].sound.text) == plain && AnalysisTags.change(.init(sound: songs[3].sound), over: TagEdit.Tags(sound: plain)) != nil
+            && AnalysisTags.change(.init(sound: bare), over: TagEdit.Tags(sound: full)) == nil,
+            "instruments      a song keeps its instruments in its tags, and stays the same song before and after they are heard")
+        let guess = SoundHeads.shared!.amounts(bare)
+        report(guess.count == SongTrait.instruments.count && guess.allSatisfy { (0 ... 1).contains($0) } && amount(.electricGuitar, "song-3") > 0.6 && amount(.acousticGuitar, "song-3") < 0.1,
+               "instruments      a song that wasn't separated has estimated amounts, and the classifier says which guitar it is")
+
+        var preset = SongPreset(name: "Late")
+        preset.only(.piano)
+        let solo = preset.instruments
+        preset.only(.piano)
+        report(solo[.piano] == 1.5 && solo[.vocals] == 0 && solo.count == SongTrait.instruments.count && preset.instruments.isEmpty && !preset.hasWishes, "instruments      only the piano, and back")
+        preset.only(.rap)
+        let rap = preset.instruments
+        preset.instruments = [.vocals: 0]
+        let mute = PresetMixer.instruments(of: preset, in: library)[.rap]
+        preset.toggle(.rap, at: mute ?? 1)
+        report(rap[.vocals] == 1 && rap[.rap] == 1.5 && mute == 0 && preset.instruments[.vocals] == 1, "instruments      rap goes with the vocals")
+        preset.instruments = [:]
+        preset.set(.vocals, to: SongPreset.caught(-0.2))
+        let quiet = PresetMixer.matches(preset, in: library)
+        report(preset.hasWishes && quiet.count >= 40 && quiet.allSatisfy { amount(.vocals, $0) < 0.1 }, "instruments      no song with vocals while they are off (\(quiet.count) matches)")
+        preset.set(.piano, to: 1.5)
+        preset.set(.electricGuitar, to: 1.5)
+        let either = PresetMixer.matches(preset, in: library)
+        let piano = either.filter { amount(.piano, $0) > 0.5 && amount(.electricGuitar, $0) < 0.1 }.count, guitar = either.filter { amount(.electricGuitar, $0) > 0.5 && amount(.piano, $0) < 0.1 }.count
+        report(either.allSatisfy { amount(.vocals, $0) < 0.1 && max(amount(.piano, $0), amount(.electricGuitar, $0)) > 0.5 } && piano > 5 && guitar > 5,
+               "instruments      with the piano and the guitar raised, \(piano) songs have only the piano and \(guitar) only the guitar")
+        preset.set(.drums, to: 0.4)
+        let soft = PresetMixer.matches(preset, in: library)
+        func mean(_ ids: [String]) -> Double { ids.reduce(0) { $0 + amount(.drums, $1) } / Double(max(ids.count, 1)) }
+        report(mean(soft) < mean(either) * 0.8, String(format: "instruments      drums turned down: %.2f of them in the matches, %.2f before", mean(soft), mean(either)))
+
+        // Four songs without vocals turn the vocals down, until somebody sets them by hand.
+        var from = SongPreset(name: "From songs", examples: [0, 4, 8, 12].map(example))
+        let found = PresetMixer.instruments(of: from, in: library)
+        from.set(.vocals, to: 1)
+        let set = PresetMixer.instruments(of: from, in: library)[.vocals], range = PresetMixer.ranges(of: from, in: library)[.vocals]
+        from.reset(.vocals)
+        report(found[.vocals]! < 0.7 && set == 1 && range == nil && PresetMixer.instruments(of: from, in: library)[.vocals] == found[.vocals] && found[.piano]! > 0.6,
+               String(format: "instruments      songs without vocals turn them down to %.0f%%, and a value set by hand replaces that", found[.vocals]! * 100))
+        report(SongPreset.caught(1.02) == 1 && SongPreset.caught(1.9) == 1.5 && SongPreset.caught(0.5) == 0.5, "instruments      a slide catches at 100%")
+
+        // Sleep as a version without the circles saved it, with the vocals and the drums among its ranges.
+        let old = Data(#"{"id":"muskey.sleep","name":"Sleep","ranges":{"energy":{"middle":0.04,"spread":0.08},"vocals":{"middle":0.1,"spread":0.2}},"made":0,"changed":5}"#.utf8)
+        let sleep = try? JSONDecoder().decode(SongPreset.self, from: old), starter = SongPreset.starters.first { $0.id == "muskey.sleep" }!
+        var loud = starter
+        loud.instruments = [:]
+        let kept = (try? JSONEncoder().encode(loud)).flatMap { try? JSONDecoder().decode(SongPreset.self, from: $0) }
+        report(sleep?.instruments == starter.instruments && sleep?.ranges == starter.ranges && sleep?.changed == 5 && kept?.instruments == [:],
+               "instruments      Sleep from an older version gets its circles, and circles that were reset stay so")
+
+        // Songs in four groups by their instruments, alike in everything else.
+        let items = (0 ..< 32).map { i in
+            SmartShuffle.Item(id: "i\(i)", artist: "Artist \(i)", album: "",
+                              sound: SoundLibrary.Heard(places: SongTrait.allCases.map { _ in 0.5 }, direction: [1, 0], amounts: SongTrait.instruments.indices.map { $0 == i % 4 ? 0.8 : 0.1 }))
+        }
+        var together = 0
+        for _ in 0 ..< 20 {
+            let order = SmartShuffle.order(items, using: &random).map { Int($0.dropFirst())! % 4 }
+            together += zip(order, order.dropFirst()).filter { $0 == $1 }.count
+        }
+        report(together > 20 * 31 / 2, "instruments      a song with the same instruments follows in \(together * 100 / (20 * 31))% of steps, 23% by chance")
     }
 
     /// A square of coarse stripes, as a picture that Gemini could have painted.
@@ -267,28 +344,38 @@ enum PresetsSelfTest {
             .filter { ["m4a", "mp3", "flac", "wav", "aiff", "aac", "ogg", "opus"].contains($0.pathExtension.lowercased()) }.sorted { $0.path < $1.path }
         Task.detached {
             var failures: Int32 = 0
+            let ear = StemSampler.installed ? InstrumentEar { false } : nil
             for url in files {
                 func dates() -> (Date?, Date?, Int) {
                     let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.creationDateKey, .addedToDirectoryDateKey, .fileSizeKey])
                     return (values?.creationDate, values?.addedToDirectoryDate, values?.fileSize ?? 0)
                 }
                 let before = dates(), old = try? await TagEdit.read(url), started = Date()
-                let done = await WebLibrary.shared.measure(url) { $0.map { _ in nil } }
+                let done = await WebLibrary.shared.measure(url, instruments: ear) { $0.map { _ in nil } }
                 let time = Date().timeIntervalSince(started), after = dates(), new = try? await TagEdit.read(url)
                 let kept = old.map { old in new.map { $0.title == old.title && $0.artist == old.artist && $0.album == old.album && $0.track == old.track } ?? false } ?? false
                 let sameAge = before.0.flatMap { a in after.0.map { abs($0.timeIntervalSince(a)) < 1 } } ?? false
                 if done != true || !kept || !sameAge { failures += 1 }
                 print(String(format: "%@ %.1f s, tag %d characters, file %+d bytes, names %@, date made %@, %@", done == true ? "measured" : done == false ? "skipped " : "refused ", time,
                              new?.sound?.count ?? 0, after.2 - before.2, kept ? "kept" : "CHANGED", sameAge ? "kept" : "CHANGED", url.lastPathComponent))
+                if let sound = SongSound(text: new?.sound), let heads = SoundHeads.shared {
+                    var bare = sound
+                    bare.stems = nil
+                    print("  heard     \(sound.stems == nil ? "nothing" : amounts(heads.amounts(sound)))\n  estimated \(amounts(heads.amounts(bare)))")
+                }
             }
             let again = Date()
-            for url in files { _ = await WebLibrary.shared.measure(url) { $0.map { _ in nil } } }
+            for url in files { _ = await WebLibrary.shared.measure(url, instruments: ear) { $0.map { _ in nil } } }
             print(String(format: "%d files, a second run took %.2f s", files.count, Date().timeIntervalSince(again)))
             await WebLibrary.shared.saveNow()
             exit(failures)
         }
         RunLoop.main.run(until: Date().addingTimeInterval(7200))
         exit(2)
+    }
+
+    private static func amounts(_ amounts: [Float]) -> String {
+        zip(SongTrait.instruments, amounts).map { "\($0.short.lowercased()) \(Int(($1 * 100).rounded()))" }.joined(separator: ", ")
     }
 
     /// Prints a queue of each preset from the measured songs of the library, then quits.
@@ -306,6 +393,7 @@ enum PresetsSelfTest {
                     let key = item?.key.map { "\(SmartShuffle.camelotNumber($0))\($0.minor ? "A" : "B")" } ?? "–", energy = (presets.library?.place(.energy, of: path) ?? 0) * 100
                     print("  " + key.padding(toLength: 4, withPad: " ", startingAt: 0) + String(format: "%4.0f BPM  energy %3.0f  ", item?.bpm ?? 0, energy)
                         + "\(song.artist) · \(song.title)")
+                    if let heard = item?.sound { print("       " + amounts(heard.amounts)) }
                 }
             }
             exit(presets.library == nil ? 1 : 0)

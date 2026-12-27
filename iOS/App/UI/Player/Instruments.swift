@@ -536,94 +536,161 @@ private struct SeparatingBar: View {
 private struct StemCircle: View {
     @Environment(AppModel.self) private var model
     let stem: Stem
+
+    var body: some View {
+        let player = model.player
+        let volume = player.volumes[stem] ?? 1
+        InstrumentSlide(volume: volume, set: { player.setVolume($0, of: stem) }, tap: tap, reset: { player.setVolume(1, of: stem) }, hold: { player.solo(stem) }) { sliding, pressed in
+            StemCircleFace(stem: stem, volume: volume, waiting: player.instrumentsWaiting, adjusting: sliding, pressed: pressed) { color, volume in
+                // The levels only run while the dock is open, since the closed dock keeps the circles out of sight.
+                LevelGlow(stem: stem, color: color, volume: volume, live: player.isPlaying && model.dockOpen)
+            }
+        }
+        .accessibilityLabel(stem.name)
+        .accessibilityIdentifier("stem-\(stem.name.lowercased())")
+    }
+
+    /// False when nothing changed.
+    private func tap() -> Bool {
+        let player = model.player
+        if player.volumes[stem] ?? 1 < 0.01 {
+            player.setVolume(1, of: stem)
+        } else {
+            // Every instrument muted plays nothing, so the last one stays on.
+            let others = player.shownStems.filter { $0 != stem && (player.volumes[$0] ?? 1) > 0.01 }
+            guard !others.isEmpty else { return false }
+            player.setVolume(0, of: stem)
+        }
+        return true
+    }
+}
+
+/// The touches of an instrument's circle: a slide up or down sets its volume from 0 to 150%, a tap mutes it or plays it
+/// again, a second tap resets it, and a hold plays only it. The instruments of a preset work the same way.
+struct InstrumentSlide<Face: View>: View {
+    let volume: Float
+    /// The circle is in a list, which would keep a still finger for itself until it lifts, and scroll under a slide.
+    var inList = false
+    let set: (Float) -> Void
+    /// False when the tap changed nothing.
+    let tap: () -> Bool
+    let reset: () -> Void
+    let hold: () -> Void
+    @ViewBuilder let face: (_ sliding: Bool, _ pressed: Bool) -> Face
     @State private var press: Press?
-    @State private var hold: Task<Void, Never>?
+    @State private var holding: Task<Void, Never>?
     @State private var tappedAt: Date?
 
     private struct Press {
         var y: CGFloat
         var volume: Float
         var sliding = false
-        var solo = false
+        var held = false
     }
 
     var body: some View {
-        let player = model.player
-        let volume = player.volumes[stem] ?? 1
-        StemCircleFace(stem: stem, volume: volume, waiting: player.instrumentsWaiting, adjusting: press?.sliding == true,
-                       pressed: press != nil) { color, volume in
-            // The levels only run while the dock is open, since the closed dock keeps the circles out of sight.
-            LevelGlow(stem: stem, color: color, volume: volume, live: player.isPlaying && model.dockOpen)
-        }
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onChanged(changed).onEnded(ended))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(stem.name)
-        .accessibilityValue("\(Int((volume * 100).rounded()))%")
-        .accessibilityIdentifier("stem-\(stem.name.lowercased())")
-        .accessibilityAdjustableAction { direction in
-            let step: Float = direction == .increment ? 0.1 : -0.1
-            player.setVolume(volume + step, of: stem)
+        touched(face(press?.sliding == true, press != nil).contentShape(Rectangle()))
+            .accessibilityElement(children: .ignore)
+            .accessibilityValue("\(Int((volume * 100).rounded()))%")
+            .accessibilityAdjustableAction { direction in set(min(max(volume + (direction == .increment ? 0.1 : -0.1), 0), 1.5)) }
+    }
+
+    @ViewBuilder private func touched(_ face: some View) -> some View {
+        if inList {
+            face.gesture(InstrumentTouch(moved: moved) { lifted in
+                if lifted { ended() } else { cancelled() }
+            })
+        } else {
+            face.gesture(DragGesture(minimumDistance: 0).onChanged { moved(from: $0.startLocation.y, to: $0.location.y) }.onEnded { _ in ended() })
         }
     }
 
-    private func changed(_ value: DragGesture.Value) {
-        let player = model.player
+    private func moved(from start: CGFloat, to y: CGFloat) {
         if press == nil {
-            press = Press(y: value.startLocation.y, volume: player.volumes[stem] ?? 1)
-            hold?.cancel()
-            hold = Task {
+            press = Press(y: start, volume: volume)
+            holding?.cancel()
+            holding = Task {
                 try? await Task.sleep(for: .milliseconds(450))
                 guard !Task.isCancelled, var current = press, !current.sliding else { return }
-                current.solo = true
+                current.held = true
                 press = current
-                player.solo(stem)
+                hold()
                 Haptics.flip()
             }
         }
-        guard var current = press, !current.solo else { return }
+        guard var current = press, !current.held else { return }
         if !current.sliding {
-            guard abs(value.translation.height) >= 8 else { return }
+            guard abs(y - start) >= 8 else { return }
             current.sliding = true
-            current.y = value.location.y
-            hold?.cancel()
+            current.y = y
+            holding?.cancel()
         }
         press = current
         // 150 points of travel for 100%, and a catch at 100% on the way through.
-        var next = (max(0, min(1.5, current.volume + Float(current.y - value.location.y) / 150)) * 100).rounded() / 100
+        var next = (max(0, min(1.5, current.volume + Float(current.y - y) / 150)) * 100).rounded() / 100
         if abs(next - 1) < 0.03 { next = 1 }
-        let volume = player.volumes[stem] ?? 1
         guard abs(next - volume) > 0.001 else { return }
         let crossed = Int((volume * 20).rounded(.down)) != Int((next * 20).rounded(.down)) || next == 1
-        player.setVolume(next, of: stem)
+        set(next)
         if crossed { Haptics.tick() }
     }
 
-    private func ended(_ value: DragGesture.Value) {
-        hold?.cancel()
-        let tapped = press.map { !$0.sliding && !$0.solo } ?? false
+    private func cancelled() {
+        holding?.cancel()
+        press = nil
+    }
+
+    private func ended() {
+        holding?.cancel()
+        let tapped = press.map { !$0.sliding && !$0.held } ?? false
         press = nil
         guard tapped else { return }
-        let player = model.player
-        // A second tap within 350 ms sets the instrument back to 100% and playing. The first tap still mutes at once,
-        // since waiting to tell the two apart would delay every tap.
+        // A second tap within 350 ms resets the instrument. The first tap still works at once, since waiting to tell the two
+        // apart would delay every tap.
         if let tappedAt, Date().timeIntervalSince(tappedAt) < 0.35 {
             self.tappedAt = nil
-            player.setVolume(1, of: stem)
+            reset()
             Haptics.tick()
             return
         }
         tappedAt = Date()
-        let volume = player.volumes[stem] ?? 1
-        if volume < 0.01 {
-            player.setVolume(1, of: stem)
-        } else {
-            // Every instrument muted plays nothing, so the last one stays on.
-            let others = player.shownStems.filter { $0 != stem && (player.volumes[$0] ?? 1) > 0.01 }
-            guard !others.isEmpty else { return }
-            player.setVolume(0, of: stem)
+        if tap() { Haptics.tick() }
+    }
+}
+
+/// A touch on a circle in a list. It begins as soon as the finger lands, and the list doesn't scroll while it lasts.
+private struct InstrumentTouch: UIGestureRecognizerRepresentable {
+    let moved: (_ start: CGFloat, _ y: CGFloat) -> Void
+    /// The finger lifted, or the touch was taken away.
+    let ended: (_ lifted: Bool) -> Void
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var start: CGFloat = 0
+
+        func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { other is UIPanGestureRecognizer }
+    }
+
+    func makeCoordinator(converter _: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let touch = UILongPressGestureRecognizer()
+        touch.minimumPressDuration = 0
+        touch.allowableMovement = .greatestFiniteMagnitude
+        touch.delegate = context.coordinator
+        return touch
+    }
+
+    func handleUIGestureRecognizerAction(_ touch: UILongPressGestureRecognizer, context: Context) {
+        let y = touch.location(in: nil).y
+        switch touch.state {
+        case .began:
+            context.coordinator.start = y
+            moved(y, y)
+        case .changed: moved(context.coordinator.start, y)
+        case .ended: ended(true)
+        case .cancelled, .failed: ended(false)
+        default: break
         }
-        Haptics.tick()
     }
 }
 

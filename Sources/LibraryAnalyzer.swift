@@ -31,6 +31,8 @@ final class LibraryAnalyzer: ObservableObject {
     var onMeasured: (() -> Void)?
     /// The keys that Muskey remembers from playing the songs.
     var known: @Sendable ([[String?]]) async -> [KnownSong?] = { $0.map { _ in nil } }
+    /// The stems of a song are separated as it plays, which comes before the instruments of the library.
+    var stemsLive: @Sendable () -> Bool = { false }
     var newSongs = true
 
     private var task: Task<Void, Never>?
@@ -63,6 +65,7 @@ final class LibraryAnalyzer: ObservableObject {
         guard SongListener.installed else { return }
         whole = true
         UserDefaults.standard.set(true, forKey: Self.askedKey)
+        if StemSampler.installed { UserDefaults.standard.set(true, forKey: Self.instrumentsKey) }
         UserDefaults.standard.removeObject(forKey: Self.stoppedKey)
         Writer.claim()
         run()
@@ -114,7 +117,7 @@ final class LibraryAnalyzer: ObservableObject {
             // rewrites the tags of every song, which a person starts.
             guard let self, newSongs, SongListener.installed, UserDefaults.standard.bool(forKey: Self.askedKey) else { return }
             let index = await WebRemote.shared.folderIndex()
-            guard await !toMeasure(index, left: WebLibrary.shared.unmeasured(index).left).isEmpty else { return }
+            guard await !toMeasure(index, left: waiting(WebLibrary.shared.unmeasured(index))).isEmpty else { return }
             run()
         }
     }
@@ -123,6 +126,13 @@ final class LibraryAnalyzer: ObservableObject {
     func preview(_ progress: Progress) { self.progress = progress }
 
     private static let askedKey = "analyzedLibrary"
+    /// Somebody started Analyze library on this Mac with the separation model, which adds the instruments to the tags of the
+    /// songs that were measured before. The songs that come later get them without asking.
+    private static let instrumentsKey = "analyzedInstruments"
+
+    private func waiting(_ songs: (left: [URL], partial: [URL], total: Int)) -> [URL] {
+        songs.left + (UserDefaults.standard.bool(forKey: Self.instrumentsKey) ? songs.partial : [])
+    }
     /// When somebody stopped Analyze library. The songs from before it wait for the next Analyze library, and only the ones
     /// that came after it count as new.
     private static let stoppedKey = "analyzeLibraryStopped"
@@ -144,8 +154,8 @@ final class LibraryAnalyzer: ObservableObject {
 
     func count() async {
         let index = await WebRemote.shared.folderIndex()
-        let (left, total) = await WebLibrary.shared.unmeasured(index)
-        let now = Progress(done: total - left.count, total: total)
+        let (left, partial, total) = await WebLibrary.shared.unmeasured(index)
+        let now = Progress(done: total - left.count - partial.count, total: total)
         if progress != now { progress = now }
         let other = Writer.other
         if otherMac != other { otherMac = other }
@@ -171,18 +181,19 @@ final class LibraryAnalyzer: ObservableObject {
 
     private func measureAll() async {
         let started = Date()
+        let ear = StemSampler.installed ? InstrumentEar(busy: stemsLive) : nil
         var measured = 0, later: Set<String> = []
         // The list is made again after each round, for the songs that came or changed meanwhile.
         while !Task.isCancelled {
             let index = await WebRemote.shared.folderIndex()
-            let (left, total) = await WebLibrary.shared.unmeasured(index)
-            progress = Progress(done: total - left.count, total: total)
+            let songsLeft = await WebLibrary.shared.unmeasured(index)
+            progress = Progress(done: songsLeft.total - songsLeft.left.count - songsLeft.partial.count, total: songsLeft.total)
             let ours = Writer.isThisMac
-            let songs = toMeasure(index, left: left).filter { !later.contains($0.path) }
+            let songs = toMeasure(index, left: waiting(songsLeft)).filter { !later.contains($0.path) }
             guard !songs.isEmpty else { break }
             for url in songs {
                 guard await ready() else { break }
-                guard let done = await WebLibrary.shared.measure(url, known: known) else {
+                guard let done = await WebLibrary.shared.measure(url, instruments: ear, known: known) else {
                     // The GPU or the classifier refused, or the file changed: the next look tries it again.
                     later.insert(url.path)
                     continue

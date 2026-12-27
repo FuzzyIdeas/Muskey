@@ -35,7 +35,7 @@ extension SongsState {
             presetDraft = PresetDraft(preset: preset, adding: song)
             return
         }
-        guard !preset.examples.contains(where: { $0.sound == example.sound }) else { return show(SongsToast(text: "Already in \(quotedName(preset.name))")) }
+        guard !preset.examples.contains(where: { $0.mark == example.mark }) else { return show(SongsToast(text: "Already in \(quotedName(preset.name))")) }
         var changed = preset
         changed.examples.append(example)
         model.presets.save(changed)

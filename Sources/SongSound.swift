@@ -23,6 +23,9 @@ struct SongSound: Equatable, Sendable {
     /// Integrated loudness in LUFS, and the loudness range in LU between the song's quiet and loud parts.
     var loudness: Double
     var range: Double
+    /// How much of the song each stem has (`SoundHeads.Amount`), one byte each, once the separation model heard it. A Mac
+    /// with that model measures it, and the amounts are estimated from the other measures for the rest.
+    var stems: Data?
 
     static let size = 384
 
@@ -32,6 +35,7 @@ struct SongSound: Equatable, Sendable {
         var version: Int
         var danceability, onsets, brightness, loudness, range: Double
         var sounds: Data
+        var stems: Data?
         var scale: Float
         var fingerprint: Data
     }
@@ -41,7 +45,7 @@ struct SongSound: Equatable, Sendable {
         func number(_ value: Double, _ digits: Int) -> String { String(format: "%.\(digits)f", locale: Locale(identifier: "en_US_POSIX"), value) }
         return "{\"version\":\(Self.version),\"danceability\":\(number(danceability, 3)),\"onsets\":\(number(onsets, 2)),"
             + "\"brightness\":\(number(brightness, 0)),\"loudness\":\(number(loudness, 2)),\"range\":\(number(range, 1)),"
-            + "\"sounds\":\"\(sounds.base64EncodedString())\",\"scale\":\(number(Double(scale), 7)),"
+            + "\"sounds\":\"\(sounds.base64EncodedString())\"," + (stems.map { "\"stems\":\"\($0.base64EncodedString())\"," } ?? "") + "\"scale\":\(number(Double(scale), 7)),"
             + "\"fingerprint\":\"\(fingerprint.base64EncodedString())\"}"
     }
 
@@ -51,7 +55,25 @@ struct SongSound: Equatable, Sendable {
               wire.fingerprint.count == Self.size, wire.sounds.count == Self.labels.count, wire.scale > 0, wire.scale.isFinite else { return nil }
         self.init(fingerprint: wire.fingerprint, scale: wire.scale, sounds: wire.sounds, danceability: wire.danceability, onsets: wire.onsets,
                   brightness: wire.brightness, loudness: wire.loudness, range: wire.range)
+        stems = wire.stems.flatMap { $0.count == SoundHeads.Amount.allCases.count ? $0 : nil }
     }
+
+    /// What two texts of one song have in common, also when only one of them has the stems: its fingerprint, which comes last.
+    static func mark(_ text: String) -> Substring {
+        text.range(of: "\"fingerprint\":", options: .backwards).map { text[$0.upperBound...] } ?? text[...]
+    }
+
+    /// The text of the song's tags, or the one kept here when it says the same and has the stems too.
+    static func fuller(_ written: String?, _ kept: String?) -> String? {
+        guard let written else { return kept }
+        guard let kept, !hasStems(written), hasStems(kept), mark(written) == mark(kept) else { return written }
+        return kept
+    }
+
+    /// The separation model heard the instruments of the song with this text.
+    static func hasStems(_ text: String) -> Bool { text.contains("\"stems\":") }
+
+    mutating func keep(stems amounts: [Float]) { stems = Data(amounts.map { UInt8(clamping: Int(($0 * 255).rounded())) }) }
 
     init(fingerprint: Data, scale: Float, sounds: Data, danceability: Double, onsets: Double, brightness: Double, loudness: Double, range: Double) {
         self.fingerprint = fingerprint

@@ -26,6 +26,11 @@ struct PresetScreen: View {
         var closest: [String] = []
     }
 
+    /// How much of each instrument the preset wants, as its circles show it.
+    @State private var instruments: [SongTrait: Double] = [:]
+    /// The songs that sound the closest follow a slide a few times a second.
+    @State private var following: Task<Void, Never>?
+
     init(draft: PresetDraft, state: SongsState) {
         self.state = state
         isNew = draft.isNew
@@ -34,7 +39,7 @@ struct PresetScreen: View {
     }
 
     private var name: String { preset.name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSave: Bool { !name.isEmpty && (!preset.examples.isEmpty || !preset.ranges.isEmpty) }
+    private var canSave: Bool { !name.isEmpty && preset.hasWishes }
 
     var body: some View {
         NavigationStack {
@@ -42,6 +47,7 @@ struct PresetScreen: View {
                 heading
                 songs
                 if model.sounds.ready {
+                    circles
                     if !found.common.isEmpty { common }
                     if !found.closest.isEmpty { closest }
                 } else {
@@ -73,6 +79,7 @@ struct PresetScreen: View {
             refresh()
         }
         .onChange(of: preset.examples) { refresh() }
+        .onChange(of: preset.instruments) { follow() }
         .onChange(of: model.sounds.library?.count) {
             measureWaiting(asks: false)
             refresh()
@@ -199,10 +206,49 @@ struct PresetScreen: View {
         } header: {
             SongsHeader("Songs")
         } footer: {
-            if preset.ranges.isEmpty, preset.examples.count + waiting.count < 3 {
+            if !preset.isStarter, preset.examples.count + waiting.count < 3 {
                 Text("3 to 5 songs work best")
                     .font(Theme.font(13, .medium))
                     .foregroundStyle(Theme.muted.opacity(0.8))
+            }
+        }
+    }
+
+    /// The instruments as the circles of the player, five in a row. A tap keeps the songs with an instrument out, a slide up
+    /// or down sets how much of it the songs have, and a hold keeps only it.
+    private var circles: some View {
+        let own = preset.instruments != preset.ownInstruments
+        return Section {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 5), spacing: 14) {
+                ForEach(SongTrait.instruments, id: \.self) { instrument in
+                    let value = instruments[instrument] ?? 1
+                    InstrumentSlide(volume: Float(value), inList: true, set: { preset.set(instrument, to: SongPreset.caught(Double($0))) }, tap: {
+                        preset.toggle(instrument, at: value)
+                        return true
+                    }, reset: { preset.reset(instrument) }, hold: { preset.only(instrument) }) { sliding, pressed in
+                        StemCircleFace(stem: instrument.stem, look: (instrument.short, instrument.symbol), volume: Float(value), adjusting: sliding, pressed: pressed) { _, _ in
+                            EmptyView()
+                        }
+                    }
+                    .accessibilityLabel(instrument.name)
+                    .accessibilityIdentifier("preset-instrument-\(instrument.rawValue)")
+                }
+            }
+            .padding(.vertical, 8)
+            .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
+            .listRowBackground(Theme.card)
+        } header: {
+            SongsHeader("Instruments") {
+                Button("Reset") {
+                    Haptics.tap()
+                    preset.instruments = preset.ownInstruments
+                }
+                .font(Theme.font(13, .semibold))
+                .foregroundStyle(Theme.honeyText)
+                .opacity(own ? 1 : 0)
+                .disabled(!own)
+                .accessibilityHidden(!own)
+                .accessibilityIdentifier("preset-instruments-reset")
             }
         }
     }
@@ -278,7 +324,7 @@ struct PresetScreen: View {
             if !waiting.contains(where: { $0.id == song.id }) { waiting.append(song) }
             return measureWaiting()
         }
-        guard !preset.examples.contains(where: { $0.sound == example.sound }) else { return }
+        guard !preset.examples.contains(where: { $0.mark == example.mark }) else { return }
         Haptics.tap()
         withAnimation { preset.examples.append(example) }
         // The first song names a preset that has no name yet, so that it can be saved at once.
@@ -299,14 +345,26 @@ struct PresetScreen: View {
             ?? model.library.artists.lazy.flatMap(\.albums).flatMap(\.songs).first { $0.title == example.title && $0.artist == example.artist }
     }
 
+    /// The circles change at once, and the songs a moment later.
+    private func follow() {
+        instruments = PresetMixer.instruments(of: preset, in: model.sounds.library)
+        guard following == nil else { return }
+        following = Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            following = nil
+            refresh()
+        }
+    }
+
     private func refresh() {
-        guard let library = model.sounds.library, model.sounds.ready, !preset.examples.isEmpty || !preset.ranges.isEmpty else { return found = Found() }
+        instruments = PresetMixer.instruments(of: preset, in: model.sounds.library)
+        guard let library = model.sounds.library, model.sounds.ready, preset.hasWishes else { return found = Found() }
         var new = Found()
         new.common = PresetMixer.telling(preset, in: library).map { Found.Row(trait: $0.trait, range: $0.range) }
-        let own = Set(preset.examples.map(\.sound))
+        let own = Set(preset.examples.map(\.mark))
         new.closest = PresetMixer.matches(preset, in: library).lazy.filter { id in
             guard let song = model.library.song(id: id) else { return false }
-            return model.sounds.sound(of: song).map { !own.contains($0) } ?? false
+            return model.sounds.sound(of: song).map { !own.contains(SongSound.mark($0)) } ?? false
         }.prefix(12).map { $0 }
         withAnimation(.easeOut(duration: 0.25)) { found = new }
     }
@@ -385,7 +443,7 @@ private struct PresetSongPicker: View {
         List {
             ForEach(songs) { song in
                 let sound = model.sounds.sound(of: song)
-                let on = added.contains(song.id) || sound.map { sound in picked.contains { $0.sound == sound } } == true
+                let on = added.contains(song.id) || sound.map { sound in picked.contains { $0.mark == SongSound.mark(sound) } } == true
                 Button {
                     guard !on else { return }
                     added.insert(song.id)

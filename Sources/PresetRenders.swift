@@ -114,6 +114,12 @@ import SwiftUI
             let made = PresetDraft(SongPreset(id: "edited", name: "Like “Night Ferry”", examples: examples([0, 1, 11, 20], presets)))
             write(PresetSheetView(model: editor(made)), "preset-editor", scheme, size: sheet)
             write(PresetSheetView(model: editor(made)), "preset-editor-live", scheme, size: sheet, live: true)
+            var set = made
+            set.preset.instruments = [.vocals: 0, .drums: 0.35, .piano: 1.5, .acousticGuitar: 1.3]
+            let sliding = editor(set)
+            sliding.scroll.region = .instrument(.acousticGuitar)
+            sliding.scroll.lift = 0.6
+            write(PresetSheetView(model: sliding), "preset-editor-instruments", scheme, size: sheet)
             write(PresetSheetView(model: editor(made, query: "night fer")), "preset-editor-search", scheme, size: sheet)
             write(PresetSheetView(model: editor(PresetDraft(), adding: [albums[2].songs[0], albums[15].songs[3]].map(\.url.path), query: "moth")),
                   "preset-editor-waiting", scheme, size: sheet)

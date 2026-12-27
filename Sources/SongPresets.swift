@@ -18,6 +18,9 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
         var duration: Double
         var sound: String
         var bpm: Double?
+
+        /// The song that it is, whatever was measured of it since.
+        var mark: Substring { SongSound.mark(sound) }
     }
 
     var id: String
@@ -25,6 +28,10 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
     var examples: [Example] = []
     /// The ranges that a preset of Muskey's comes with. The ones of a preset made from examples are worked out from them.
     var ranges: [SongTrait: Range] = [:]
+    /// The instruments that somebody set by hand, each from 0 to 1.5 as the volume of an instrument in a song: 0 keeps the
+    /// songs with it out of the queue, 1 says nothing about it, and more than 1 prefers the songs with a lot of it. The
+    /// others are what the examples have in common.
+    var instruments: [SongTrait: Double] = [:]
     /// When it was made and last changed, in seconds since 1970. Muskey's presets were made before every other.
     var made: Double
     var changed: Double
@@ -33,16 +40,18 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
     /// The painted picture of its cover. Without one, the cover has the grooves alone.
     var art: Art?
 
-    init(id: String = UUID().uuidString, name: String, examples: [Example] = [], ranges: [SongTrait: Range] = [:], now: Date = Date()) {
+    init(id: String = UUID().uuidString, name: String, examples: [Example] = [], ranges: [SongTrait: Range] = [:], instruments: [SongTrait: Double] = [:],
+         now: Date = Date()) {
         self.id = id
         self.name = name
         self.examples = examples
         self.ranges = ranges
+        self.instruments = instruments
         made = now.timeIntervalSince1970
         changed = made
     }
 
-    private enum Key: String, CodingKey { case id, name, examples, ranges, made, changed, removed, art }
+    private enum Key: String, CodingKey { case id, name, examples, ranges, instruments, made, changed, removed, art }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
@@ -52,10 +61,18 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
         // A trait of a newer version is left out rather than failing the whole list.
         let ranges = try values.decodeIfPresent([String: Range].self, forKey: .ranges) ?? [:]
         self.ranges = Dictionary(uniqueKeysWithValues: ranges.compactMap { key, range in SongTrait(rawValue: key).map { ($0, range) } })
+        if let instruments = try values.decodeIfPresent([String: Double].self, forKey: .instruments) {
+            self.instruments = Dictionary(uniqueKeysWithValues: instruments.compactMap { key, value in SongTrait(rawValue: key).map { ($0, value) } })
+        }
         made = try values.decodeIfPresent(Double.self, forKey: .made) ?? 0
         changed = try values.decodeIfPresent(Double.self, forKey: .changed) ?? made
         removed = try values.decodeIfPresent(Bool.self, forKey: .removed)
         art = try? values.decodeIfPresent(Art.self, forKey: .art)
+        if !values.contains(.instruments), isStarter, let starter = Self.starters.first(where: { $0.id == id }) {
+            // Saved before the instruments had circles, when the ranges held them.
+            self.ranges = starter.ranges
+            instruments = starter.instruments
+        }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -64,6 +81,9 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
         try values.encode(name, forKey: .name)
         if !examples.isEmpty { try values.encode(examples, forKey: .examples) }
         if !ranges.isEmpty { try values.encode(Dictionary(uniqueKeysWithValues: ranges.map { ($0.key.rawValue, $0.value) }), forKey: .ranges) }
+        if !instruments.isEmpty || isStarter {
+            try values.encode(Dictionary(uniqueKeysWithValues: instruments.map { ($0.key.rawValue, $0.value) }), forKey: .instruments)
+        }
         try values.encode(made, forKey: .made)
         try values.encode(changed, forKey: .changed)
         try values.encodeIfPresent(removed, forKey: .removed)
@@ -72,8 +92,8 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
 
     // MARK: Muskey's presets
 
-    private static func starter(_ id: String, _ name: String, _ ranges: [SongTrait: (Double, Double)]) -> SongPreset {
-        var preset = SongPreset(id: "muskey." + id, name: name, ranges: ranges.mapValues { Range(middle: $0.0, spread: $0.1) })
+    private static func starter(_ id: String, _ name: String, _ ranges: [SongTrait: (Double, Double)], _ instruments: [SongTrait: Double] = [:]) -> SongPreset {
+        var preset = SongPreset(id: "muskey." + id, name: name, ranges: ranges.mapValues { Range(middle: $0.0, spread: $0.1) }, instruments: instruments)
         preset.made = 0
         preset.changed = 0
         return preset
@@ -82,15 +102,47 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
     /// The presets that Muskey comes with, which need no examples.
     static let starters: [SongPreset] = [
         starter("happy-electronic", String(localized: "Happy upbeat electronic"),
-                [.happiness: (0.88, 0.15), .energy: (0.8, 0.2), .danceability: (0.75, 0.25), .synthesizer: (0.85, 0.2), .acoustic: (0.15, 0.2), .rap: (0.25, 0.22)]),
+                [.happiness: (0.88, 0.15), .energy: (0.8, 0.2), .danceability: (0.75, 0.25), .acoustic: (0.15, 0.2)], [.synthesizer: 1.4, .rap: 0.4]),
         starter("slow-danceable", String(localized: "Slow and danceable"),
                 [.danceability: (0.85, 0.15), .energy: (0.35, 0.2), .pace: (0.3, 0.2), .tempo: (0.3, 0.22)]),
-        starter("electric-guitar", String(localized: "Instrumental electric guitar"), [.electricGuitar: (0.92, 0.12), .vocals: (0.08, 0.12)]),
+        starter("electric-guitar", String(localized: "Instrumental electric guitar"), [:], [.electricGuitar: 1.5, .vocals: 0]),
         starter("contemplative", String(localized: "Contemplative"),
-                [.energy: (0.2, 0.15), .happiness: (0.15, 0.15), .vocals: (0.2, 0.25), .danceability: (0.25, 0.25)]),
+                [.energy: (0.2, 0.15), .happiness: (0.15, 0.15), .danceability: (0.25, 0.25)], [.vocals: 0.3, .drums: 0.5]),
         starter("calm", String(localized: "Calm"), [.energy: (0.15, 0.13), .acoustic: (0.85, 0.2), .pace: (0.3, 0.25), .happiness: (0.45, 0.25)]),
-        starter("sleep", String(localized: "Sleep"), [.energy: (0.04, 0.08), .pace: (0.1, 0.15), .vocals: (0.1, 0.2), .drums: (0.08, 0.15)]),
+        starter("sleep", String(localized: "Sleep"), [.energy: (0.04, 0.08), .pace: (0.1, 0.15)], [.vocals: 0, .drums: 0]),
     ]
+
+    /// The instruments before anybody set one by hand.
+    var ownInstruments: [SongTrait: Double] { Self.starters.first { $0.id == id }?.instruments ?? [:] }
+
+    /// A value of a slide: from 0 to 1.5 in steps of 0.01, with a catch at 1, which is hard to hit otherwise.
+    static func caught(_ value: Double) -> Double {
+        let value = (min(max(value, 0), 1.5) * 100).rounded() / 100
+        return abs(value - 1) < 0.035 ? 1 : value
+    }
+
+    mutating func set(_ instrument: SongTrait, to value: Double) {
+        // Rap is a voice too, so letting it in lets the vocals in.
+        if instrument == .rap, value > 0.005, let vocals = instruments[.vocals], vocals < 0.005 { instruments[.vocals] = 1 }
+        // Without songs and without a value of its own, 1 is what the instrument has anyway.
+        instruments[instrument] = value == 1 && examples.isEmpty && ownInstruments[instrument] == nil && ranges[instrument] == nil ? nil : value
+    }
+
+    /// Keeps the songs with an instrument out, or lets them in again.
+    mutating func toggle(_ instrument: SongTrait, at value: Double) { set(instrument, to: value > 0.005 ? 0 : 1) }
+
+    /// Back to what the songs of the preset say, or to the value that a preset of Muskey's comes with.
+    mutating func reset(_ instrument: SongTrait) { instruments[instrument] = ownInstruments[instrument] }
+
+    /// Songs with this instrument and no other. The second time, every instrument is back.
+    mutating func only(_ instrument: SongTrait) {
+        var alone = Dictionary(uniqueKeysWithValues: SongTrait.instruments.map { ($0, $0 == instrument ? 1.5 : 0) })
+        if instrument == .rap { alone[.vocals] = 1 }
+        instruments = instruments == alone ? ownInstruments : alone
+    }
+
+    /// It has something to pick songs by.
+    var hasWishes: Bool { !examples.isEmpty || !ranges.isEmpty || !instruments.isEmpty }
 
     var isStarter: Bool { id.hasPrefix("muskey.") }
 }
@@ -122,6 +174,7 @@ struct SongPresetList: Codable, Equatable, Sendable {
         guard var preset = self[id] else { return }
         preset.removed = true
         preset.examples = []
+        preset.instruments = [:]
         preset.art = nil
         save(preset, now: now)
     }
@@ -159,22 +212,42 @@ enum PresetMixer {
         })
     }
 
-    /// The ranges that a preset looks for in this library.
+    /// The ranges that a preset looks for in this library. An instrument that was set by hand has none.
     static func ranges(of preset: SongPreset, in library: SoundLibrary) -> [SongTrait: SongPreset.Range] {
         let examples = preset.examples.compactMap { example in SongSound(text: example.sound).map { library.read($0, bpm: example.bpm).places } }
-        guard !examples.isEmpty else { return preset.ranges }
-        // Songs added to a preset of Muskey's move its ranges, the more songs the further.
-        let share = Double(examples.count) / Double(examples.count + 3)
-        return fit(examples).merging(preset.ranges) { found, own in
-            SongPreset.Range(middle: found.middle * share + own.middle * (1 - share), spread: found.spread * share + own.spread * (1 - share))
-        }
+        let ranges = examples.isEmpty ? preset.ranges : {
+            // Songs added to a preset of Muskey's move its ranges, the more songs the further.
+            let share = Double(examples.count) / Double(examples.count + 3)
+            return fit(examples).merging(preset.ranges) { found, own in
+                SongPreset.Range(middle: found.middle * share + own.middle * (1 - share), spread: found.spread * share + own.spread * (1 - share))
+            }
+        }()
+        return ranges.filter { preset.instruments[$0.key] == nil }
     }
 
-    /// The ranges that say the most about the preset, narrow and away from the middle, for the screen that makes it.
+    /// How much of each instrument the preset wants, as the circles of its screen show it: what was set by hand, and for the
+    /// others what the examples have in common, which moves away from 1 the more they agree.
+    static func instruments(of preset: SongPreset, in library: SoundLibrary?) -> [SongTrait: Double] {
+        let ranges = library.map { Self.ranges(of: preset, in: $0) } ?? [:]
+        var wanted = Dictionary(uniqueKeysWithValues: SongTrait.instruments.map { instrument in
+            if let set = preset.instruments[instrument] { return (instrument, set) }
+            guard let range = ranges[instrument] else { return (instrument, 1) }
+            let agreed = min(max(1 - range.spread / 0.29, 0) * 1.6, 1)
+            let wanted = range.middle < 0.5 ? range.middle * 2 : range.middle + 0.5
+            return (instrument, 1 + (wanted - 1) * agreed)
+        })
+        // Nobody raps in a song without vocals.
+        if let vocals = wanted[.vocals], vocals < 0.005 { wanted[.rap] = 0 }
+        return wanted
+    }
+
+    /// The ranges that say the most about the preset, narrow and away from the middle, for the screen that makes it. The
+    /// instruments have circles there instead.
     static func telling(_ preset: SongPreset, in library: SoundLibrary) -> [(trait: SongTrait, range: SongPreset.Range)] {
+        let ranges = ranges(of: preset, in: library).filter { !SongTrait.instruments.contains($0.key) }
         // What a preset of Muskey's looks for was chosen, so all of it tells something.
-        if preset.examples.isEmpty { return SongTrait.allCases.compactMap { trait in preset.ranges[trait].map { (trait, $0) } } }
-        return telling(ranges(of: preset, in: library))
+        if preset.examples.isEmpty { return SongTrait.allCases.compactMap { trait in ranges[trait].map { (trait, $0) } } }
+        return telling(ranges)
     }
 
     static func telling(_ ranges: [SongTrait: SongPreset.Range], most: Int = 6) -> [(trait: SongTrait, range: SongPreset.Range)] {
@@ -187,7 +260,8 @@ enum PresetMixer {
             .prefix(most).map { $0 }
     }
 
-    /// How well every song of the library matches, as standard deviations over the library's mean.
+    /// How well every song of the library matches, as standard deviations over the library's mean, before the instruments
+    /// that were set by hand.
     static func scores(_ preset: SongPreset, in library: SoundLibrary) -> [Double] {
         let ranges = ranges(of: preset, in: library)
         var byTraits = [Double](repeating: 0, count: library.count)
@@ -208,6 +282,34 @@ enum PresetMixer {
         return zip(standard(byTraits), standard(bySound)).map { ($0 + $1) / 2 }
     }
 
+    /// What the instruments that were set by hand say about every song: how many standard deviations better or worse it
+    /// matches, and how much it has of the instruments that are off, over the little that a song without them can have.
+    static func wishes(_ preset: SongPreset, in library: SoundLibrary) -> (worth: [Double], barred: [Double]) {
+        var worth = [Double](repeating: 0, count: library.count), barred = worth
+        var most = worth, all = worth
+        for (instrument, volume) in preset.instruments {
+            guard let amounts = library.amounts(of: instrument) else { continue }
+            for (i, amount) in amounts.enumerated() {
+                // An instrument that plays half of the time is nearly as clear to hear as one that never stops.
+                let amount = Double(amount), heard = 1.25 * amount / (amount + 0.25)
+                if volume < 1 {
+                    worth[i] -= 3 * (1 - volume) * heard
+                    if volume < 0.01 { barred[i] += max(amount - trace, 0) }
+                } else {
+                    let wanted = min((volume - 1) * 2, 1) * heard
+                    most[i] = max(most[i], wanted)
+                    all[i] += wanted
+                }
+            }
+        }
+        // With the piano and the guitar raised, a song with either of them is as good, and one with both only a little better.
+        for i in worth.indices { worth[i] += 3 * most[i] + 0.6 * (all[i] - most[i]) }
+        return (worth, barred)
+    }
+
+    /// The most of an instrument that a song without it is measured to have.
+    private static let trace = 0.1
+
     private static func standard(_ values: [Double]) -> [Double] {
         let mean = values.reduce(0, +) / Double(max(values.count, 1))
         let deviation = (values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(max(values.count, 1))).squareRoot()
@@ -215,14 +317,26 @@ enum PresetMixer {
     }
 
     /// The songs that match, the best first: the ones well over the library's mean, but enough of them that two queues
-    /// differ, which is two queues of songs in a big library, and at most a twelfth of it.
+    /// differ, which is two queues of songs in a big library, and at most a twelfth of it. Songs with an instrument that is
+    /// off only come when hardly any song is without it.
     static func matches(_ preset: SongPreset, in library: SoundLibrary, among allowed: (String) -> Bool = { _ in true }) -> [String] {
-        let scores = scores(preset, in: library)
-        let order = library.ids.indices.filter { allowed(library.ids[$0]) }.sorted { (scores[$0], library.ids[$1]) > (scores[$1], library.ids[$0]) }
+        let wishes = Self.wishes(preset, in: library)
+        var scores = Self.scores(preset, in: library)
+        if !preset.instruments.isEmpty { scores = standard(zip(scores, wishes.worth).map { $0 + $1 }) }
+        let open = library.ids.indices.filter { allowed(library.ids[$0]) }, clean = open.filter { wishes.barred[$0] <= 0 }
+        let enough = clean.count >= fewestWithout
+        if !enough { for i in open { scores[i] -= 20 * wishes.barred[i] } }
+        let order = (enough ? clean : open).sorted { (scores[$0], library.ids[$1]) > (scores[$1], library.ids[$0]) }
         let good = order.prefix { scores[$0] > 1.3 }.count
         let least = min(length * 2, max(length * 4 / 3, library.count / 10))
-        return order.prefix(min(max(good, least), max(least, library.count / 12))).map { library.ids[$0] }
+        // Instruments split a library into the songs with and without them, and a whole half can be over the mean. The best songs
+        // for three queues are enough of it.
+        let most = min(library.count / 12, preset.instruments.isEmpty ? .max : length * 3)
+        return order.prefix(min(max(good, least), max(least, most))).map { library.ids[$0] }
     }
+
+    /// The fewest songs without an instrument that a preset with that instrument off is happy with.
+    private static let fewestWithout = 10
 
     /// Names that songs are kept apart by in a queue.
     struct Names: Sendable {
