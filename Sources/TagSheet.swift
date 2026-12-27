@@ -157,44 +157,13 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
         sheet.table.log = { log.info("\($0, privacy: .public)") }
         let size = CGSize(width: Self.width + Self.margin * 2, height: Self.height(for: sheet) + Self.margin * 2)
         let panel = TagSheetPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
-        panel.becomesKeyOnlyIfNeeded = false
         panel.delegate = self
         panel.tags = sheet
         panel.actions = actions
         panel.contentView = FirstClickHostingView(rootView: TagSheetView(sheet: sheet, table: sheet.table, actions: actions))
-        var origin: NSPoint
-        if let window {
-            origin = NSPoint(x: window.frame.midX - size.width / 2, y: window.frame.maxY - 40 - size.height + Self.margin)
-        } else {
-            let visible = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-            origin = NSPoint(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2)
-            panel.level = .floating
-        }
-        if let visible = (window?.screen ?? NSScreen.main)?.visibleFrame {
-            origin.x = min(max(origin.x, visible.minX - Self.margin), visible.maxX - size.width + Self.margin)
-            origin.y = min(max(origin.y, visible.minY - Self.margin), visible.maxY - size.height + Self.margin)
-        }
-        panel.setFrame(NSRect(origin: origin, size: size), display: false)
         self.panel = panel
         parent = window
-        NSApp.takeFocus()
-        // ⌘I over the HUD works with another app in front, and the library then stayed behind that app's windows with
-        // the sheet on it. The library comes to the front with the sheet, and Muskey asks once more when macOS kept the
-        // other app in front.
-        window?.orderFrontRegardless()
-        window?.addChildWindow(panel, ordered: .above)
-        panel.makeKeyAndOrderFront(nil)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            guard let self, self.panel === panel, NSWorkspace.shared.frontmostApplication != .current else { return }
-            NSApp.takeFocus()
-            window?.orderFrontRegardless()
-            panel.makeKeyAndOrderFront(nil)
-        }
+        panel.show(over: window, margin: Self.margin) { [weak self] in self?.panel === panel }
         onShown(true)
         log.info("tag sheet: \(sheet.table.rows.count) songs\(sheet.downloads ? " of an album that downloads" : "", privacy: .public)")
         // The grid may not exist yet, so the request stays until it is in the panel.
@@ -337,6 +306,68 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Tags")
     }
 }
 
+extension NSPanel {
+    /// Shows a sheet under the title bar of `window`, the library, or in the middle of the screen without one. `margin` is
+    /// the room for the shadow around its glass, which may reach past the edges of the screen. `shown` is false once
+    /// another sheet took its place.
+    @MainActor func show(over window: NSWindow?, margin: CGFloat, while shown: @escaping @MainActor () -> Bool) {
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = false
+        let size = frame.size
+        var origin: NSPoint
+        if let window {
+            origin = NSPoint(x: window.frame.midX - size.width / 2, y: window.frame.maxY - 40 - size.height + margin)
+        } else {
+            let visible = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+            origin = NSPoint(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2)
+            level = .floating
+        }
+        if let visible = (window?.screen ?? NSScreen.main)?.visibleFrame {
+            origin.x = min(max(origin.x, visible.minX - margin), visible.maxX - size.width + margin)
+            origin.y = min(max(origin.y, visible.minY - margin), visible.maxY - size.height + margin)
+        }
+        setFrame(NSRect(origin: origin, size: size), display: false)
+        NSApp.takeFocus()
+        // ⌘I over the HUD works with another app in front, and the library then stayed behind that app's windows with
+        // the sheet on it. The library comes to the front with the sheet, and Muskey asks once more when macOS kept the
+        // other app in front.
+        window?.orderFrontRegardless()
+        window?.addChildWindow(self, ordered: .above)
+        makeKeyAndOrderFront(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, shown(), NSWorkspace.shared.frontmostApplication != .current else { return }
+            NSApp.takeFocus()
+            window?.orderFrontRegardless()
+            makeKeyAndOrderFront(nil)
+        }
+    }
+}
+
+extension NSEvent {
+    /// What an editing shortcut does in the field of a panel, in case the main menu doesn't answer it.
+    var editingAction: Selector? {
+        switch (modifierFlags.intersection(.deviceIndependentFlagsMask), charactersIgnoringModifiers?.lowercased()) {
+        case (.command, "v"): #selector(NSText.paste(_:))
+        case (.command, "c"): #selector(NSText.copy(_:))
+        case (.command, "x"): #selector(NSText.cut(_:))
+        case (.command, "a"): #selector(NSText.selectAll(_:))
+        case (.command, "z"): Selector(("undo:"))
+        case ([.command, .shift], "z"): Selector(("redo:"))
+        default: nil
+        }
+    }
+
+    /// ⌘↩, with Return or the Enter key of the keypad.
+    var isCommandReturn: Bool {
+        let flags = modifierFlags.intersection(.deviceIndependentFlagsMask)
+        return (flags == .command || flags == [.command, .numericPad]) && (keyCode == 36 || keyCode == 76)
+    }
+}
+
 /// Takes the keyboard as a borderless panel. ⌘↩ saves from the field of a cell too, and the editing shortcuts reach
 /// the field in case the main menu doesn't answer them.
 final class TagSheetPanel: NSPanel {
@@ -346,8 +377,7 @@ final class TagSheetPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command || flags == [.command, .numericPad], event.keyCode == 36 || event.keyCode == 76 {
+        if event.isCommandReturn {
             MainActor.assumeIsolated {
                 tags?.table.endEditing()
                 actions.save()
@@ -355,17 +385,8 @@ final class TagSheetPanel: NSPanel {
             return true
         }
         if firstResponder is NSTextView {
-            let action: Selector? = switch (flags, event.charactersIgnoringModifiers?.lowercased()) {
-            case (.command, "v"): #selector(NSText.paste(_:))
-            case (.command, "c"): #selector(NSText.copy(_:))
-            case (.command, "x"): #selector(NSText.cut(_:))
-            case (.command, "a"): #selector(NSText.selectAll(_:))
-            case (.command, "z"): Selector(("undo:"))
-            case ([.command, .shift], "z"): Selector(("redo:"))
-            default: nil
-            }
-            if let action, NSApp.sendAction(action, to: nil, from: self) { return true }
-        } else if let tags, flags.contains(.command) {
+            if let action = event.editingAction, NSApp.sendAction(action, to: nil, from: self) { return true }
+        } else if let tags, event.modifierFlags.contains(.command) {
             if MainActor.assumeIsolated({ TagGridKeys.handle(event, model: tags.table, actions: actions) }) { return true }
         }
         return super.performKeyEquivalent(with: event)
@@ -965,20 +986,10 @@ struct TagSheetView: View {
     /// ⌘I's footer: Cancel and Save share the width, after the notice.
     private var halves: some View {
         HStack(spacing: 8) {
-            if let notice = sheet.notice { noticePill(notice) }
+            if let notice = sheet.notice { SheetNotice(text: notice, palette: palette) }
             wideButton("Cancel", key: escape, cancel: true, enabled: true) { TagSheet.shared.close(force: true) }
             wideButton(sheet.saveTitle, key: "⌘↩", cancel: false, enabled: sheet.canSave) { actions.save() }
         }
-    }
-
-    private func noticePill(_ notice: String) -> some View {
-        Text(notice)
-            .font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(palette.muted)
-            .padding(.horizontal, 9)
-            .frame(height: 20)
-            .background(Capsule().fill(palette.ink.opacity(0.07)))
-            .fixedSize()
     }
 
     /// A button of half the footer: Cancel tinted red, Save in the ink of the sheet's other buttons.
@@ -1005,15 +1016,7 @@ struct TagSheetView: View {
     private var buttons: some View {
         HStack(spacing: 12) {
             Spacer(minLength: 0)
-            if let notice = sheet.notice {
-                Text(notice)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(palette.muted)
-                    .padding(.horizontal, 9)
-                    .frame(height: 20)
-                    .background(Capsule().fill(palette.ink.opacity(0.07)))
-                    .fixedSize()
-            }
+            if let notice = sheet.notice { SheetNotice(text: notice, palette: palette) }
             if sheet.review {
                 // Close leaves the album downloading into Downloads, and Remove stops it and throws its songs away.
                 button("Remove Album", key: "⌘⌫", primary: false, enabled: true) { actions.remove() }
@@ -1032,6 +1035,39 @@ struct TagSheetView: View {
     private var escape: String { table.editing == nil ? "esc" : "" }
 
     private func button(_ title: String, key: String, primary: Bool, enabled: Bool, action: @escaping () -> Void) -> some View {
+        SheetButton(title: title, key: key, primary: primary, enabled: enabled, palette: palette, action: action)
+    }
+}
+
+/// A short note in the footer of a sheet over the library, such as Unsaved changes.
+struct SheetNotice: View {
+    let text: String
+    let palette: Palette
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(palette.muted)
+            .padding(.horizontal, 9)
+            .frame(height: 20)
+            .background(Capsule().fill(palette.ink.opacity(0.07)))
+            .fixedSize()
+    }
+}
+
+/// A button in the footer of a sheet over the library, with its key after its name.
+struct SheetButton: View {
+    let title: String
+    var key = ""
+    var primary = false
+    /// Tinted red, for a button that deletes.
+    var deletes = false
+    var enabled = true
+    let palette: Palette
+    let action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Text(title).font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -1041,11 +1077,11 @@ struct TagSheetView: View {
                         .foregroundStyle(palette.ink.opacity(0.55))
                 }
             }
-            .foregroundStyle(palette.ink.opacity(enabled ? 1 : 0.4))
+            .foregroundStyle(deletes ? StripColors.text(.red, colorScheme) : palette.ink.opacity(enabled ? 1 : 0.4))
             .padding(.horizontal, 12)
             .frame(height: 26)
             // A disabled button keeps its pill, which the light glass would wash out with the whole button dimmed.
-            .background(Capsule().fill(palette.ink.opacity(primary ? (enabled ? 0.14 : 0.08) : 0.06)))
+            .background(Capsule().fill(deletes ? StripColors.tint(.red, strong: false, colorScheme) : palette.ink.opacity(primary ? (enabled ? 0.14 : 0.08) : 0.06)))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

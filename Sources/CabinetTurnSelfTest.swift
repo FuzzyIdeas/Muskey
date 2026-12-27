@@ -221,8 +221,8 @@ enum CabinetTurnSelfTest {
         model.view = .hidden
         report(model.shown.map(\.id) == model.hiddenAlbums.map(\.id) && model.frontAlbum?.id == albums[4].id,
                "hidden: Hidden opens on the album hidden last (\(model.frontAlbum?.title ?? "none"))")
-        report(LibraryView.hidden.next(1, in: model.tabs) == .albums && LibraryView.albums.next(-1, in: model.tabs) == .hidden,
-               "hidden: Tab goes from Hidden to Albums, and Shift-Tab back")
+        report(LibraryView.recordings.next(1, in: model.tabs) == .hidden && LibraryView.hidden.next(1, in: model.tabs) == .presets
+            && LibraryView.albums.next(-1, in: model.tabs) == .presets, "hidden: Tab goes from Recordings through Hidden to Presets, and Shift-Tab back")
         model.setHidden(albums[4], false)
         report(model.view == .hidden && model.shown.map(\.id) == [albums[1].id], "hidden: Unhide Album leaves Hidden open on the other hidden album")
         model.setHidden(albums[1], false)

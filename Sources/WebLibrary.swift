@@ -591,8 +591,9 @@ actor WebLibrary {
 
     /// Listens to a song and keeps how it sounds, with its key, tempo and loudness when they aren't known either: in the
     /// file's tags in one write, or here when the tags aren't written. False when the listen measured nothing, and nil
-    /// when it should be tried again later.
-    func measure(_ url: URL, known: @Sendable ([[String?]]) async -> [KnownSong?]) async -> Bool? {
+    /// when it should be tried again later. Without `writes`, the measures stay here, for a song whose file another Mac
+    /// writes.
+    func measure(_ url: URL, writes: Bool = true, known: @Sendable ([[String?]]) async -> [KnownSong?]) async -> Bool? {
         let path = url.path
         guard let read = await Self.read(url) else { return nil }
         // Another device may have measured the song since the list was made.
@@ -618,7 +619,7 @@ actor WebLibrary {
         guard !Task.isCancelled else { return nil }
         // A file that changed while the listen ran is a new download or another edit: it waits for the next round.
         guard ContentHash.of(url) == read.hash else { return nil }
-        if Self.savesAnalysis {
+        if writes, Self.savesAnalysis {
             let values = AnalysisTags.Values(key: found.key.flatMap(AnalysisTags.parseKey).map(AnalysisTags.keyText), bpm: found.bpm,
                                              loudness: heard.sound.loudness, peak: heard.peak, sound: heard.sound)
             // The tag editor tells `retagged`, which reads the new tags. They are read here as well, so a song never

@@ -104,6 +104,8 @@ A preset plays a queue of 30 songs that match it, a new one each time that it is
 
 `LibraryAnalyzer` measures the whole library on the Mac, then the songs that come later. When several Macs share a synced folder, the one named in the file `.muskey/analyzer` there writes the tags. An iPhone with a sync Mac doesn't write its measures to the tags, because two devices that change the same file leave two copies of it after a sync.
 
+On the Mac, the Presets tab of the library (`PresetGrid`) shows the presets as the covers that `PresetCover` draws, and a click on one plays a new queue. `PresetSheet` makes and edits a preset in a sheet over the library, in the same kind of panel as `TagSheet`. A song without measures waits there until it is measured alone, and its measures stay on this Mac when another Mac writes the tags of the synced folder. `LibraryPresets` leaves the songs of the hidden albums out of the songs that presets pick from, but they can still be examples.
+
 ### Hotkey
 
 The hotkey is registered with Carbon's `RegisterEventHotKey`, which works without the Accessibility permission.
@@ -566,6 +568,7 @@ A scroll over a stem changes its volume, from 0 to 150 %, by 1 % for every 3 poi
 | `--link-reasons LINK` | Read a list as `/api/link` does, ask why its unavailable songs can't be played as `/api/linkreasons` does, print the groups as JSON, and quit |
 | `--analyze-folder PATH` | Run Analyze on the songs of a folder, print what changed in each file, and quit. It needs `--library-tags FILE`, a separate file for the list of tags, so that the list of the real library stays as it is. The tags of the songs are written, so use copies |
 | `--print-presets` | Print a queue of each preset from the library, and quit |
+| `--presets-render DIR` | Write a PNG of the library's Presets tab and of the preset editor in each of their states, with made-up songs, and quit |
 | `--sound-install PATH` | Install the song analysis model from a zip that `make traits-model` built, and quit |
 | `--test-sentry` | Send one event to the `dev` environment of Muskey's Sentry project, print its ID, and quit |
 | `--test-hang S` | Block the main thread for S seconds, 3 seconds after launch, and report hangs to Sentry from 2 seconds on |

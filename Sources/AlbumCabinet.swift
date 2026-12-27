@@ -38,11 +38,11 @@ enum AlbumsGlass {
 // MARK: Model
 
 /// What Albums shows: every album in a riffle, the artists in a list beside a riffle of the picked artist's albums, the
-/// songs that Muskey Player played last, the downloads that wait for Keep, the recordings of the microphone, or the
-/// albums hidden from the others. 1 to 6 pick one, and Albums opens on the one that showed last. Hidden is a tab only
-/// while an album is hidden.
+/// songs that Muskey Player played last, the downloads that wait for Keep, the recordings of the microphone, the
+/// albums hidden from the others, or the presets. 1 to 7 pick one, and Albums opens on the one that showed last. Hidden is
+/// a tab only while an album is hidden. Presets comes after it, so the keys of the tabs go up from left to right.
 enum LibraryView: String, CaseIterable, Identifiable {
-    case albums, artists, recents, downloads, recordings, hidden
+    case albums, artists, recents, downloads, recordings, hidden, presets
 
     var id: String { rawValue }
 
@@ -54,6 +54,7 @@ enum LibraryView: String, CaseIterable, Identifiable {
         case .downloads: "Downloads"
         case .recordings: "Recordings"
         case .hidden: "Hidden"
+        case .presets: "Presets"
         }
     }
 
@@ -66,6 +67,7 @@ enum LibraryView: String, CaseIterable, Identifiable {
         case .downloads: "4"
         case .recordings: "5"
         case .hidden: "6"
+        case .presets: "7"
         }
     }
 
@@ -247,6 +249,13 @@ struct LibraryArtist: Identifiable, Equatable {
             orderSaves = orderSaves.filter { $0.value == .saving }
         }
     }
+    /// The preset whose songs Muskey Player plays, by its id, which Presets marks.
+    @Published var playingPreset: String?
+    /// The preset that the arrows picked or that was clicked last, by its id, which Return plays and ⌘I edits.
+    @Published var pickedPreset: String?
+    /// The presets of this library. Renders and self-tests have their own.
+    var presets = LibraryPresets.shared { didSet { watchPresets() } }
+    private var presetsChange: AnyCancellable?
     /// Save order of an album, by its id: while it writes the order, once it wrote it, or after the write failed.
     @Published private(set) var orderSaves: [String: OrderSave] = [:]
     /// The song highlighted on the back of the turned cover, which ↑ and ↓ move and Return plays, or in the column of
@@ -329,6 +338,11 @@ struct LibraryArtist: Identifiable, Equatable {
     var songTempo: (MacAlbum, MacAlbum.Song) -> Double? = { _, song in song.bpm }
     var queue: (MacAlbum, Bool) -> Void = { _, _ in }
     var queueable: () -> Bool = { false }
+    var playPreset: (SongPreset) -> Void = { _ in }
+    /// New preset, Edit preset, or songs added to a preset that aren't measured yet.
+    var onEditPreset: (PresetSheetModel) -> Void = { _ in }
+    /// What Add to preset did, for the pill.
+    var onPresetNote: (String) -> Void = { _ in }
     var close: () -> Void = {}
     var openSettings: () -> Void = {}
     /// Take Out of Playlist (no playlist) and Add to Playlist on songs of an album.
@@ -397,12 +411,18 @@ struct LibraryArtist: Identifiable, Equatable {
                 self.marksChanged()
             }
         }
+        watchPresets()
         flow.onFront = { [weak self] front in self?.frontChanged(front) }
         flow.onFlip = { [weak self] id in self?.flipChanged(id) }
         covers.onReset = { [weak self] in
             guard let self, !shown.isEmpty, riffles else { return }
             covers.request(shown, around: flow.front)
         }
+    }
+
+    /// The tab, its count and the menus of the song lists show the presets, so they change with them.
+    private func watchPresets() {
+        presetsChange = presets.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
     }
 
     /// Reads the albums, and reads them again every few seconds while tags of new files are read, for at most four
@@ -753,7 +773,7 @@ struct LibraryArtist: Identifiable, Equatable {
         case .artists: artists.first { $0.id == artist }?.albums ?? []
         case .recordings: recordings
         case .hidden: hiddenAlbums
-        case .recents, .downloads: []
+        case .recents, .downloads, .presets: []
         }
         if onShelf.count != shelfCount { shelfCount = onShelf.count }
         flow.setSoftStart(onShelf.count)
@@ -1319,9 +1339,10 @@ struct LibraryArtist: Identifiable, Equatable {
                 menu.items.last?.isEnabled = !syncer.isSyncing(link)
             }
         }
-        if !recording, let openIn = OutLinkMenu.item(OpenIn.album(album)) {
+        if !recording {
             menu.addItem(.separator())
-            menu.addItem(openIn)
+            menu.addItem(presetItem(for: album))
+            if let openIn = OutLinkMenu.item(OpenIn.album(album)) { menu.addItem(openIn) }
         }
         // A hidden album leaves Albums and Artists for Hidden, until it is shown again, and only Unhide Album takes it
         // from there.
@@ -2090,6 +2111,7 @@ struct AlbumCabinetView<Recents: View>: View {
     @State private var orderFrame: CGRect?
 
     private var palette: Palette { Palette.of(colorScheme) }
+    private var presets: LibraryPresets { model.presets }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -2119,6 +2141,8 @@ struct AlbumCabinetView<Recents: View>: View {
             } else {
                 CabinetStage(model: model, flow: model.flow, covers: model.covers, palette: palette, layout: CabinetLayout(width: AlbumsGlass.width))
             }
+        } else if model.view == .presets {
+            PresetGrid(model: model, palette: palette)
         } else if model.view == .downloads {
             DownloadsView(list: downloads, table: downloads.table, palette: palette, width: AlbumsGlass.width, height: CabinetLayout.height)
         } else if model.view == .recents {
@@ -2206,20 +2230,10 @@ struct AlbumCabinetView<Recents: View>: View {
             // Recordings are always newest first, so they have no order.
             if model.view == .recordings, !model.recordings.isEmpty { layoutSwitch(fit) }
             if model.view == .downloads, downloads.count > 1 {
-                Button { downloads.keepAll() } label: {
-                    Text("Keep All")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(palette.ink)
-                        .padding(.horizontal, 10)
-                        .frame(height: 20)
-                        .background(Capsule().strokeBorder(palette.ink.opacity(0.22), lineWidth: 1))
-                        .contentShape(Capsule())
-                        .fixedSize()
-                }
-                .buttonStyle(.plain)
-                .focusable(false)
-                .help("Keep every download in the library")
+                titleButton("Keep All") { downloads.keepAll() }
+                    .help("Keep every download in the library")
             }
+            if model.view == .presets, presets.ready { titleButton("New preset") { model.newPreset() } }
             if model.view == .recents, recentsCount > 0 {
                 ClearRecentsButton(count: recentsCount, palette: palette, action: clearRecents)
             }
@@ -2233,7 +2247,9 @@ struct AlbumCabinetView<Recents: View>: View {
                 }
                 HStack(spacing: 6) {
                     ForEach(window) { action in
-                        RoundButton(symbol: action.symbol, help: action.help, label: action.label, key: action.key, palette: palette, action: action.action)
+                        // With every tab there is no room for the name that opens beside a button under the pointer. It would push
+                        // the tabs under the traffic lights, so the tooltip has it.
+                        RoundButton(symbol: action.symbol, help: action.help, label: fit < .bare ? action.label : nil, key: action.key, palette: palette, action: action.action)
                     }
                 }
             } else {
@@ -2242,7 +2258,24 @@ struct AlbumCabinetView<Recents: View>: View {
         }
     }
 
-    /// The view shows controls of its own in the title row: the layout and the order, Keep All or the trash of Recents.
+    /// A button of the view in the title row.
+    private func titleButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(palette.ink)
+                .padding(.horizontal, 10)
+                .frame(height: 20)
+                .background(Capsule().strokeBorder(palette.ink.opacity(0.22), lineWidth: 1))
+                .contentShape(Capsule())
+                .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+    }
+
+    /// The view shows controls of its own in the title row: the layout and the order, Keep All, the trash of Recents or New
+    /// preset.
     private var viewControls: Bool {
         switch model.view {
         case .albums, .artists: model.status == .ready
@@ -2250,11 +2283,13 @@ struct AlbumCabinetView<Recents: View>: View {
         case .recents: recentsCount > 0
         case .recordings: !model.recordings.isEmpty
         case .hidden: !model.hiddenAlbums.isEmpty
+        case .presets: presets.ready
         }
     }
 
-    /// Albums, Artists, Recents, Downloads, Recordings and Hidden, with the one that shows filled in. In a narrower
-    /// fit they keep less space around their names, and the narrowest leaves their keys to the tooltips.
+    /// Albums, Artists, Recents, Downloads, Recordings, Hidden and Presets, with the one that shows filled in. In a narrower
+    /// fit they keep less space around their names, and the narrowest leaves their keys, and the names of the buttons beside
+    /// them, to the tooltips.
     private func tabs(_ fit: HeaderFit) -> some View {
         HStack(spacing: 2) {
             ForEach(model.tabs) { view in
@@ -2361,6 +2396,8 @@ struct AlbumCabinetView<Recents: View>: View {
             return model.recordings.isEmpty ? nil : count(model.recordings.count, "recording", "recordings")
         case .hidden:
             return model.hiddenAlbums.isEmpty ? nil : count(model.hiddenAlbums.count, "album", "albums")
+        case .presets:
+            return presets.shown.isEmpty ? nil : count(presets.shown.count, "preset", "presets")
         case .albums, .artists:
             if model.pending > 0 { return "Reading \(count(model.pending, "song", "songs"))" }
             guard model.status == .ready else { return nil }
@@ -2439,6 +2476,11 @@ struct AlbumCabinetView<Recents: View>: View {
                     hint(["↩"], "play")
                     hint(["⌫"], "remove")
                     hint(["⌘", "I"], "edit tags")
+                }
+            case .presets:
+                if !presets.shown.isEmpty {
+                    hint(["↩"], "play")
+                    hint(["⌘", "I"], "edit preset")
                 }
             case .downloads:
                 // The keys of a table (arrows, Return, Tab, Escape, copy, paste, undo) get no hints.
@@ -2662,7 +2704,7 @@ private func gridRows(count: Int, picked: Int, columns: Int, height: CGFloat, ro
     return first * columns ..< min(count, (first + rows) * columns)
 }
 
-private func gridColumns(_ count: Int) -> [GridItem] {
+func gridColumns(_ count: Int) -> [GridItem] {
     Array(repeating: GridItem(.fixed(CabinetGrid.cell), spacing: CabinetGrid.spacing), count: count)
 }
 
@@ -2676,7 +2718,7 @@ private struct ScrollTarget<Value: Equatable>: Equatable {
 /// Scrolls to the album or the artist picked. One that Jump to, Show in Library or a song played elsewhere picked comes
 /// to the middle, after the rows that changed with it are laid out. One that a key or a click picked comes into sight
 /// with the least scrolling. Both glide, so the grid never jumps under the pointer.
-@MainActor private func scroll(_ reader: ScrollViewProxy, to id: some Hashable, revealed: Bool) {
+@MainActor func scroll(_ reader: ScrollViewProxy, to id: some Hashable, revealed: Bool) {
     if revealed {
         DispatchQueue.main.async { withAnimation(.easeInOut(duration: 0.3)) { reader.scrollTo(id, anchor: .center) } }
     } else {
@@ -2704,7 +2746,7 @@ private struct RowsUnderTitleRow: PreferenceKey {
 }
 
 /// Tells the title row whether the grid has rows under it.
-private struct ReportsRowsUnderTitleRow: ViewModifier {
+struct ReportsRowsUnderTitleRow: ViewModifier {
     @State private var scrolled = false
 
     func body(content: Content) -> some View {
@@ -2803,6 +2845,46 @@ final class VariableBlurView: NSView {
     }()
 }
 
+/// A tile of a grid of covers: the cover, the names under it, and a fill behind both while the tile is picked or under the
+/// pointer.
+struct CabinetTile<Cover: View, Corner: View, Names: View>: View {
+    let on: Bool
+    let over: Bool
+    /// The next click plays it, which a play button in the middle of the cover says.
+    let plays: Bool
+    let palette: Palette
+    @ViewBuilder let cover: Cover
+    @ViewBuilder let corner: Corner
+    @ViewBuilder let names: Names
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            cover
+                .frame(width: CabinetGrid.cover, height: CabinetGrid.cover)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .shadow(color: .black.opacity(0.22), radius: 3, y: 1.5)
+                .overlay(alignment: .topTrailing) { corner.padding(5) }
+                .overlay {
+                    if plays {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(.black.opacity(0.45)))
+                    }
+                }
+                .padding(.bottom, 4)
+            names
+        }
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .frame(width: CabinetGrid.cover, alignment: .leading)
+        .padding(CabinetGrid.inset)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.ink.opacity(on ? 0.12 : over ? 0.06 : 0)))
+        .contentShape(Rectangle())
+    }
+}
+
 /// The albums as covers in rows, the album picked filled in. A click on a cover picks its album, a click on the album
 /// picked plays it, and a right-click opens the same menu as on a sleeve.
 private struct AlbumGrid: View {
@@ -2858,28 +2940,13 @@ private struct AlbumGrid: View {
     private func tile(_ album: MacAlbum, index: Int) -> some View {
         let on = index == picked.index
         let over = hovered == album.id
-        return VStack(alignment: .leading, spacing: 2) {
+        return CabinetTile(on: on, over: over, plays: on && over, palette: palette) {
             cover(album)
-                .frame(width: CabinetGrid.cover, height: CabinetGrid.cover)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .shadow(color: .black.opacity(0.22), radius: 3, y: 1.5)
-                .overlay(alignment: .topTrailing) {
-                    if over, !renderingPreview, !OpenIn.album(album).isEmpty {
-                        OpenInButton(palette: palette, size: 24, overCover: true) { OpenIn.album(album) }
-                            .padding(5)
-                    }
-                }
-                // The album picked plays on the next click.
-                .overlay {
-                    if on, over {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(Circle().fill(.black.opacity(0.45)))
-                    }
-                }
-                .padding(.bottom, 4)
+        } corner: {
+            if over, !renderingPreview, !OpenIn.album(album).isEmpty {
+                OpenInButton(palette: palette, size: 24, overCover: true) { OpenIn.album(album) }
+            }
+        } names: {
             Text(album.title)
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .foregroundStyle(palette.ink)
@@ -2887,12 +2954,6 @@ private struct AlbumGrid: View {
                 .font(.system(size: 11, weight: .medium, design: .rounded))
                 .foregroundStyle(palette.muted)
         }
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .frame(width: CabinetGrid.cover, alignment: .leading)
-        .padding(CabinetGrid.inset)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.ink.opacity(on ? 0.12 : over ? 0.06 : 0)))
-        .contentShape(Rectangle())
         .onTapGesture { model.gridClick(index) }
         // The pointer can enter and leave a tile before the grid draws again, so the leave reads what is hovered now
         // instead of `over`, which the last drawing captured.
@@ -3187,7 +3248,7 @@ private struct ArtistGrid: View {
 }
 
 /// Takes only right-clicks, for the menu of a tile, and lets the other clicks through to the tile under it.
-private struct RightClick: NSViewRepresentable {
+struct RightClick: NSViewRepresentable {
     let action: (NSEvent, NSView) -> Void
 
     func makeNSView(context _: Context) -> RightClickView { RightClickView() }
@@ -4196,7 +4257,7 @@ private struct CabinetBackContent: View, Equatable {
 /// Three bars on the tile of the song that plays, which rise and fall while Muskey Player plays it and stand still while
 /// it is paused or Reduce Motion is on, as on the iPhone. Only the row of the song that plays draws them, so the timeline
 /// redraws one small view.
-private struct CabinetPlayingBars: View {
+struct CabinetPlayingBars: View {
     let playing: Bool
     let color: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -4290,8 +4351,8 @@ private enum CoverListTint {
     }
 }
 
-/// Take Out of Playlist and Add to Playlist at the top of the menu of a song in a song list, for the songs picked when
-/// the song is one of them, or for that song alone.
+/// Take Out of Playlist, Add to Playlist and Add to preset at the top of the menu of a song in a song list, for the songs
+/// picked when the song is one of them, or for that song alone.
 struct SongListMenu: Equatable {
     let model: AlbumCabinetModel
     let album: MacAlbum
@@ -4299,16 +4360,20 @@ struct SongListMenu: Equatable {
     let playlist: Bool
     /// The playlists that the songs can be added to.
     let targets: [MacAlbum]
+    /// The presets that the songs can be examples of. Nil for a recording, which no preset picks.
+    let presets: [SongPreset]?
 
     @MainActor init(model: AlbumCabinetModel, album: MacAlbum) {
         self.model = model
         self.album = album
         playlist = MacPlaylistSongs.isPlaylist(album) && !album.songs.isEmpty
         targets = model.playlists(except: album)
+        presets = RecordingShelf.isRecording(album) ? nil : model.presets.newestFirst
     }
 
     static func == (a: Self, b: Self) -> Bool {
         a.album.id == b.album.id && a.playlist == b.playlist && a.targets.map(\.id) == b.targets.map(\.id) && a.targets.map(\.title) == b.targets.map(\.title)
+            && a.presets?.map(\.id) == b.presets?.map(\.id) && a.presets?.map(\.name) == b.presets?.map(\.name)
     }
 
     @MainActor func pick(_ index: Int, _ toggle: Bool, _ range: Bool) { model.pickSong(index, toggle: toggle, range: range) }
@@ -4340,7 +4405,20 @@ struct SongListMenu: Equatable {
                 Label(several ? "Move \(songs.count) Songs to Playlist" : "Move to Playlist", systemImage: PlaylistSongs.Action.move.icon)
             }
         }
-        if playlist || !targets.isEmpty { Divider() }
+        if let presets {
+            let picked = songs.filter(album.songs.indices.contains).map { album.songs[$0] }
+            Menu {
+                Button { model.newPreset(with: picked) } label: { Label("New preset", systemImage: "plus") }
+                if !presets.isEmpty { Divider() }
+                ForEach(presets) { preset in
+                    // The preset as it is at the click, since the menu only follows the names of the presets.
+                    Button(preset.name) { model.add(picked, to: model.presets.list[preset.id] ?? preset) }
+                }
+            } label: {
+                Label(several ? "Add \(songs.count) songs to preset" : "Add to preset", systemImage: "dial.medium")
+            }
+        }
+        if playlist || !targets.isEmpty || presets != nil { Divider() }
     }
 }
 

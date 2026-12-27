@@ -17,6 +17,13 @@ struct JumpLibrary: Sendable {
     /// Songs whose tags aren't read yet, which count as songs without tags until they are.
     let pending: Int
 
+    /// The library with the plays as they are now. `albums` is called off the main thread.
+    @MainActor static func build(pending: Int = 0, albums: @escaping @Sendable () -> [MacAlbum]) async -> JumpLibrary {
+        let plays = SongPlays.all
+        let played = Dictionary(RecentSongs.load().filter(\.url.isFileURL).map { ($0.url.standardizedFileURL.path, $0.played) }, uniquingKeysWith: max)
+        return await Task.detached(priority: .userInitiated) { build(albums: albums(), pending: pending, plays: plays, played: played) }.value
+    }
+
     /// Made off the main thread. `plays` are the plays of each file by its path and `played` when each one played
     /// last, from `SongPlays` and `RecentSongs`.
     static func build(albums: [MacAlbum], pending: Int, plays: [String: Int], played: [String: Date]) -> JumpLibrary {
@@ -387,12 +394,7 @@ struct JumpRow: Identifiable, Equatable {
                 guard !Preferences.shared.remoteFolders.isEmpty else { return model.set(nil, status: .noFolders) }
                 let index = await WebRemote.shared.folderIndex()
                 let read = await WebLibrary.shared.albumTags(index)
-                let plays = SongPlays.all
-                let played = Dictionary(RecentSongs.load().filter(\.url.isFileURL).map { ($0.url.standardizedFileURL.path, $0.played) },
-                                        uniquingKeysWith: max)
-                let built = await Task.detached(priority: .userInitiated) {
-                    JumpLibrary.build(albums: MacAlbums.group(index, tags: read.tags), pending: read.pending, plays: plays, played: played)
-                }.value
+                let built = await JumpLibrary.build(pending: read.pending) { MacAlbums.group(index, tags: read.tags) }
                 guard !Task.isCancelled else { return }
                 library = built
                 model.set(built, status: .ready)
@@ -424,22 +426,11 @@ final class JumpKeyPanel: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        // Return and the Enter key of the keypad.
-        if flags == .command || flags == [.command, .numericPad], event.keyCode == 36 || event.keyCode == 76 {
+        if event.isCommandReturn {
             onReveal()
             return true
         }
-        let action: Selector? = switch (flags, event.charactersIgnoringModifiers?.lowercased()) {
-        case (.command, "v"): #selector(NSText.paste(_:))
-        case (.command, "c"): #selector(NSText.copy(_:))
-        case (.command, "x"): #selector(NSText.cut(_:))
-        case (.command, "a"): #selector(NSText.selectAll(_:))
-        case (.command, "z"): Selector(("undo:"))
-        case ([.command, .shift], "z"): Selector(("redo:"))
-        default: nil
-        }
-        if let action, NSApp.sendAction(action, to: nil, from: self) { return true }
+        if let action = event.editingAction, NSApp.sendAction(action, to: nil, from: self) { return true }
         return super.performKeyEquivalent(with: event)
     }
 }

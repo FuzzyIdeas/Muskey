@@ -962,6 +962,7 @@ enum PitchSelfTest {
         report(AnalysisTags.selfTest(), "analysis tags    key names, Camelot and Open Key codes")
         SmartShuffle.selfTest(report: report)
         PresetsSelfTest.run(report: report)
+        MainActor.assumeIsolated { PresetsSelfTest.library(report: report) }
         ListLength.selfTest(report: report)
         LinkDetailsSelfTest.run(report: report)
         AlbumAddSelfTest.run(report: report)

@@ -475,11 +475,13 @@ private struct LibraryPane: View {
 }
 
 /// How many songs of the music folders were measured for the presets and the smart shuffle, and the button that measures the
-/// rest. The first run downloads the song analysis model.
-private struct AnalyzeLibraryRow: View {
+/// rest. The first run downloads the song analysis model. The library's Presets tab and the preset editor show it too, until
+/// enough songs are measured.
+struct AnalyzeLibraryRow: View {
     @ObservedObject private var analyzer = LibraryAnalyzer.shared
     @ObservedObject private var model = ModelDownload.songSound
     @State private var asking = false
+    @Environment(\.renderingPreview) private var renderingPreview
 
     var body: some View {
         LabeledContent("Analyze library") {
@@ -509,9 +511,16 @@ private struct AnalyzeLibraryRow: View {
                 }
             }
         }
-        .task { await analyzer.count() }
-        .alert("Download the song analysis model (26 MB)?", isPresented: $asking) {
-            Button("Download") { analyzer.analyzeWithModel() }
+        .task { if !renderingPreview { await analyzer.count() } }
+        .asksForSongModel($asking) { analyzer.analyzeWithModel() }
+    }
+}
+
+extension View {
+    /// The question before the download of the model that measures how songs sound.
+    func asksForSongModel(_ asking: Binding<Bool>, download: @escaping () -> Void) -> some View {
+        alert("Download the song analysis model (26 MB)?", isPresented: asking) {
+            Button("Download", action: download)
             Button("Cancel", role: .cancel) {}
         }
     }

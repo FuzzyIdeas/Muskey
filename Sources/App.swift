@@ -2068,6 +2068,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { renderJumpPreviews(to: dir) }
             exit(0)
         }
+        if let dir = TestFlags.value("--presets-render") {
+            MainActor.assumeIsolated { renderPresetPreviews(to: dir) }
+            exit(0)
+        }
         if TestFlags.has("--source-links-selftest") { SourceLinksSelfTest.runAll() }
         if TestFlags.has("--open-in-selftest") { OpenInSelfTest.runAll() }
         // Invented video titles named by the language model and by the rules, side by side.
@@ -2363,6 +2367,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.$queue.combineLatest(model.$queueCurrent).map { queue, id in queue.first { $0.id == id }?.url }.removeDuplicates()
                 .sink { [weak albums] url in albums?.playing = url }
                 .store(in: &prefChanges)
+            // Presets marks the preset that plays, once the player has the song that the queue moved to.
+            model.$queue.map { _ in }.merge(with: model.$queueCurrent.map { _ in }).receive(on: DispatchQueue.main)
+                .sink { [weak self] in self?.syncPlayingPreset() }
+                .store(in: &prefChanges)
             // It lists an album's songs in the order that Muskey Player plays them, while they are all that it has.
             model.$queue.map { $0.map { $0.url.isFileURL ? $0.url.standardizedFileURL.path : $0.url.absoluteString } }.removeDuplicates()
                 .sink { [weak albums] paths in albums?.playOrder = paths }
@@ -2372,6 +2380,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.add(album.urls, next: next)
             }
             albums.queueable = { [weak self] in self?.filePlayer.hasSong ?? false }
+            albums.playPreset = { [weak self] preset in
+                guard let self, let reason = playPreset(preset.id) else { return }
+                showSongsPill(.songsFailed(reason))
+            }
+            albums.onEditPreset = { [weak self] preset in
+                PresetSheet.shared.show(preset, over: self?.libraryWindow?.isVisible == true ? self?.libraryWindow : nil)
+            }
+            albums.onPresetNote = { [weak self] note in self?.showSongsPill(.songsMoved(note, show: false)) }
+            PresetSheet.shared.onShown = { [weak self] shown in self?.dialogOpen = shown }
             albums.close = { [weak self] in self?.closeLibrary() }
             albums.menuShown = { [weak self] shown in self?.dialogOpen = shown }
             OutLinkMenu.shown = { [weak self] shown in self?.dialogOpen = shown }
@@ -2384,6 +2401,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if Self.logKeys || TestFlags.has("--log-albums") { albums.log = { [weak self] in self?.log($0, .debug) } }
             albums.$view.dropFirst().removeDuplicates().sink { [weak self] view in
+                // Songs that another Mac measured since come with their tags, which nothing tells the presets about.
+                if view == .presets { LibraryPresets.shared.refresh() }
                 guard let self, view == .recents, model.libraryShown || libraryWindow?.isVisible == true else { return }
                 showLibraryRecents()
             }.store(in: &prefChanges)
@@ -2481,7 +2500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// ⌘I in the library: the album in front, or the selected song of Recents.
+    /// ⌘I in the library: the album in front, the selected song of Recents, or the preset picked in Presets.
     private func editSelectedTags() {
         MainActor.assumeIsolated {
             let albums = model.library
@@ -2492,6 +2511,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .recents:
                 guard let id = model.recentsSelection, let song = model.recents.first(where: { $0.id == id }), let url = song.file else { return }
                 editTags([url], title: song.title, album: false)
+            case .presets:
+                if let preset = albums.presetPicked { albums.editPreset(preset) }
             case .downloads, .recordings:
                 break
             }
@@ -2734,6 +2755,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if opening {
                 model.library.open()
                 if model.library.view == .recents { showLibraryRecents() }
+                if model.library.view == .presets { LibraryPresets.shared.refresh() }
             }
             if let url { model.library.reveal(url) }
             miniFolded = nil
@@ -2813,7 +2835,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// then it floats. After ⌘L it floats in any case, narrowing to its size over other apps.
     private func libraryClosed() {
         guard let window = libraryWindow else { return }
-        MainActor.assumeIsolated { model.library.closed() }
+        MainActor.assumeIsolated {
+            model.library.closed()
+            PresetSheet.shared.close(refocus: false)
+        }
         if panel.docked {
             if libraryClosesKeepingHUD, model.shown {
                 withAnimation(Self.glassResize) { panel.detach(home: false) }
@@ -3003,14 +3028,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 1 to 5 show Albums, Artists, Recents, Downloads and Recordings, and so do Tab and Shift-Tab, one after the other. ← and → step
+    /// 1 to 7 show Albums, Artists, Recents, Downloads, Recordings, Hidden and Presets, and so do Tab and Shift-Tab, one after the other. ← and → step
     /// through the albums, ten at a time with Shift, Home and End go to the first and the last, and Return plays the
     /// album in front. O opens the menu of the orders, and ↑ and ↓ pick an artist in Artists. T turns the riffle's front
     /// cover over to its songs, where ↑ and ↓ move a highlight that Return plays from, and T or Escape turns it back. S switches the style
     /// between the riffle and the grid, as it switches the HUD between Wide and Card, and in the grid ↑ and ↓ step a
     /// row. In the grid of Artists the arrows move between the artists, ⌥↑ and ⌥↓ step the riffle of the picked
     /// artist's albums beside it, and Return plays the album in front. Recents takes ↑, ↓, Return and Delete, as on the
-    /// back of the record. The list of Recordings, in the grid style, takes ↑, ↓ and Return. Space, N and P play, pause
+    /// back of the record. The list of Recordings, in the grid style, takes ↑, ↓ and Return, and Presets takes the arrows
+    /// and Return in every style. Space, N and P play, pause
     /// and skip the song that plays, as in the rest of the HUD. Escape closes Albums, and so do ⌘W or ⌘L. Returns false
     /// for the other keys.
     private func handleAlbumsKey(_ code: Int, flags: NSEvent.ModifierFlags, inWindow: Bool = false) -> Bool {
@@ -3027,7 +3053,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     editSelectedTags()
                     return true
                 }
-                // ⌘1 to ⌘6 pick a view as well.
+                // ⌘1 to ⌘7 pick a view as well.
                 if let digit = Self.digitKeys.firstIndex(of: code), let view = albums.tabs.first(where: { $0.key == "\(digit)" }) {
                     albums.view = view
                     return true
@@ -3052,7 +3078,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case .artists where flags == .option: albums.step(by)
                 case .artists: return false
                 case .albums, .hidden: albums.stepSong(by, extend: flags.contains(.shift))
-                case .recents, .downloads, .recordings: return false
+                case .recents, .downloads, .recordings, .presets: return false
                 }
                 return true
             }
@@ -3087,6 +3113,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !inWindow, code == kVK_Return || code == kVK_ANSI_KeypadEnter, !model.recents.isEmpty { closeAlbums() }
                 return handleRecentsKey(code)
             }
+            // Presets always shows as a grid.
+            if albums.view == .presets { return albums.handlePresetsKey(code) }
             if code == kVK_ANSI_S, flags.isEmpty {
                 albums.layout = albums.layout.other
                 return true
@@ -5087,6 +5115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             raisesHUD = true
             openedByPerson = true
             keptSkipped = false
+            // Another list can have songs of the preset that played, and `playPreset` sets it again after this.
+            playingPreset = nil
             filePlayer.open(urls, folders: folders, start: folders.isEmpty ? start : 0)
             raisesHUD = false
             // A song played from Recents, Jump to, the phone, the tool or a drop moves the riffle to its album, as a click
@@ -5106,6 +5136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         analyzer.newSongs = prefs.analyzeNewSongs
         analyzer.known = { songs in await MainActor.run { WebRemote.shared.known(songs) } }
         analyzer.onMeasured = { LibraryPresets.shared.refresh() }
+        AlbumMarks.onHidden = { LibraryPresets.shared.refresh() }
         analyzer.start()
         LibraryPresets.shared.refresh()
     }
@@ -5117,20 +5148,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor @discardableResult
     func playPreset(_ id: String) -> String? {
         let presets = LibraryPresets.shared
-        guard let preset = presets.list[id] else { return "That preset was deleted" }
+        guard let preset = presets.list[id], preset.removed != true else { return "That preset was deleted" }
         guard model.mic == nil, model.saving == nil else { return "Muskey is recording" }
         let songs = presets.queue(of: preset, recent: RecentSongs.load().map(\.url.path))
         guard !songs.isEmpty else { return presets.library == nil ? "Analyze the library first" : "No songs match" }
         log("presets: playing \(songs.count) songs of a preset")
         open(songs.map { URL(fileURLWithPath: $0) }, follows: false)
         playingPreset = (id, Set(songs))
+        syncPlayingPreset()
         return nil
     }
 
-    /// The preset that plays now: nil once another list was opened.
-    @MainActor var presetNow: String? {
-        guard let playingPreset, let file = filePlayer.current?.path, playingPreset.files.contains(file), playsInFilePlayer else { return nil }
+    /// The preset that plays now: nil once another list was opened or the preset was deleted.
+    @MainActor var presetNow: String? { playsInFilePlayer ? loadedPreset : nil }
+
+    /// The preset of the song that Muskey Player has, playing or paused.
+    @MainActor private var loadedPreset: String? {
+        guard let playingPreset, let file = filePlayer.current?.path, playingPreset.files.contains(file),
+              LibraryPresets.shared.list[playingPreset.id]?.removed != true else { return nil }
         return playingPreset.id
+    }
+
+    @MainActor private func syncPlayingPreset() {
+        let loaded = loadedPreset
+        if model.library.playingPreset != loaded { model.library.playingPreset = loaded }
     }
 
     // MARK: Command line
@@ -6961,6 +7002,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // mini player hid at the next song, as it does while the HUD shows.
                     if model.mic == nil, model.saving == nil, state != .idle || model.shown { dismiss() }
                 }
+                PresetSheet.shared.close(refocus: false)
                 window.orderOut(nil)
                 model.library.closed()
             } else if model.shown {
@@ -7669,6 +7711,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             log("playing the album from song \(index + 1) of \(album.songs.count)")
             // Each song goes to Recents on its own: a row for the folder would open every song under it.
             openedByPerson = true
+            playingPreset = nil
             filePlayer.open(album.songs.map(\.url), start: index)
         }
         closeBack()
@@ -9407,6 +9450,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private var songsShown: URL?
     private var songsMove = 0
+
+    /// What Add to preset did, or why a preset didn't play, in the pill for a few seconds.
+    private func showSongsPill(_ activity: OpenActivity) {
+        songsMove += 1
+        let move = songsMove
+        songsActivity = activity
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            if move == self?.songsMove { self?.songsActivity = nil }
+        }
+    }
 
     /// Take Out of Playlist (with no `to`), Add to Playlist or Move to Playlist, from the menu of a song list, with its
     /// progress and its result in the pill.
@@ -12009,7 +12062,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let keys = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Tab].flatMap { [($0, 0), ($0, shiftKey)] }
                 + [(kVK_UpArrow, optionKey), (kVK_DownArrow, optionKey)]
                 + ([kVK_Home, kVK_End, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape, kVK_ANSI_S, kVK_ANSI_O, kVK_ANSI_T, kVK_Space, kVK_ANSI_N,
-                    kVK_ANSI_P, kVK_Delete, kVK_ForwardDelete] + Self.digitKeys[1 ... 4]).map { ($0, 0) }
+                    kVK_ANSI_P, kVK_Delete, kVK_ForwardDelete] + Self.digitKeys[1 ... LibraryView.allCases.count]).map { ($0, 0) }
             for (code, modifiers) in keys { add(code, modifiers) }
             // A kind of their own, since a key is registered again only when its kind changes, and ⌘L opens Albums
             // once it closes.

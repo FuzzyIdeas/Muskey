@@ -20,6 +20,9 @@ enum AlbumMarks {
     /// Posted on the main thread after a device changed the lists.
     static let changed = Notification.Name("com.lowtechguys.Muskey.albumMarksChanged")
 
+    /// Told when an album was hidden or shown again, here or on another device.
+    static var onHidden: () -> Void = {}
+
     private static var cache: ShelfMarks?
 
     static var marks: ShelfMarks {
@@ -36,8 +39,10 @@ enum AlbumMarks {
     }
 
     private static func save(_ marks: ShelfMarks) {
+        let hidden = cache?.hiddenTimes.keys
         cache = marks
         defaults.set(try? JSONEncoder().encode(marks), forKey: key)
+        if hidden != marks.hiddenTimes.keys { onHidden() }
     }
 
     /// Changes the lists on this Mac.

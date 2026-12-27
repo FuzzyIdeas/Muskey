@@ -1,10 +1,11 @@
+import Carbon.HIToolbox
 import Foundation
 
-/// The checks of the measures, the presets and their queues that need no song (`--selftest`), and `--print-presets`, which
-/// prints a queue of each preset from the library's measured songs.
+/// The checks of the measures, the presets, their queues and their place in the library that need no song (`--selftest`), and
+/// `--print-presets`, which prints a queue of each preset from the library's measured songs.
 enum PresetsSelfTest {
     /// A library of made-up songs: quiet and slow ones, loud and fast ones, and some between, by many artists.
-    private static func songs(_ count: Int, using random: inout SmartShuffle.Seeded) -> [SoundLibrary.Song] {
+    static func songs(_ count: Int, using random: inout SmartShuffle.Seeded) -> [SoundLibrary.Song] {
         (0 ..< count).map { i in
             let loud = Double(i % 10) / 10
             func near(_ value: Double, _ spread: Double) -> Double { value + Double.random(in: -spread ... spread, using: &random) }
@@ -62,6 +63,103 @@ enum PresetsSelfTest {
                "presets          two devices end with the same presets")
         report(PresetCover.draw(PresetCover.Look(quiet), name: quiet.name, pixels: 200)?.width == 200 && PresetCover.Look(quiet).energy < 0.4,
                "presets          a cover drawn from the examples")
+        draft(songs, library, example, report: report)
+    }
+
+    /// A preset in its editor: its name, its songs, and the songs that sound the closest to them.
+    private static func draft(_ songs: [SoundLibrary.Song], _ library: SoundLibrary, _ example: (Int) -> SongPreset.Example, report: (Bool, String) -> Void) {
+        var draft = PresetDraft()
+        let empty = !draft.canSave
+        report(draft.add(example(0)) && draft.preset.name == "Like “Song 0”" && draft.canSave && empty, "presets          the first song names a new preset, which can be saved then")
+        let twice = draft.add(example(0))
+        draft.preset.name = "  Late  "
+        draft.add(example(1))
+        report(!twice && draft.preset.examples.count == 2 && draft.saved.name == "Late", "presets          a song joins a preset once, and a typed name stays")
+        draft.preset.name = " "
+        report(!draft.canSave, "presets          a preset without a name can't be saved")
+
+        // Song 11 is in the library twice, as the copy of a song that two albums have.
+        let sounds = Dictionary(uniqueKeysWithValues: songs.map { ($0.id, $0.sound.text) })
+        guard let doubled = SoundLibrary(songs + [SoundLibrary.Song(id: "copy", sound: songs[11].sound, bpm: songs[11].bpm)]) else { return }
+        let quiet = PresetDraft(SongPreset(name: "Quiet", examples: [0, 1, 10].map(example)))
+        let closest = quiet.closest(in: doubled, most: 40) { $0 == "copy" ? sounds["song-11"] : sounds[$0] }
+        report(closest.count == 40 && Set(closest).isDisjoint(with: ["song-0", "song-1", "song-10"]) && !Set(["copy", "song-11"]).isSubset(of: closest),
+               "presets          the closest songs leave out the preset's own and list a copy once")
+    }
+
+    /// Presets in the library of the Mac: the songs of hidden albums stay out of them, the keys pick and play one, and a song's
+    /// menu adds to one. With a list of its own, so that the Mac's presets are never read or changed.
+    @MainActor static func library(report: (Bool, String) -> Void) {
+        let suite = "com.lowtechguys.Muskey.presets-selftest", marks = AlbumMarks.defaults
+        guard let defaults = UserDefaults(suiteName: suite) else { return }
+        defaults.removePersistentDomain(forName: suite)
+        AlbumMarks.defaults = defaults
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            AlbumMarks.defaults = marks
+        }
+        var random = SmartShuffle.Seeded(state: 5)
+        let sounds = songs(400, using: &random)
+        // Forty albums of ten songs. The last one is an artist's Singles, which its songs' tags don't name.
+        let albums = (0 ..< 40).map { a in
+            let artist = "Artist \(a)"
+            let files = (0 ..< 10).map { n in
+                MacAlbum.Song(url: URL(fileURLWithPath: "/music/\(a)/\(n).m4a"), title: "Song \(a * 10 + n)", track: n + 1, disc: 1, duration: 200, keyName: ["Song \(a * 10 + n)", artist, nil])
+            }
+            return MacAlbum(id: a == 39 ? AlbumShelves.id(artist: artist, shelf: .singles) : MacAlbum.id(artist: artist, album: "Album"), title: "Album", artist: artist,
+                            songs: files, untagged: false, added: .distantPast)
+        }
+        // The last song isn't measured.
+        let measured = albums.flatMap(\.songs).enumerated().dropLast().map { i, song in
+            WebLibrary.Measured(path: song.url.path, hash: nil, title: song.title, artist: song.artist ?? "", album: "Album", duration: 200, sound: sounds[i].sound.text, bpm: sounds[i].bpm)
+        }
+        let presets = LibraryPresets(defaults: defaults)
+        report(!presets.ready && presets.newestFirst.isEmpty, "presets          no presets before the library is analyzed")
+        let hidden = LibraryPresets.songs(of: [albums[2].id, albums[39].id], in: albums)
+        presets.preview(measured, hidden: hidden)
+        let matched = presets.library.map { library in SongPreset.starters.flatMap { PresetMixer.matches($0, in: library) } } ?? []
+        report(hidden.count == 20 && presets.library?.count == 380 && !matched.isEmpty && hidden.isDisjoint(with: matched),
+               "presets          the songs of hidden albums and hidden Singles are never picked")
+        let unlisted = albums[2].songs[0].url.path
+        report(presets.example(unlisted) != nil && presets.item(unlisted)?.direction?.count == SoundHeads.size && presets.item(unlisted)?.energy != nil,
+               "presets          a song of a hidden album can still be an example, and its album is shuffled by how it sounds")
+
+        let model = AlbumCabinetModel()
+        model.presets = presets
+        model.previewView(.presets)
+        var played: [String] = [], notes: [String] = [], edited: PresetSheetModel?
+        model.playPreset = { played.append($0.id) }
+        model.onPresetNote = { notes.append($0) }
+        model.onEditPreset = { edited = $0 }
+        for (i, name) in ["Older", "Newer"].enumerated() {
+            presets.change { $0.save(SongPreset(id: name, name: name, examples: [presets.example(albums[i].songs[0].url.path)!], now: Date(timeIntervalSince1970: Double(i + 1)))) }
+        }
+        let order = presets.newestFirst.map(\.id)
+        report(Array(order.prefix(3)) == ["Newer", "Older", "muskey.sleep"] && order.count == SongPreset.starters.count + 2, "presets          the newest preset comes first, and Muskey's last")
+        let nothing = model.handlePresetsKey(kVK_Return)
+        for key in [kVK_RightArrow, kVK_RightArrow, kVK_Return, kVK_DownArrow, kVK_LeftArrow, kVK_Return] { _ = model.handlePresetsKey(key) }
+        report(!nothing && played == ["Older", order[order.count - 2]] && !model.handlePresetsKey(kVK_ANSI_S), "presets          the arrows pick a preset and Return plays it")
+
+        let songs = albums[1].songs
+        model.add(Array(songs[0 ... 2]), to: presets.list["Older"]!)
+        model.add([songs[1]], to: presets.list["Older"]!)
+        model.add([songs[5]], to: presets.list["Older"]!)
+        report(presets.list["Older"]?.examples.count == 5 && notes == ["Added 3 songs to “Older”", "Already in “Older”", "Added “Song 15” to “Older”"],
+               "presets          Add to preset adds the songs picked, each of them once")
+        model.add([songs[7], albums[39].songs[9]], to: presets.list["Older"]!)
+        report(edited?.waiting.map(\.id) == [albums[39].songs[9].url.path] && edited?.draft.preset.examples.count == 6 && presets.list["Older"]?.examples.count == 5,
+               "presets          a song without measures opens the preset, where it waits for them")
+        model.newPreset(with: [songs[0]])
+        edited?.query = "Song"
+        var closed = 0
+        edited?.close = { closed += 1 }
+        for _ in 0 ..< 3 { edited?.escape() }
+        report(edited?.query == "" && edited?.warned == true && closed == 1, "presets          Escape clears the search, warns about unsaved changes, then closes the editor")
+        edited?.save()
+        report(presets.newestFirst.first?.name == "Like “Song 10”", "presets          New preset from a song's menu is named after the song")
+        model.pickedPreset = "Newer"
+        model.deletePreset(presets.list["Newer"]!)
+        report(!presets.newestFirst.contains { $0.id == "Newer" } && model.pickedPreset == nil, "presets          Delete preset takes it out of the library")
     }
 
     /// `--analyze-folder PATH --library-tags FILE` runs Analyze over the songs of a folder, which get their tags, and prints

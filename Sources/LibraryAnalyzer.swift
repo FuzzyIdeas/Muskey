@@ -119,6 +119,9 @@ final class LibraryAnalyzer: ObservableObject {
         }
     }
 
+    /// For renders, which count nothing.
+    func preview(_ progress: Progress) { self.progress = progress }
+
     private static let askedKey = "analyzedLibrary"
     /// When somebody stopped Analyze library. The songs from before it wait for the next Analyze library, and only the ones
     /// that came after it count as new.
@@ -213,6 +216,13 @@ final class LibraryAnalyzer: ObservableObject {
         return false
     }
 
+    /// False for a song of the synced folder while another Mac measures that folder: a measure of it stays on this Mac
+    /// instead of going into the file's tags.
+    static func writesTags(of url: URL) -> Bool {
+        guard let synced = WebSync.folder, realPath(url.path).hasPrefix(realPath(synced.path) + "/") else { return true }
+        return Writer.isThisMac
+    }
+
     // MARK: One writer
 
     /// The Mac that measures the songs of the synced folder, in `.muskey/analyzer` there.
@@ -263,7 +273,10 @@ final class LibraryPresets: ObservableObject {
     @Published private(set) var list: SongPresetList
     /// The measured songs next to each other, or nil while there are too few for a preset.
     @Published private(set) var library: SoundLibrary?
+    /// Every measured song by its path, also the ones of hidden albums, which `library` leaves out.
     private(set) var songs: [String: WebLibrary.Measured] = [:]
+    /// The songs were read once, so too few of them means a library that isn't analyzed.
+    @Published private(set) var wasRead = false
     /// The songs of the last queue of each preset, which the next one mostly leaves out.
     private var last: [String: [String]] = [:]
 
@@ -278,7 +291,13 @@ final class LibraryPresets: ObservableObject {
     }
 
     /// The presets to show: none until enough songs are measured.
-    var shown: [SongPreset] { library.map { $0.count >= PresetMixer.fewest } == true ? list.shown : [] }
+    var shown: [SongPreset] { ready ? list.shown : [] }
+
+    /// The presets as the library lists them: the newest first, with Muskey's after the others.
+    var newestFirst: [SongPreset] { shown.reversed() }
+
+    /// Enough songs are measured for a preset to pick from.
+    var ready: Bool { (library?.count ?? 0) >= PresetMixer.fewest }
 
     func change(_ body: (inout SongPresetList) -> Void) {
         var list = list
@@ -296,35 +315,81 @@ final class LibraryPresets: ObservableObject {
 
     // MARK: Songs
 
-    private var refreshing = false, again = false
+    private var reading: Task<Void, Never>?
+    private var again = false
 
-    /// Reads what is known of the songs again, after a launch and after songs were measured.
-    func refresh() {
-        guard !refreshing else { return again = true }
-        refreshing = true
-        Task {
+    /// Reads what is known of the songs again, after a launch, after songs were measured, and after an album was hidden or
+    /// shown again.
+    func refresh() { Task { await reload() } }
+
+    /// The same, and returns once the songs known at the call were read.
+    func reload() async {
+        if let reading {
+            again = true
+            return await reading.value
+        }
+        let task = Task {
             repeat {
                 again = false
                 let measured = await WebLibrary.shared.measured()
-                let exists = await Task.detached(priority: .userInitiated) { () -> (library: SoundLibrary?, songs: [String: WebLibrary.Measured]) in
-                    let songs = measured.filter { FileManager.default.fileExists(atPath: $0.path) }.sorted { $0.path < $1.path }
-                    let library = SoundLibrary(songs.compactMap { song in
-                        SongSound(text: song.sound).map { SoundLibrary.Song(id: song.path, sound: $0, bpm: song.bpm) }
-                    })
-                    return (library, Dictionary(uniqueKeysWithValues: songs.map { ($0.path, $0) }))
+                let hidden = await Self.hiddenSongs()
+                let read = await Task.detached(priority: .userInitiated) {
+                    Self.read(measured.filter { FileManager.default.fileExists(atPath: $0.path) }, hidden: hidden)
                 }.value
-                songs = exists.songs
-                library = exists.library
+                songs = read.songs
+                library = read.library
+                wasRead = true
             } while again
-            refreshing = false
+            reading = nil
         }
+        reading = task
+        await task.value
+    }
+
+    nonisolated static func read(_ measured: [WebLibrary.Measured], hidden: Set<String>) -> (library: SoundLibrary?, songs: [String: WebLibrary.Measured]) {
+        let library = SoundLibrary(measured.sorted { $0.path < $1.path }.compactMap { song in
+            guard !hidden.contains(song.path) else { return nil }
+            return SongSound(text: song.sound).map { SoundLibrary.Song(id: song.path, sound: $0, bpm: song.bpm) }
+        })
+        return (library, Dictionary(measured.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first }))
+    }
+
+    /// The songs of the hidden albums. An album is known by its album artist and its shelf, which the measures don't have,
+    /// so the songs are grouped as the vinyl cabinet groups them.
+    private static func hiddenSongs() async -> Set<String> {
+        let hidden = Set(HiddenAlbums.all.keys)
+        guard !hidden.isEmpty else { return [] }
+        let index = await WebRemote.shared.folderIndex()
+        let tags = await WebLibrary.shared.albumTags(index).tags
+        return await Task.detached(priority: .userInitiated) { songs(of: hidden, in: MacAlbums.group(index, tags: tags)) }.value
+    }
+
+    nonisolated static func songs(of hidden: Set<String>, in albums: [MacAlbum]) -> Set<String> {
+        Set(albums.filter { hidden.contains($0.id) }.flatMap { $0.songs.map(\.url.path) })
+    }
+
+    /// Measures a song that was picked as an example of a preset. Nil when it couldn't be measured.
+    func measure(_ path: String) async -> SongPreset.Example? {
+        guard SongListener.installed else { return nil }
+        let url = URL(fileURLWithPath: path)
+        let done = await WebLibrary.shared.measure(url, writes: LibraryAnalyzer.writesTags(of: url), known: LibraryAnalyzer.shared.known)
+        if !LibraryAnalyzer.shared.running { SongListener.unload() }
+        guard done == true else { return nil }
+        await reload()
+        return example(path)
+    }
+
+    /// Made-up songs, for renders and self-tests.
+    func preview(_ measured: [WebLibrary.Measured], hidden: Set<String> = []) {
+        (library, songs) = Self.read(measured, hidden: hidden)
+        wasRead = true
     }
 
     // MARK: Playing
 
     /// A new queue of the preset, as the paths of its songs.
     func queue(of preset: SongPreset, recent: [String]) -> [String] {
-        guard let library, library.count >= PresetMixer.fewest else { return [] }
+        guard let library, ready else { return [] }
         let matches = PresetMixer.matches(preset, in: library) { FileManager.default.isReadableFile(atPath: $0) }
         var random = SystemRandomNumberGenerator()
         let drawn = PresetMixer.draw(matches, names: { id in self.songs[id].map { PresetMixer.Names(artist: $0.artist, title: $0.title) } },
@@ -336,8 +401,13 @@ final class LibraryPresets: ObservableObject {
     /// What the smart shuffle orders a song by, from its measures.
     func item(_ path: String) -> SmartShuffle.Item? {
         guard let song = songs[path] else { return nil }
-        return SmartShuffle.Item(id: path, artist: song.artist, album: song.album, key: nil, bpm: song.bpm, direction: library?.direction(of: path),
-                                 energy: library?.place(.energy, of: path))
+        var direction = library?.direction(of: path), energy = library?.place(.energy, of: path)
+        // A song of a hidden album, which the library leaves out, is still shuffled by how it sounds.
+        if direction == nil, let read = library.flatMap({ library in SongSound(text: song.sound).map { library.read($0, bpm: song.bpm) } }) {
+            direction = read.direction
+            energy = SongTrait.allCases.firstIndex(of: .energy).map { read.places[$0] }
+        }
+        return SmartShuffle.Item(id: path, artist: song.artist, album: song.album, key: nil, bpm: song.bpm, direction: direction, energy: energy)
     }
 
     func example(_ path: String) -> SongPreset.Example? {
