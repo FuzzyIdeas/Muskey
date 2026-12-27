@@ -98,6 +98,9 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "Downloads")
         }
     }
 
+    /// The count of the Downloads tab, for renders.
+    func preview(count: Int) { self.count = count }
+
     /// Rows for renders, without the list on disk.
     func preview(rows: [TagTableModel.Row]) {
         table.replace(rows: rows)

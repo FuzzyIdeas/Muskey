@@ -2082,8 +2082,6 @@ struct CabinetLayout: Equatable {
 
 // MARK: Views
 
-/// Albums in the HUD's glass, which the HUD draws around it: every album, the artists, or the songs that Muskey Player
-/// played last, which the HUD gives as `recents`.
 /// A button at the right of the title row of the library window: the ways to open a song, which the sources of the HUD
 /// offer too.
 struct CabinetAction: Identifiable {
@@ -2095,6 +2093,34 @@ struct CabinetAction: Identifiable {
     var help: String { key.map { "\(label) (\($0))" } ?? label }
 }
 
+/// A round button of the title row. Its name and key open to its left over the controls there, so the row keeps its width,
+/// and the pointer still reaches the buttons under them.
+private struct TitleRowButton: View {
+    let action: CabinetAction
+    let palette: Palette
+    @State private var hovering = false
+    @Environment(\.cornerLabelsShown) private var labelsShown
+
+    var body: some View {
+        RoundButton(symbol: action.symbol, help: action.help, key: action.key, tooltip: false, palette: palette, action: action.action)
+            .onHover { hovering = $0 }
+            .environment(\.cornerLabelsShown, false)
+            .overlay(alignment: .trailing) {
+                if hovering || labelsShown {
+                    RoundButton(symbol: action.symbol, help: action.help, label: action.label, key: action.key, palette: palette) {}
+                        .environment(\.cornerLabelsShown, true)
+                        .fixedSize()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: hovering)
+    }
+}
+
+/// Albums in the HUD's glass, which the HUD draws around it: every album, the artists, or the songs that Muskey Player
+/// played last, which the HUD gives as `recents`.
 struct AlbumCabinetView<Recents: View>: View {
     @ObservedObject var model: AlbumCabinetModel
     /// The downloads that wait for Keep, in the Downloads tab.
@@ -2178,12 +2204,17 @@ struct AlbumCabinetView<Recents: View>: View {
     }
 
     private var header: some View {
-        // The tabs, the controls of the view and the buttons of the library window don't all fit at their full width,
-        // so the tabs and the order button get narrower before anything overflows. With Hidden as a sixth tab, the row
-        // also needs the space of the keycaps: those of the layout and the order go first, and those of the tabs last.
-        ViewThatFits(in: .horizontal) {
-            ForEach(HeaderFit.allCases, id: \.self) { headerRow($0) }
+        // The tabs and the buttons at the end keep one width whichever tab shows and wherever the pointer is. The controls
+        // of the view get what is left between them, and leave out the name of the order first and then their keys.
+        HStack(alignment: .center, spacing: 8) {
+            tabs
+            ViewThatFits(in: .horizontal) {
+                ForEach(HeaderFit.allCases, id: \.self) { controls($0) }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            buttons
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         // Level with the HUD's ✕ in the top left corner, which closes the HUD, or after the traffic lights of the window.
         .padding(.leading, window == nil ? AlbumsGlass.closeInset : AlbumsGlass.trafficLightsInset)
         // In the window, the last button is as far from the right edge as the traffic lights are from the left one.
@@ -2201,34 +2232,32 @@ struct AlbumCabinetView<Recents: View>: View {
         }
     }
 
-    /// How much of the title row shows, from all of it to the least.
+    /// How much of the view's controls shows in the title row, from all of it to the least.
     private enum HeaderFit: Int, CaseIterable, Comparable {
-        case full, compact, tight, bare
+        case full, compact, bare
 
         static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
-
-        /// The space on each side of a tab's name.
-        var tabPadding: CGFloat {
-            switch self {
-            case .full: 10
-            case .compact: 7
-            case .tight, .bare: 5
-            }
-        }
     }
 
-    private func headerRow(_ fit: HeaderFit) -> some View {
+    /// The layout and the order, Keep All, the trash of Recents or New preset.
+    private func controls(_ fit: HeaderFit) -> some View {
         HStack(alignment: .center, spacing: 8) {
-            tabs(fit)
-            Spacer(minLength: 0)
             if model.view == .albums || model.view == .artists, model.status == .ready {
                 layoutSwitch(fit)
                 order(fit)
             }
-            // Hidden albums are newest first, so they have no order.
-            if model.view == .hidden, !model.hiddenAlbums.isEmpty { layoutSwitch(fit) }
-            // Recordings are always newest first, so they have no order.
-            if model.view == .recordings, !model.recordings.isEmpty { layoutSwitch(fit) }
+            // Hidden albums and recordings are always newest first, so they have no order. The switch shows its key only
+            // where it also has room for it beside an order.
+            if model.view == .hidden && !model.hiddenAlbums.isEmpty || model.view == .recordings && !model.recordings.isEmpty {
+                ZStack(alignment: .trailing) {
+                    HStack(spacing: 8) {
+                        layoutSwitch(fit)
+                        orderLabel(fit)
+                    }
+                    .hidden()
+                    layoutSwitch(fit)
+                }
+            }
             if model.view == .downloads, downloads.count > 1 {
                 titleButton("Keep All") { downloads.keepAll() }
                     .help("Keep every download in the library")
@@ -2237,24 +2266,24 @@ struct AlbumCabinetView<Recents: View>: View {
             if model.view == .recents, recentsCount > 0 {
                 ClearRecentsButton(count: recentsCount, palette: palette, action: clearRecents)
             }
-            if let window {
-                // The controls of the view and the ways to open a song are set apart.
-                if viewControls {
-                    Rectangle()
-                        .fill(palette.ink.opacity(0.16))
-                        .frame(width: 1, height: 18)
-                        .padding(.horizontal, 4)
-                }
-                HStack(spacing: 6) {
-                    ForEach(window) { action in
-                        // With every tab there is no room for the name that opens beside a button under the pointer. It would push
-                        // the tabs under the traffic lights, so the tooltip has it.
-                        RoundButton(symbol: action.symbol, help: action.help, label: fit < .bare ? action.label : nil, key: action.key, palette: palette, action: action.action)
-                    }
-                }
-            } else {
-                RoundButton(symbol: "xmark", help: "Close the library (esc)", label: "Close library", key: "esc", palette: palette, action: model.close)
+        }
+    }
+
+    /// The ways to open a song in the library window, or the HUD's ✕.
+    @ViewBuilder private var buttons: some View {
+        if let window {
+            // The controls of the view and the ways to open a song are set apart.
+            if viewControls {
+                Rectangle()
+                    .fill(palette.ink.opacity(0.16))
+                    .frame(width: 1, height: 18)
+                    .padding(.horizontal, 4)
             }
+            HStack(spacing: 5) {
+                ForEach(window) { TitleRowButton(action: $0, palette: palette) }
+            }
+        } else {
+            TitleRowButton(action: CabinetAction(symbol: "xmark", label: "Close library", key: "esc", action: model.close), palette: palette)
         }
     }
 
@@ -2287,21 +2316,23 @@ struct AlbumCabinetView<Recents: View>: View {
         }
     }
 
-    /// Albums, Artists, Recents, Downloads, Recordings, Hidden and Presets, with the one that shows filled in. In a narrower
-    /// fit they keep less space around their names, and the narrowest leaves their keys, and the names of the buttons beside
-    /// them, to the tooltips.
-    private func tabs(_ fit: HeaderFit) -> some View {
-        HStack(spacing: 2) {
+    /// Albums, Artists, Recents, Downloads, Recordings, Hidden and Presets, each after its number key, with the one that shows
+    /// filled in. They have one size, which leaves room for the controls of Albums in the library window with Hidden shown,
+    /// so they stay where they are when another tab is picked.
+    private var tabs: some View {
+        HStack(spacing: 1) {
             ForEach(model.tabs) { view in
                 let on = model.view == view
                 Button { model.view = view } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 3.5) {
+                        Text(view.key)
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundStyle(palette.ink.opacity(0.5))
                         Text(view.title)
-                        if fit < .bare { controlKey(view.key) }
                         // The downloads that wait, as the mockup's tab shows them.
                         if view == .downloads, downloads.count > 0 {
                             Text("\(downloads.count)")
-                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(palette.ink.opacity(0.75))
                                 .padding(.horizontal, 5)
@@ -2309,9 +2340,9 @@ struct AlbumCabinetView<Recents: View>: View {
                                 .background(Capsule().fill(palette.ink.opacity(0.1)))
                         }
                     }
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundStyle(on ? palette.ink : palette.muted)
-                        .padding(.horizontal, fit.tabPadding)
+                        .padding(.horizontal, 5)
                         .frame(height: 22)
                         .background(Capsule().fill(palette.ink.opacity(on ? 0.12 : 0)))
                         .contentShape(Capsule())
@@ -2320,11 +2351,13 @@ struct AlbumCabinetView<Recents: View>: View {
                 .buttonStyle(.plain)
                 .focusable(false)
                 .help("\(view.title) (\(view.key))")
+                .accessibilityLabel(view == .downloads && downloads.count > 0 ? "\(view.title), \(downloads.count)" : view.title)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(2)
         .background(Capsule().strokeBorder(palette.ink.opacity(0.14), lineWidth: 1))
+        .fixedSize()
     }
 
     /// Riffle and Grid, with the one that shows filled in.
@@ -2336,7 +2369,7 @@ struct AlbumCabinetView<Recents: View>: View {
                     Image(systemName: layout.symbol(in: model.view))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(on ? palette.ink : palette.muted)
-                        .frame(width: 26, height: 16)
+                        .frame(width: 24, height: 16)
                         .background(Capsule().fill(palette.ink.opacity(on ? 0.12 : 0)))
                         .contentShape(Capsule())
                 }
@@ -2346,7 +2379,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 .accessibilityLabel(layout.title(in: model.view))
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
-            if fit < .tight { controlKey("S").padding(.horizontal, 5) }
+            if fit < .bare { controlKey("S").padding(.horizontal, 5) }
         }
         .padding(2)
         .background(Capsule().strokeBorder(palette.ink.opacity(0.22), lineWidth: 1))
@@ -2360,28 +2393,31 @@ struct AlbumCabinetView<Recents: View>: View {
     /// The order of the riffle, which opens a menu of the orders under it. Compact, it leaves the name of the order to
     /// its menu and its tooltip.
     private func order(_ fit: HeaderFit) -> some View {
-        let title = model.view == .artists ? model.artistOrder.title : model.order.title
-        return Button { model.orderMenu(under: orderFrame) } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "arrow.up.arrow.down").font(.system(size: 9, weight: .bold))
-                if fit == .full { Text(title).font(.system(size: 11, weight: .semibold, design: .rounded)) }
-                Image(systemName: "chevron.down").font(.system(size: 7, weight: .heavy)).foregroundStyle(palette.muted)
-                if fit < .tight { controlKey("O").padding(.leading, 2) }
-            }
-            .foregroundStyle(palette.ink)
-            .padding(.horizontal, 9)
-            .frame(height: 20)
-            .background(Capsule().strokeBorder(palette.ink.opacity(0.22), lineWidth: 1))
-            .contentShape(Capsule())
-            .fixedSize()
-        }
+        Button { model.orderMenu(under: orderFrame) } label: { orderLabel(fit) }
         .buttonStyle(.plain)
         .focusable(false)
-        .help("\(model.view == .artists ? "Order of the artists" : "Order of the albums")\(fit == .full ? "" : ": \(title)") (O)")
+        .help("\(model.view == .artists ? "Order of the artists" : "Order of the albums")\(fit == .full ? "" : ": \(orderTitle)") (O)")
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
             orderFrame = $0
             model.orderFrame = $0
         }
+    }
+
+    private var orderTitle: String { model.view == .artists ? model.artistOrder.title : model.order.title }
+
+    private func orderLabel(_ fit: HeaderFit) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "arrow.up.arrow.down").font(.system(size: 9, weight: .bold))
+            if fit == .full { Text(orderTitle).font(.system(size: 11, weight: .semibold, design: .rounded)) }
+            Image(systemName: "chevron.down").font(.system(size: 7, weight: .heavy)).foregroundStyle(palette.muted)
+            if fit < .bare { controlKey("O").padding(.leading, 2) }
+        }
+        .foregroundStyle(palette.ink)
+        .padding(.horizontal, 9)
+        .frame(height: 20)
+        .background(Capsule().strokeBorder(palette.ink.opacity(0.22), lineWidth: 1))
+        .contentShape(Capsule())
+        .fixedSize()
     }
 
     /// The albums, the artists or the recent songs, or the songs whose tags are read while there are no albums yet.

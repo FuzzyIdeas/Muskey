@@ -79,12 +79,16 @@ import SwiftUI
             PresetGrid.previewHover = "made-2"
             write(LibraryWindowView(model: hud), "presets-grid", scheme, size: window)
             PresetGrid.previewHover = nil
-            // Every tab beside the controls of the views that have the most of them. Recordings would read the real ones.
-            for view in [LibraryView.albums, .artists] {
+            // The title row of each tab, with every tab and a count on Downloads, where the tabs have to stay in place.
+            // Recordings would read the real ones.
+            DownloadsList.shared.preview(count: 12)
+            for view in LibraryView.allCases where view != .recordings {
                 hud.library.previewView(view)
                 hud.library.layout = .grid
                 write(LibraryWindowView(model: hud), "presets-tabs-\(view.rawValue)", scheme, size: window)
+                write(LibraryWindowView(model: hud).environment(\.cornerLabelsShown, true), "presets-tabs-\(view.rawValue)-labels", scheme, size: window)
             }
+            DownloadsList.shared.preview(count: 0)
         }
         do {
             let (hud, _) = library(analyzed: false)

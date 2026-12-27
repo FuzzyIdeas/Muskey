@@ -77,6 +77,8 @@ struct RoundButton: View {
     /// A gesture that does the same, like "swipe ↑", in a keycap after the key.
     var gesture: String? = nil
     var isOn = false
+    /// Off where the name shows beside the button in another way.
+    var tooltip = true
     /// Larger in karaoke, where the buttons sit in one row with the key.
     var size: CGFloat = 20
     /// The label opens to the right of the symbol, for a button at the left edge, so the symbol stays where it was.
@@ -134,7 +136,7 @@ struct RoundButton: View {
         .focusable(false)
         .onHover { hovering = $0 }
         // The pill names the button, so only the buttons without a label keep a tooltip.
-        .help(label == nil ? help : "")
+        .help(label == nil && tooltip ? help : "")
         .accessibilityLabel(help)
         .animation(.easeOut(duration: 0.15), value: expanded)
     }
