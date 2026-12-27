@@ -73,5 +73,7 @@ Muskey is free software under the [GNU Affero General Public License v3.0](LICEN
 - [LAME](https://lame.sourceforge.io): LGPL-2.0 or later, linked statically, for MP3 files
 - [Dettato](https://github.com/kobimusic/dettato): Apache-2.0, the transcriber of notes, ported to Swift and Core ML. Its notice reads: "Dettato, Copyright 2026 KobiMusic. This product includes software and model weights developed by KobiMusic."
 - [Omnilingual ASR](https://github.com/facebookresearch/omnilingual-asr): Apache-2.0, the model that reads sung words for timing lyrics, converted to Core ML with 8-bit weights. Copyright 2025 Meta Platforms, Inc. and affiliates.
+- [PupuJEPA](https://huggingface.co/spellbrush/PupuJEPA): MIT, the model that compares how songs sound for presets and the smart shuffle, converted to Core ML with 8-bit weights
+- [DEAM](https://cvml.unige.ch/databases/DEAM/): CC BY-NC 4.0, the songs and ratings that the measures of energy and happiness were fitted to, by Anna Aljanaki, Yi-Hsuan Yang and Mohammad Soleymani
 
-The separation models, the transcription model, the lyrics timing model and the Whisper model aren't part of the app. They are downloaded in Settings.
+The separation models, the transcription model, the lyrics timing model, the song analysis model and the Whisper model aren't part of the app. They are downloaded in Settings.

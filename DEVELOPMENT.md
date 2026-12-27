@@ -94,6 +94,16 @@ Siri plays music with the words "Play … on Muskey". `PlayAudioIntent` adopts t
 
 One finger rubbed quickly back and forth on a diagonal, the way that a thumb moves when one hand holds the phone, plays a random album or playlist from its start. It works on the backdrop of Now Playing, on the vinyl cabinet and on the grid of the iPhone and the iPad, and on the Siri Remote's touch surface in the TV's library and on the record of its Now Playing. `ScratchCounter` counts four strokes in a row without a lift, each long enough, on a slope of 15 to 75 degrees and at most 0.16 seconds after the turn before it, and `ScratchRecognizer` watches the touch from the window beside every other gesture. When it recognizes a scratch, it cancels the swipe under way and the button under the finger. On the iPhone and the iPad, only touches that start on a view with `scratchZone()` or `scratchBackdrop()` count, so rubbing the waveform or a slider never starts another album. On the backdrop, the disc, the names of the song and the key buttons are marked with `scratchHole()` and keep their touches, so a rub that isn't quite a scratch never skips a song, and nothing happens under a sheet or while the microphone records. Hidden albums, recordings and the album that plays are never picked. Scratch to shuffle in the iPhone's Settings turns it off there.
 
+### Presets
+
+A preset plays a queue of 30 songs that match it, a new one each time that it is played, shuffled or scratched. Three parts make it work:
+
+- **Measures:** `SongListener` listens to a song once. It takes the danceability, the notes per second, the brightness and the loudness from Essentia, 303 confidences from Apple's sound classifier, and a fingerprint of 384 numbers from PupuJEPA Small, which `Scripts/traits-model/convert.py` converts to Core ML. `SongSound` packs all of it in about 1 KB of text, and Analyze writes it to the song's tags. The tag never holds a place within a library, since that place changes with every song that is added.
+- **Traits:** `SoundLibrary` turns the measures into energy, happiness, danceability, tempo, instruments and the like. Each trait is a place from 0 to 1 among the measured songs of the library.
+- **Presets:** `PresetMixer` compares songs with the ranges of a preset and with the fingerprints of its example songs. The presets that come with Muskey have ranges and no examples, and songs added to one move its ranges. The smart shuffle uses the same measures to keep neighbours alike and changes of energy small.
+
+`LibraryAnalyzer` measures the whole library on the Mac, then the songs that come later. When several Macs share a synced folder, the one named in the file `.muskey/analyzer` there writes the tags. An iPhone with a sync Mac doesn't write its measures to the tags, because two devices that change the same file leave two copies of it after a sync.
+
 ### Hotkey
 
 The hotkey is registered with Carbon's `RegisterEventHotKey`, which works without the Accessibility permission.
@@ -552,6 +562,9 @@ A scroll over a stem changes its volume, from 0 to 150 %, by 1 % for every 3 poi
 | `--links-selftest` | Read the details of links from saved samples of yt-dlp's and Spotify's answers, check them, and quit |
 | `--link-details LINK` | Read a link's details as `/api/link` does, print them as JSON with the time that the read took, and quit |
 | `--link-reasons LINK` | Read a list as `/api/link` does, ask why its unavailable songs can't be played as `/api/linkreasons` does, print the groups as JSON, and quit |
+| `--analyze-folder PATH` | Run Analyze on the songs of a folder, print what changed in each file, and quit. It needs `--library-tags FILE`, a separate file for the list of tags, so that the list of the real library stays as it is. The tags of the songs are written, so use copies |
+| `--print-presets` | Print a queue of each preset from the library, and quit |
+| `--sound-install PATH` | Install the song analysis model from a zip that `make traits-model` built, and quit |
 | `--test-sentry` | Send one event to the `dev` environment of Muskey's Sentry project, print its ID, and quit |
 | `--test-hang S` | Block the main thread for S seconds, 3 seconds after launch, and report hangs to Sentry from 2 seconds on |
 | `--test-appstore-id ID` | Show the App Store link of Muskey for iPhone and iPad with that ID, in Settings > Remote and in the web remote, without asking the App Store. `none` hides the link |

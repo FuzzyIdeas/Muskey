@@ -157,7 +157,11 @@ final class MacLink: MacService {
     /// When the last probe of each Mac ended, by id.
     private var probed: [String: Date] = [:]
     private(set) var speeds: TransferSpeeds
-    private var listings: [String: MacWire.Library] = [:]
+    private var listings: [String: MacWire.Library] = [:] { didSet { listingPlaces = [:] } }
+    private var listingPlaces: [String: ListingPlaces] = [:]
+    private struct ListingPlaces {
+        var paths: [String: Int] = [:], hashes: [String: Int] = [:]
+    }
     /// Noiseblend integration as each Mac answered it to the switch in Settings or to its refresh, with a count of those
     /// answers. A listing that was asked for before an answer and arrives after it carries the value from before.
     private var onlineAnswers: [String: Bool] = [:]
@@ -651,9 +655,22 @@ final class MacLink: MacService {
 
     /// The Mac's copy of an iPhone song: at the same place in the Synced folder, or the same file anywhere.
     private func copy(of song: Song, on macID: String) -> MacWire.LibrarySong? {
-        if case let .local(path) = song.source, let root = listings[macID]?.synced, !root.isEmpty,
-           let found = listings[macID]?.songs.first(where: { $0.path == "\(root)/\(path)" }) { return found }
-        return libraryEntry(of: song, on: macID, hash: song.contentHash)
+        guard case let .local(path) = song.source, let listing = listings[macID] else { return nil }
+        let places = places(of: macID)
+        if let root = listing.synced, !root.isEmpty, let i = places.paths["\(root)/\(path)"] { return listing.songs[i] }
+        return song.contentHash.flatMap { places.hashes[$0] }.map { listing.songs[$0] }
+    }
+
+    /// Where a listing has each path and content hash. A library is asked about all of its songs at once while Analyze runs.
+    private func places(of macID: String) -> ListingPlaces {
+        if let known = listingPlaces[macID] { return known }
+        var places = ListingPlaces()
+        for (i, song) in (listings[macID]?.songs ?? []).enumerated() {
+            places.paths[song.path] = i
+            if let hash = song.hash { places.hashes[hash] = i }
+        }
+        listingPlaces[macID] = places
+        return places
     }
 
     // MARK: How songs sound

@@ -15,24 +15,32 @@ final class PresetUITests: SongsFaceTestCase {
         let flow = app.descendants(matching: .any)["sleeve-flow"]
         XCTAssertTrue(flow.waitForExistence(timeout: 10))
         for _ in 0 ..< 12 where !((flow.value as? String) ?? "").hasSuffix("Preset") {
-            flow.swipeDown(velocity: .slow)
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                // An upright iPad riffles the other way, and a whole swipe there passes every preset.
+                let start = flow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -70)), withVelocity: .slow, thenHoldForDuration: 0.2)
+            } else {
+                flow.swipeDown(velocity: .slow)
+            }
             usleep(600_000)
         }
         shoot("presets-flow")
         XCTAssertTrue(((flow.value as? String) ?? "").hasSuffix("Preset"), "\(String(describing: flow.value))")
-        flow.press(forDuration: 0.8)
+        // The front cover stands in the middle on an iPhone, and near the top once the first covers of an upright iPad show.
+        let front = flow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: UIDevice.current.userInterfaceIdiom == .pad ? 0.18 : 0.5))
+        front.press(forDuration: 0.8)
         XCTAssertTrue(app.textFields["preset-name"].waitForExistence(timeout: 5))
         shoot("preset-edit")
         app.buttons["Cancel"].tap()
         usleep(700_000)
-        flow.tap()
+        front.tap()
         XCTAssertTrue(app.descendants(matching: .any)["record"].waitForExistence(timeout: 5))
         shoot("preset-plays")
     }
 
     func testANewPresetFromTheControls() {
         launch("library", ["--mock-presets", "--albums=60"])
-        controls.tap()
+        if UIDevice.current.userInterfaceIdiom == .phone { controls.tap() }
         let new = app.buttons["songs-new-preset"]
         XCTAssertTrue(new.waitForExistence(timeout: 5))
         shoot("controls")
@@ -71,5 +79,52 @@ final class PresetUITests: SongsFaceTestCase {
         shoot("presets-grid")
         tile.tap()
         XCTAssertTrue(app.descendants(matching: .any)["record"].waitForExistence(timeout: 5))
+    }
+}
+
+/// The presets in the places that differ on an iPad, and Analyze library in Settings.
+final class PresetPlacesUITests: SongsFaceTestCase {
+    private func shoot(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testAnalyzeLibraryInSettings() {
+        launch("library", ["--mock-presets=unmeasured", "--albums=60", "--settings-open"])
+        let analyze = app.buttons["analyze-library"]
+        for _ in 0 ..< 8 where !(analyze.exists && analyze.isHittable) { app.swipeUp() }
+        XCTAssertTrue(analyze.exists)
+        shoot("settings-analyze")
+        analyze.tap()
+        // The model isn't here in mocks, so its question comes first.
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+        shoot("settings-model")
+        app.alerts.buttons["Cancel"].firstMatch.tap()
+    }
+
+    func testAddToPresetInTheMenuOfASong() {
+        launch("library", ["--mock-presets", "--albums=60", "--album-view=grid"])
+        if UIDevice.current.userInterfaceIdiom == .phone { controls.tap() }
+        app.buttons["songs-search"].tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Paper Lanterns")
+        let song = app.buttons["search.Paper Lanterns"]
+        XCTAssertTrue(song.waitForExistence(timeout: 5))
+        song.press(forDuration: 1)
+        let add = app.buttons["Add to preset"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        shoot("song-menu")
+        add.tap()
+        // An iPad's controls have a New preset button too.
+        let new = app.collectionViews.buttons["New preset"].firstMatch
+        XCTAssertTrue(new.waitForExistence(timeout: 5))
+        shoot("song-menu-presets")
+        new.tap()
+        XCTAssertTrue(app.textFields["preset-name"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["preset-name"].value as? String, "Like “Paper Lanterns”")
+        shoot("preset-from-song")
     }
 }

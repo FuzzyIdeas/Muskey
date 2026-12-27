@@ -57,6 +57,24 @@ final class PresetTests: XCTestCase {
         XCTAssertNil(model.playingPreset)
     }
 
+    /// The songs that were here when somebody stopped an Analyze wait for the next Analyze library, and the ones that come
+    /// later count as new.
+    func testAStoppedAnalyzeLeavesOnlyLaterSongsForAnalyzeNewSongs() async {
+        let key = "analyzeLibraryStopped", before = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        UserDefaults.standard.removeObject(forKey: key)
+        let model = await measuredModel(30)
+        var old = song(200), new = song(201)
+        old.added = Date(timeIntervalSinceNow: -3600)
+        new.added = Date(timeIntervalSinceNow: 3600)
+        model.library.localSongs += [old]
+        XCTAssertEqual(model.newSongsToAnalyze.map(\.id), [old.id])
+        model.stopAnalyzing()
+        XCTAssertTrue(model.newSongsToAnalyze.isEmpty)
+        model.library.localSongs += [new]
+        XCTAssertEqual(model.newSongsToAnalyze.map(\.id), [new.id])
+    }
+
     /// A scratch plays a new queue of the preset that plays, of the one in front in the cabinet, or else a random album.
     func testAScratchMakesANewQueueOfThePreset() async throws {
         let model = await measuredModel()

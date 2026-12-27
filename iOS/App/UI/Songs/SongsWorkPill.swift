@@ -347,7 +347,7 @@ enum SongsWorkActions {
         case .separation: model.accurate.stop()
         case .song: state.stopLink()
         case .sync: model.mac?.stopSync()
-        case .analyze: model.keys.stopAll()
+        case .analyze: model.stopAnalyzing()
         case let .model(kind): model.models?.remove(kind)
         default: break
         }
@@ -413,7 +413,7 @@ enum SongsWorkActions {
         switch work.kind {
         case .separation: "Stop accurate stem separation"
         case .sync: "Stop Syncing"
-        case .analyze: "Stop Analyzing Keys"
+        case .analyze: "Stop analyzing"
         case .model: "Stop Downloading"
         default: "Stop"
         }

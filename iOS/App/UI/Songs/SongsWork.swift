@@ -255,8 +255,8 @@ struct SongsWork: Identifiable, Equatable {
         guard let progress = keys.batchProgress, progress.total > 0 else { return nil }
         let songs = keys.batch.count
         return SongsWork(kind: .analyze, title: keys.batchAlbum ?? (songs == 1 ? "1 song" : "\(spacedCount(songs)) songs"),
-                         line: "Analyzing keys · \(progress.done) of \(progress.total)",
-                         progress: Double(progress.done) / Double(progress.total), control: .stop, symbol: "pianokeys")
+                         line: "Analyzing · \(progress.done) of \(progress.total)",
+                         progress: Double(progress.done) / Double(progress.total), control: .stop, symbol: "waveform")
     }
 
     @MainActor private static func models(_ model: AppModel) -> [SongsWork] {

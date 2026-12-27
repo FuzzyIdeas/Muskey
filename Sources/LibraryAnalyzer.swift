@@ -62,6 +62,8 @@ final class LibraryAnalyzer: ObservableObject {
     func analyzeLibrary() {
         guard SongListener.installed else { return }
         whole = true
+        UserDefaults.standard.set(true, forKey: Self.askedKey)
+        UserDefaults.standard.removeObject(forKey: Self.stoppedKey)
         Writer.claim()
         run()
     }
@@ -90,6 +92,8 @@ final class LibraryAnalyzer: ObservableObject {
             waitsForModel = false
             ModelDownload.songSound.cancel()
         }
+        guard running else { return }
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.stoppedKey)
         whole = false
         task?.cancel()
     }
@@ -106,28 +110,46 @@ final class LibraryAnalyzer: ObservableObject {
         guard task == nil else { return }
         Task { [weak self] in
             await self?.count()
-            guard let self, newSongs, SongListener.installed, let progress, progress.done < progress.total else { return }
             // A library that nobody asked to analyze waits for Analyze library, however many songs it has. Its first run
             // rewrites the tags of every song, which a person starts.
-            guard UserDefaults.standard.bool(forKey: Self.askedKey) else { return }
+            guard let self, newSongs, SongListener.installed, UserDefaults.standard.bool(forKey: Self.askedKey) else { return }
+            let index = await WebRemote.shared.folderIndex()
+            guard await !toMeasure(index, left: WebLibrary.shared.unmeasured(index).left).isEmpty else { return }
             run()
         }
     }
 
     private static let askedKey = "analyzedLibrary"
+    /// When somebody stopped Analyze library. The songs from before it wait for the next Analyze library, and only the ones
+    /// that came after it count as new.
+    private static let stoppedKey = "analyzeLibraryStopped"
+
+    /// The songs of `left` that this Mac measures now.
+    private func toMeasure(_ index: FolderIndex, left: [URL]) -> [URL] {
+        let ours = Writer.isThisMac
+        let synced = WebSync.folder.map { realPath($0.path) + "/" }
+        let stopped = whole ? nil : UserDefaults.standard.object(forKey: Self.stoppedKey) as? Double
+        let added = stopped == nil ? [:] : Dictionary(index.songs.map { ($0.url.path, $0.added.timeIntervalSince1970) }, uniquingKeysWith: { first, _ in first })
+        let now = Date()
+        return left.filter { url in
+            if !ours, let synced, realPath(url.path).hasPrefix(synced) { return false }
+            if let stopped, added[url.path] ?? 0 < stopped { return false }
+            let changed = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? now
+            return now.timeIntervalSince(changed) > Self.settling
+        }
+    }
 
     func count() async {
         let index = await WebRemote.shared.folderIndex()
         let (left, total) = await WebLibrary.shared.unmeasured(index)
         let now = Progress(done: total - left.count, total: total)
         if progress != now { progress = now }
-        let other = Writer.other(among: index)
+        let other = Writer.other
         if otherMac != other { otherMac = other }
     }
 
     private func run() {
         guard task == nil else { return }
-        UserDefaults.standard.set(true, forKey: Self.askedKey)
         running = true
         task = Task { [weak self] in
             await self?.measureAll()
@@ -153,14 +175,7 @@ final class LibraryAnalyzer: ObservableObject {
             let (left, total) = await WebLibrary.shared.unmeasured(index)
             progress = Progress(done: total - left.count, total: total)
             let ours = Writer.isThisMac
-            let synced = WebSync.folder.map { realPath($0.path) + "/" }
-            let now = Date()
-            let songs = left.filter { url in
-                guard !later.contains(url.path) else { return false }
-                if !ours, let synced, realPath(url.path).hasPrefix(synced) { return false }
-                let changed = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? now
-                return now.timeIntervalSince(changed) > Self.settling
-            }
+            let songs = toMeasure(index, left: left).filter { !later.contains($0.path) }
             guard !songs.isEmpty else { break }
             for url in songs {
                 guard await ready() else { break }
@@ -175,7 +190,7 @@ final class LibraryAnalyzer: ObservableObject {
                 } else {
                     progress?.total -= 1
                 }
-                if measured % 25 == 0 {
+                if done, measured % 25 == 0 {
                     await WebLibrary.shared.saveNow()
                     onMeasured?()
                     // Another Mac took over.
@@ -232,7 +247,8 @@ final class LibraryAnalyzer: ObservableObject {
             log.info("analyze: this Mac measures the new songs of the synced folder")
         }
 
-        static func other(among _: FolderIndex) -> String? {
+        /// The name of the other Mac that measures them.
+        static var other: String? {
             mark.flatMap { $0.mac == WebRemote.macID ? nil : $0.name }
         }
     }

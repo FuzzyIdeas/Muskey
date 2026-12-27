@@ -138,6 +138,7 @@ extension AppModel {
 
     private func startAnalyze(_ songs: [Song], on info: MacInfo?) {
         UserDefaults.standard.set(true, forKey: "analyzedLibrary")
+        UserDefaults.standard.removeObject(forKey: Self.analysisStoppedKey)
         if let info, let mac {
             macAnalysis = MacWire.Analyze(installed: true, modelSize: nil, running: true, done: macAnalysis?.done ?? 0, total: macAnalysis?.total ?? 0)
             Task { @MainActor in
@@ -191,7 +192,17 @@ extension AppModel {
 
     var analyzingLibrary: Bool { macAnalysis?.running == true || analysisModelComing || keys.isRunning(library.localSongs) }
 
+    /// When somebody stopped Analyze library here. Only the songs that came after it count as new.
+    private static let analysisStoppedKey = "analyzeLibraryStopped"
+
+    /// The pill's Stop: every song that waits leaves the queue, and Analyze new songs doesn't start them again.
+    func stopAnalyzing() {
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.analysisStoppedKey)
+        keys.stopAll()
+    }
+
     func stopAnalyzingLibrary() {
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.analysisStoppedKey)
         keys.stop(library.localSongs)
         if analysisModelComing { models?.remove(.sound) }
         guard macAnalysis?.running == true, let mac, let current = mac.syncMac ?? mac.current else { return }
@@ -219,6 +230,13 @@ extension AppModel {
     /// A Mac that answers has the song and the model.
     func measuresOnMac(_ song: Song) -> Bool { mac?.measures(song) == true }
 
+    /// The songs that Analyze new songs starts with: the ones that nobody measured, without the ones that were here when
+    /// somebody stopped an Analyze.
+    var newSongsToAnalyze: [Song] {
+        let stopped = UserDefaults.standard.double(forKey: Self.analysisStoppedKey)
+        return library.localSongs.filter { wantsSound($0) && !library.hides($0) && ($0.added?.timeIntervalSince1970 ?? 0) >= stopped }
+    }
+
     /// Analyze new songs, a minute after they came: only on a device whose library no Mac measures, and only once
     /// somebody analyzed the library here.
     func analyzeNewSongs() {
@@ -230,7 +248,7 @@ extension AppModel {
             try? await Task.sleep(for: .seconds(60))
             guard let self, settings.analyzeNewSongs, !ProcessInfo.processInfo.isLowPowerModeEnabled,
                   [.nominal, .fair].contains(ProcessInfo.processInfo.thermalState) else { return }
-            let songs = library.localSongs.filter { wantsSound($0) && !library.hides($0) }
+            let songs = newSongsToAnalyze
             if !songs.isEmpty { keys.analyze(songs) }
         }
     }

@@ -794,6 +794,7 @@ actor WebLibrary {
     /// renamed with its song. The covers of every album are read again.
     func retagged(_ changes: [Retag], stems: [String: String]) async {
         load()
+        var coversChange = false
         for change in changes {
             let old = tags.removeValue(forKey: change.from) ?? tags.removeValue(forKey: change.to.path)
             guard var new = await Self.read(change.to) else { continue }
@@ -807,13 +808,17 @@ actor WebLibrary {
                 new.melodyFrom = old.melodyFrom.map { stems[$0] ?? $0 }
                 new.sound = new.sound ?? old.sound
             }
+            // Analyze writes only measures, one song after the other, and the covers in memory stay.
+            coversChange = coversChange || change.from != change.to.path || old == nil || old?.artist != new.artist || old?.album != new.album
+                || old?.albumArtist != new.albumArtist || old?.cover != new.cover || old?.albumPicture != new.albumPicture
+                || old?.albumCover != new.albumCover || old?.shelfCover != new.shelfCover
             tags[change.to.path] = new
             unknownKeys.remove(change.from)
         }
         guard !changes.isEmpty else { return }
-        covers.removeAll()
+        if coversChange { covers.removeAll() }
         dirty = true
-        save()
+        saveSoon()
     }
 
     /// The cover of an album, from the song picked for it or the first of its songs that carries one, as a JPEG of at most 1000 pixels.

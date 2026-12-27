@@ -82,7 +82,9 @@ struct PresetTileFace: View {
             Text(verbatim: preset.name)
                 .font(titleFont)
                 .foregroundStyle(playing ? Theme.honeyText : Theme.ink)
-                .lineLimit(2)
+                // A single long word shrinks on a narrow tile, where two lines would break it in the middle.
+                .lineLimit(preset.name.contains(" ") ? 2 : 1)
+                .minimumScaleFactor(0.75)
                 .frame(width: layout.sleeve, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
         }

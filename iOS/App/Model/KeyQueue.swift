@@ -130,7 +130,8 @@ final class KeyQueue {
 
     /// `3 of 12`: the songs of the list that have a key, of those and the ones that Analyze can still read.
     func progress(of songs: [Song]) -> (done: Int, total: Int) {
-        KeyPlanner.progress(of: songs, tried: tried, wantsSound: measurable, open: { isQueued($0.id) || source(of: $0) != nil })
+        let listens = SongListener.installed
+        return KeyPlanner.progress(of: songs, tried: tried, wantsSound: { measurable($0, listens: listens) }, open: { isQueued($0.id) || source(of: $0) != nil })
     }
 
     /// Queues the songs of a list that have no key, with the song that plays first. Copies give their keys at once.
@@ -171,7 +172,7 @@ final class KeyQueue {
         return album
     }
 
-    /// The pill's Stop: every song that waits leaves the queue.
+    /// Every song that waits leaves the queue.
     func stopAll() { stop(batch) }
 
     /// Stops the songs of a list: the ones that wait leave the queue, and the ones read now are given up.
@@ -194,10 +195,11 @@ final class KeyQueue {
     /// Starts each lane that has a song to read and isn't reading one.
     func pump() {
         guard let model else { return }
+        let listens = waiting.isEmpty ? false : SongListener.installed
         // A song that got its key another way, such as from the listen that runs when it plays, needs no reading.
         waiting.removeAll { id in
             let current = model.library.song(id: id)
-            if let current, current.key != nil || tried(current), !measurable(current) {
+            if let current, current.key != nil || tried(current), !measurable(current, listens: listens) {
                 queued[id] = nil
                 return true
             }
@@ -283,9 +285,10 @@ final class KeyQueue {
     // MARK: Facts
 
     /// Analyze can measure how the song sounds now: a Mac that answers does, or this device has the model and the file.
-    private func measurable(_ song: Song) -> Bool {
+    /// `listens` says that the model is here, which a list of many songs looks up once.
+    private func measurable(_ song: Song, listens: Bool? = nil) -> Bool {
         guard wantsSound(song) else { return false }
-        return measuresOnMac(song) || SongListener.installed && model?.fileOnPhone(of: song) != nil
+        return measuresOnMac(song) || listens ?? SongListener.installed && model?.fileOnPhone(of: song) != nil
     }
 
     private func tried(_ song: Song) -> Bool {
