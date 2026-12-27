@@ -2104,6 +2104,7 @@ final class AppModel {
         library.regrouped = { [weak self] in self?.sounds.refreshSoon() }
         library.folderScanned = { [weak self] in
             self?.sounds.refreshSoon()
+            self?.warmCovers()
             self?.analyzeNewSongs()
         }
         // Chained, so the songs face, which listens to the same Mac, still hears about changes.
@@ -2116,6 +2117,12 @@ final class AppModel {
         }
         macsChanged()
         if mac is MacLink { accurate.start(self) }
+    }
+
+    /// The covers of the albums on this iPhone, for the vinyl cabinet. The disk keeps about a thousand (`ArtworkStore`).
+    private func warmCovers() {
+        guard !MockLaunch.enabled else { return }
+        artwork.warm(library.artists.flatMap(\.albums).prefix(500).compactMap(\.coverSong).filter(\.isLocal))
     }
 
     /// Copies how each Mac answers from the Mac link.
@@ -2167,6 +2174,8 @@ final class AppModel {
         guard let id = song.macID else { return song.coverID + edits }
         return song.coverID + (macStatuses[id] == .connected ? "|answers" : "|away") + edits
     }
+
+    var coverRound: String { "\(coverEdits)|" + macStatuses.filter { $0.value == .connected }.keys.sorted().joined(separator: ",") }
 
     /// Goes up after each tag edit, which may have changed a cover, so the views ask for their covers again.
     var coverEdits = 0

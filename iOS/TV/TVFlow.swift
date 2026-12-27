@@ -25,7 +25,7 @@ struct TVFlow: View {
     let spinning: Bool
     let backTrack: Int
     let playingEntry: String?
-    let artwork: ArtworkStore
+    let covers: any CoverSupply
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
 
@@ -42,7 +42,7 @@ struct TVFlow: View {
                                            scale: displayScale)
         ZStack(alignment: .topLeading) {
             SleeveFlowStacks(albums: albums, flow: flow, layout: layout, near: SleeveFlowStage.rowNear, expandedID: nil, waitingID: nil,
-                             flippedID: turned, openers: openers, focus: .bands(start: Self.edgeBand, end: Self.edgeBand), artwork: artwork)
+                             flippedID: turned, openers: openers, focus: .bands(start: Self.edgeBand, end: Self.edgeBand), covers: covers, round: covers.coverRound)
                 .frame(width: layout.size.width, height: layout.size.height)
                 .allowsHitTesting(false)
             SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: nil, playingID: playingID, spinning: spinning,

@@ -53,7 +53,7 @@ struct TVLibraryScreen: View {
                            boxImage: boxPicture?.key == boxKey ? boxPicture?.image : nil, presets: library.presets.shown,
                            flow: library.flow, layout: layout,
                            playingID: playingAlbumID, spinning: player.playing, backTrack: library.backTrack,
-                           playingEntry: player.song?.entry, artwork: library.artwork)
+                           playingEntry: player.song?.entry, covers: library)
                         // The sleeves dim a little while the controls under them have the focus. A veil of the
                         // background's colour dims them as one picture: an opacity on the flow would apply to each
                         // sleeve and record by itself, and the records would show through the front cover.

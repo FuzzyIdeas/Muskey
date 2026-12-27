@@ -136,6 +136,28 @@ final class ArtworkStore {
         return image
     }
 
+    /// Writes the covers of these songs' albums that aren't on disk yet, one at a time in the background, so that the vinyl
+    /// cabinet has them before a riffle reaches them. New tags in the files drop their covers from the disk (`forget`).
+    func warm(_ songs: [Song]) {
+        warming?.cancel()
+        let songs = Dictionary(songs.map { ($0.coverID, $0) }, uniquingKeysWith: { first, _ in first })
+        warming = Task(priority: .utility) { [weak self] in
+            let absent = await Task.detached(priority: .utility) { songs.keys.filter { !FileManager.default.fileExists(atPath: Self.file(for: $0).path) } }.value
+            for key in absent {
+                guard !Task.isCancelled, let self, let song = songs[key] else { return }
+                guard given(song) == nil, !missing.contains(key), pending[key] == nil else { continue }
+                let edit = edits[key]
+                guard let data = await sources?.coverData(for: song),
+                      let image = await Task.detached(priority: .utility, operation: { Self.prepared(data) }).value,
+                      // Forgotten while it was read, so this may be the old cover.
+                      edits[key] == edit, pending[key] == nil else { continue }
+                await Task.detached(priority: .utility) { Self.writeToDisk(image, key: key) }.value
+            }
+        }
+    }
+
+    private var warming: Task<Void, Never>?
+
     /// The covers that were missing are asked for again: the artists' pictures came.
     func retryMissing() { missing.removeAll() }
 

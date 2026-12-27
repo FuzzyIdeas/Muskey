@@ -23,10 +23,13 @@ struct SleeveFlowStacks: UIViewRepresentable {
     let openers: [SleeveFlowOpener]
     /// Where the sleeves blur, if anywhere.
     let focus: SleeveFlowFocus.Kind?
-    let artwork: ArtworkStore
+    let covers: any CoverSupply
+    /// Changes when covers may be asked for again: a Mac answers, or a file changed (`CoverSupply.coverRound`). SwiftUI
+    /// then calls `updateUIView`, which looks at the sleeves on screen.
+    let round: String
 
     func makeUIView(context: Context) -> SleeveFlowStackView {
-        let view = SleeveFlowStackView(artwork: artwork)
+        let view = SleeveFlowStackView(artwork: covers.artwork)
         flow.watch(view)
         return view
     }
@@ -43,8 +46,9 @@ final class SleeveFlowStackView: UIView {
     private var spare: [SleeveFlowSleeveLayer] = []
     private var config: SleeveFlowStacks?
     private var look: SleeveFlowLook?
-    /// Covers asked for and not loaded yet, blurred copies and sheens being drawn, and the large cover of the front.
-    private var loading: Set<String> = []
+    /// Covers asked for and not loaded yet, with the request each one was asked with, blurred copies and sheens being
+    /// drawn, and the large cover of the front.
+    private var loading: [String: String] = [:]
     private var blurring: Set<String> = []
     private var shining: Set<String> = []
     private var large: (key: String, image: CGImage?)?
@@ -66,8 +70,29 @@ final class SleeveFlowStackView: UIView {
 
     func configure(_ config: SleeveFlowStacks) {
         self.config = config
-        render()
+        checkCovers()
     }
+
+    /// Renders, and asks again for the covers on screen whose request changed. An album first shows with the Mac's songs,
+    /// before the Mac answers or the iPhone's own files are listed, and its sleeve stays on screen when they are.
+    private func checkCovers() {
+        checking = true
+        render()
+        checking = false
+    }
+
+    private var checking = false
+
+    /// What a sleeve asks its cover with: where the song is, whether its Mac answers, and the edits of the covers.
+    private func request(_ album: Album) -> String {
+        guard let song = album.coverSong, let covers = config?.covers else { return "" }
+        return covers.coverRequest(song) + "|" + song.id
+    }
+
+    #if DEBUG
+        /// The sleeves on screen that show the empty cover, by their keys, for the tests.
+        var emptySleeves: Set<String> { Set(shown.filter { $0.value.showsEmpty }.keys) }
+    #endif
 
     /// The flow moved: called on every frame of its display link.
     func flowMoved() { render() }
@@ -110,6 +135,16 @@ final class SleeveFlowStackView: UIView {
             let sleeve: SleeveFlowSleeveLayer
             if let kept = shown[key] {
                 sleeve = kept
+                if checking, let album {
+                    let request = request(album)
+                    if kept.request != request {
+                        kept.request = request
+                        // The cover that the sleeve shows stays until the new one is here.
+                        let (image, coverKey) = cover()
+                        kept.renew(cover: image, coverKey: coverKey, look: look)
+                        if large?.key == coverKey, large?.image == nil { large = nil }
+                    }
+                }
             } else {
                 sleeve = spare.popLast() ?? SleeveFlowSleeveLayer(look: look)
                 if sleeve.superlayer == nil { layer.addSublayer(sleeve) }
@@ -117,6 +152,7 @@ final class SleeveFlowStackView: UIView {
                 shown[key] = sleeve
                 let (image, coverKey) = cover()
                 sleeve.reset(cover: image, coverKey: coverKey, box: album == nil, look: look)
+                sleeve.request = album.map(request)
             }
             seen.insert(key)
             let placement = geometry.place(d)
@@ -181,13 +217,20 @@ final class SleeveFlowStackView: UIView {
         let wear = SleeveWear.of(album: album.id)
         let key = coverKey(album)
         if let image = artwork.cachedWorn(song, wear: wear) { return (image.cgImage, key) }
-        if !loading.contains(key) {
-            loading.insert(key)
+        if loading[key] == nil {
+            let asked = request(album)
+            loading[key] = asked
             Task { @MainActor [weak self, artwork] in
                 let image = await artwork.wornThumbnail(for: song, wear: wear)
                 guard let self else { return }
-                self.loading.remove(key)
-                guard let image, let look = self.look else { return }
+                self.loading[key] = nil
+                guard let image, let look = self.look else {
+                    // The request changed in the meantime, for example because the Mac answers now.
+                    let changed = self.shown.values.filter { $0.coverKey == key && $0.request != asked }
+                    for sleeve in changed { sleeve.request = nil }
+                    if !changed.isEmpty { self.checkCovers() }
+                    return
+                }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 for sleeve in self.shown.values where sleeve.coverKey == key {
@@ -256,15 +299,28 @@ final class SleeveFlowStackView: UIView {
         }
         guard let song = album.coverSong else { return }
         large = (key, nil)
-        let wear = SleeveWear.of(album: album.id)
+        let wear = SleeveWear.of(album: album.id), asked = request(album)
         Task { @MainActor [weak self, artwork] in
             let image = await artwork.wornImage(for: song, wear: wear)
-            guard let self, self.large?.key == key, let cg = image?.cgImage else { return }
+            guard let self, self.large?.key == key else { return }
+            guard let cg = image?.cgImage else {
+                // As in `cover(of:)`: the request changed in the meantime.
+                if let sleeve = self.shown[album.id], sleeve.request != asked {
+                    self.large = nil
+                    self.render()
+                }
+                return
+            }
             self.large = (key, cg)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            for sleeve in self.shown.values where sleeve.coverKey == key { sleeve.showLarge(cg) }
+            let sleeves = self.shown.values.filter { $0.coverKey == key }
+            for sleeve in sleeves { sleeve.showLarge(cg) }
             CATransaction.commit()
+            // There is a cover, so a sleeve that got none before asks again, for when it leaves the front.
+            let bare = sleeves.filter { $0.coverImage == nil }
+            for sleeve in bare { sleeve.request = nil }
+            if !bare.isEmpty { self.checkCovers() }
         }
     }
 }
@@ -350,6 +406,9 @@ final class SleeveFlowSleeveLayer: CALayer {
     private(set) var sheenKey: String?
     private(set) var coverImage: CGImage?
     private(set) var showsLarge = false
+    /// What the cover was asked with. Nil asks for it again.
+    var request: String?
+    var showsEmpty: Bool { coverImage == nil && !showsLarge }
     private var box = false
     private var empty: CGImage?
     private let shadow = CALayer()
@@ -442,6 +501,13 @@ final class SleeveFlowSleeveLayer: CALayer {
         light.contents = box ? look.edge : look.light
         shadow.isHidden = false
         setCover(image, look: look)
+    }
+
+    /// The cover of the same album was asked for again. Without an image yet, the sleeve keeps the one it shows.
+    func renew(cover image: CGImage?, coverKey: String?, look: SleeveFlowLook) {
+        if self.coverKey != coverKey { blurKey = nil }
+        self.coverKey = coverKey
+        if let image { setCover(image, look: look) }
     }
 
     func setCover(_ image: CGImage?, look: SleeveFlowLook) {

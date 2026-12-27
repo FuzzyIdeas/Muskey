@@ -6,6 +6,8 @@ import SwiftUI
 @MainActor protocol CoverSupply: AnyObject {
     var artwork: ArtworkStore { get }
     func coverRequest(_ song: Song?) -> String
+    /// Changes whenever the request of some cover may have changed.
+    var coverRound: String { get }
 }
 
 extension EnvironmentValues {

@@ -240,7 +240,7 @@ struct SongsSleeveFlow: View {
                     let focus: SleeveFlowFocus.Kind? = column ? .column : edgeBlur && rail == nil ? edgeBands(layout) : nil
                     if !SleeveFlowMeter.bare {
                         SleeveFlowStacks(albums: albums, flow: flow, layout: layout, near: near, expandedID: state.expandedAlbumID,
-                                         waitingID: waitingID, flippedID: turned, openers: openers, focus: focus, artwork: model.artwork)
+                                         waitingID: waitingID, flippedID: turned, openers: openers, focus: focus, covers: model, round: model.coverRound)
                             .frame(width: layout.size.width, height: layout.size.height)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)

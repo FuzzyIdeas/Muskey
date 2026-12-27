@@ -459,6 +459,8 @@ final class TVLibrary: CoverSupply, CoverSources {
     /// Goes up when an album gets another cover, so the views ask for their covers again.
     private(set) var coverEdits = 0
 
+    var coverRound: String { "\(coverEdits)|\(answers)" }
+
     func coverRequest(_ song: Song?) -> String {
         guard let song else { return "" }
         return song.coverID + (answers ? "|answers" : "|away") + (coverEdits == 0 ? "" : "|\(coverEdits)")
