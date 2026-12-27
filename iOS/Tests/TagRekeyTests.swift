@@ -62,6 +62,31 @@ final class TagRekeyTests: XCTestCase {
         XCTAssertEqual(rekeyed[3], items[3])
     }
 
+    func testTagsWrittenOnAMacCarryWhatIsKeptByTheHash() {
+        let old = song("Low Tide/1.m4a", title: "One", hash: "aa"), same = song("Low Tide/2.m4a", title: "Two", hash: "cc")
+        let new = song("Low Tide/1.m4a", title: "One", hash: "bb")
+        var another = song("Low Tide/2.m4a", title: "Two", hash: "dd")
+        another.duration = 180
+        let pairs = Library.retags(from: [old, same], to: [new, another])
+        XCTAssertEqual(pairs.map(\.old.contentHash), ["aa"], "another recording at the same place starts afresh")
+        XCTAssertEqual(pairs.map(\.new.contentHash), ["bb"])
+        XCTAssertTrue(Library.retags(from: [old, same], to: [old, same]).isEmpty)
+
+        let library = Library()
+        var carried: [String] = []
+        library.retagged = { carried += $0.compactMap(\.new.contentHash) }
+        let mac = song("Music/Low Tide/1.m4a", title: "One", hash: "aa", mac: "m"), macNew = song("Music/Low Tide/1.m4a", title: "One", hash: "bb", mac: "m")
+        library.localSongs = [old]
+        library.listed([mac])
+        library.listed([macNew])
+        XCTAssertEqual(carried, [], "the iPhone's copy keeps its key shift until the sync replaces it")
+        let other = Library()
+        other.retagged = { carried += $0.compactMap(\.new.contentHash) }
+        other.listed([mac])
+        other.listed([macNew])
+        XCTAssertEqual(carried, ["bb"])
+    }
+
     // MARK: Stems
 
     private func writeStems(key: String, frames: Int) throws -> URL {

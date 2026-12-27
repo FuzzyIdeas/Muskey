@@ -654,7 +654,7 @@ final class MacLink: MacService {
             return
         }
         guard let songs = try? await songs() else { return }
-        if model.library.macSongs.map(\.withAlbumCover) != songs { model.library.macSongs = songs }
+        model.library.listed(songs)
         // The downloads that waited for the Mac to answer.
         DownloadSender.shared.sendSoon()
         // The top shelf and the hidden albums that the iPad or the TV changed meanwhile.

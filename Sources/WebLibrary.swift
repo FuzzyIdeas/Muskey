@@ -324,6 +324,19 @@ actor WebLibrary {
             kept.melodyLow = old.melodyLow
             kept.melodyHigh = old.melodyHigh
             kept.melodyFrom = old.melodyFrom
+        } else if let old = self.tags[url.path], old.duration > 0, abs(old.duration - tags.duration) < 0.02 {
+            // The same audio with tags that another Mac or the iPhone wrote, which a sync brought. What the listens found
+            // stays, and what the new tags say about the key and the tempo counts first.
+            if kept.key == nil { kept.key = old.key }
+            if kept.bpm == nil { kept.bpm = old.bpm }
+            if let new = kept.bpm, let was = old.bpm, abs(new - was) < 0.6 {
+                kept.bpm = was
+                kept.tempoChecked = old.tempoChecked
+            }
+            kept.analysed = kept.analysed || old.analysed
+            kept.melodyLow = old.melodyLow
+            kept.melodyHigh = old.melodyHigh
+            kept.melodyFrom = old.melodyFrom
         }
         self.tags[url.path] = kept
         dirty = true

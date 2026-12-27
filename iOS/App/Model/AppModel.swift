@@ -264,6 +264,8 @@ final class Library {
     }
     /// An album was put on the top shelf or taken off it here, which the Mac gets.
     @ObservationIgnored var shelfMarked: (@MainActor () -> Void)?
+    /// Songs whose tags were written somewhere else, as a sync or a Mac's listing brings them (`retags`).
+    @ObservationIgnored var retagged: (@MainActor ([(old: Song, new: Song)]) -> Void)?
     /// Albums whose covers are picked from another song now, by id.
     @ObservationIgnored var coversPicked: (@MainActor (Set<String>) -> Void)?
     /// The Synced folder in the listing of each Mac that this device syncs with, by the Mac's id.
@@ -596,12 +598,36 @@ final class Library {
         scanApplied = turn
         index = scanned
         let songs = SongAnalysisStore.shared.apply(to: Self.songs(in: scanned))
+        let retags = Self.retags(from: previous.values.map(\.song), to: songs)
         if songs != localSongs.map(\.withAlbumCover) { localSongs = songs }
+        if !retags.isEmpty { retagged?(retags) }
         // The artists of the songs tell the artist of a downloaded video apart from its channel.
         AlbumNames.rememberArtists(songs.map(\.artist))
         if scanned != previous { Task.detached(priority: .utility) { Self.saveIndex(scanned) } }
         libraryLog.info("Library: \(self.localSongs.count) songs in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(read) files read")
         DownloadSender.shared.sendSoon()
+    }
+
+    /// The songs that are the same audio at the same place with another content hash: a Mac or another device wrote
+    /// their tags. The key shifts, the stems and everything else that is kept by the hash go with them.
+    nonisolated static func retags(from old: [Song], to new: [Song]) -> [(old: Song, new: Song)] {
+        guard !old.isEmpty, !new.isEmpty else { return [] }
+        let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return new.compactMap { song in
+            guard let was = before[song.id], let hash = song.contentHash, let old = was.contentHash, hash != old,
+                  was.duration > 0, abs(was.duration - song.duration) < 0.05 else { return nil }
+            return (was, song)
+        }
+    }
+
+    /// The Mac's songs as its last listing gives them. A song that the iPhone has its own copy of keeps what is kept by
+    /// its old hash for that copy, which the next sync replaces.
+    func listed(_ songs: [Song]) {
+        guard macSongs.map(\.withAlbumCover) != songs else { return }
+        let own = Set(localSongs.compactMap(\.contentHash))
+        let retags = Self.retags(from: macSongs, to: songs).filter { !own.contains($0.old.contentHash ?? "") }
+        macSongs = songs
+        if !retags.isEmpty { retagged?(retags) }
     }
 
     /// What a scan read from one file. A file with the same size and modification date isn't read again.
@@ -1990,6 +2016,11 @@ final class AppModel {
             }
         }
         library.shelfMarked = { [weak self] in self?.shareShelves() }
+        library.retagged = { [weak self] songs in
+            guard let self else { return }
+            TagRekey.carry(songs.map { TagRekey.Pair(old: $0.old, new: $0.new) }, stores: .of(self))
+            coverEdits += 1
+        }
         library.coversPicked = { [weak self] ids in
             for id in ids { self?.artwork.forget(id) }
             self?.coverEdits += 1
