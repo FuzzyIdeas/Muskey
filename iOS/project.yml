@@ -140,6 +140,8 @@ targets:
         group: Mac
       - path: ../Sources/PresetPainter.swift
         group: Mac
+      - path: ../Sources/RecordSleeve.swift
+        group: Mac
       - path: ../Sources/SongSoundHeads.bin
         group: Mac
         buildPhase: resources
@@ -309,6 +311,7 @@ targets:
           - TitleModel.swift
           - LanguageEndpoint.swift
           - PresetPainter.swift
+          - RecordSleeve.swift
           - AlbumBackground.swift
           - LyricsSources.swift
           - DashboardActivity.swift

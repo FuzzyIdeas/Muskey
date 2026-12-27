@@ -315,8 +315,8 @@ final class LibraryPresets: ObservableObject {
 
     /// New cover in a preset's menu. The picture goes to the preset as it is by then.
     func paint(_ preset: SongPreset) {
-        let library = library
-        PresetPainting.shared.start(preset.id, { try await PresetPainter.paint(preset, in: library) }) { [weak self] in self?.take($0, for: preset.id) }
+        let library = library, others = list.arts(besides: preset.id)
+        PresetPainting.shared.start(preset.id, { try await PresetPainter.paint(preset, in: library, besides: others) }) { [weak self] in self?.take($0, for: preset.id) }
     }
 
     /// The painted picture of a preset, or none.

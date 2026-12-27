@@ -261,8 +261,8 @@ struct PresetDraft: Equatable {
 
     func paint() {
         guard canPaint else { return }
-        let preset = draft.saved, library = presets.library
-        PresetPainting.shared.start(preset.id, { try await PresetPainter.paint(preset, in: library) }) { [weak self] in self?.draft.preset.art = $0 }
+        let preset = draft.saved, library = presets.library, others = presets.list.arts(besides: preset.id)
+        PresetPainting.shared.start(preset.id, { try await PresetPainter.paint(preset, in: library, besides: others) }) { [weak self] in self?.draft.preset.art = $0 }
     }
 
     func removeArt() { draft.preset.art = nil }

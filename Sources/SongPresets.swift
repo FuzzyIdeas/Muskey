@@ -107,6 +107,9 @@ struct SongPresetList: Codable, Equatable, Sendable {
         return SongPreset.starters.compactMap { starter in presets[starter.id].map { $0.removed == true ? nil : $0 } ?? starter } + own
     }
 
+    /// The painted pictures of the other presets, which a new one has to differ from.
+    func arts(besides id: String) -> [SongPreset.Art] { shown.filter { $0.id != id }.compactMap(\.art) }
+
     subscript(_ id: String) -> SongPreset? { presets[id] ?? SongPreset.starters.first { $0.id == id } }
 
     mutating func save(_ preset: SongPreset, now: Date = Date()) {

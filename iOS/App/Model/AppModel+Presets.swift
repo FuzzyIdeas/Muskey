@@ -159,8 +159,8 @@ extension AppModel {
         let mac = mac
         #if !APPSTORE
             if PresetPainter.ready {
-                let library = sounds.library
-                return PresetPainting.shared.start(preset.id, { try await PresetPainter.paint(preset, in: library) }, done: done)
+                let library = sounds.library, others = presets.list.arts(besides: preset.id)
+                return PresetPainting.shared.start(preset.id, { try await PresetPainter.paint(preset, in: library, besides: others) }, done: done)
             }
         #endif
         PresetPainting.shared.start(preset.id, { @MainActor in

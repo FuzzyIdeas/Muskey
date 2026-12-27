@@ -98,7 +98,7 @@ enum PresetsSelfTest {
             "preset art       a picture is kept as a square JPEG under its hash, and nothing else is")
 
         var painted = quiet
-        painted.art = SongPreset.Art(id: id, styles: ["linocut", "gouache", "risograph"], ideas: ["A heron asleep on one leg"])
+        painted.art = SongPreset.Art(id: id, styles: ["northern jazz", "ambient map", "bedroom"], ideas: ["A heron asleep on one leg"], colours: "white")
         var list = SongPresetList()
         list.save(painted)
         let read = (try? JSONEncoder().encode(list)).flatMap { try? JSONDecoder().decode(SongPresetList.self, from: $0) }
@@ -114,16 +114,31 @@ enum PresetsSelfTest {
 
         var random = SmartShuffle.Seeded(state: 3)
         let known = PresetPainter.known(quiet)
-        let techniques = (0 ..< 200).map { _ in PresetPainter.technique(for: bare, known: known, after: painted.art?.styles ?? [], using: &random).id }
-        let loud = PresetPainter.techniques.filter { $0.energy > bare.energy + 0.55 }.map(\.id)
-        report(Set(techniques).isDisjoint(with: painted.art?.styles ?? []) && Set(techniques).count > 3 && !loud.isEmpty && techniques.filter(loud.contains).count < 5,
-               String(format: "preset art       another technique each time (%d), and seldom a loud one for a quiet preset (%d of 200 at energy %.2f)",
-                      Set(techniques).count, techniques.filter(loud.contains).count, bare.energy))
+        let used = painted.art?.styles ?? []
+        let sleeves = (0 ..< 200).map { _ in PresetPainter.pick(for: bare, name: quiet.name, known: known, traits: [:], after: used, besides: [], using: &random).sleeve }
+        let loud = sleeves.filter { $0.energy > bare.energy + 0.5 }.count, kinds = Set(sleeves.map(\.id))
+        report(kinds.isDisjoint(with: used) && kinds.count > 4 && loud == 0,
+               String(format: "preset art       another kind of sleeve each time (%d), and no loud one for a quiet preset (%d of 200 at energy %.2f)", kinds.count, loud, bare.energy))
+        // New cover on each of Muskey's presets in turn, many times over.
+        var same = 0, media = 0, colours = 0
+        for _ in 0 ..< 40 {
+            var arts: [SongPreset.Art] = []
+            for preset in SongPreset.starters {
+                let pick = PresetPainter.request(preset, in: nil, besides: arts, using: &random).pick
+                arts.append(SongPreset.Art(id: id, styles: [pick.sleeve.id], colours: pick.palette.family.rawValue))
+            }
+            same += arts.count - Set(arts.map(\.styles)).count
+            media += Set(arts.compactMap { art in RecordSleeve.all.first { $0.id == art.styles.first }?.medium }).count
+            colours += Set(arts.compactMap(\.colours)).count
+        }
+        report(same == 0 && media > 40 * 3 && colours > 40 * 4 && Set(RecordSleeve.all.map(\.id)).count == RecordSleeve.all.count,
+               String(format: "preset art       six presets get six kinds of sleeve, in %.1f media and %.1f families of colours", Double(media) / 40, Double(colours) / 40))
+        let pick = PresetPainter.Pick(sleeve: RecordSleeve.all[0], palette: RecordSleeve.all[0].palettes[0])
         let ask = PresetPainter.prompt(name: "Rainy\n“evenings”", feeling: PresetPainter.feeling(bare, known: known, traits: [.vocals: 0.1, .piano: 0.95]),
-                                       technique: PresetPainter.techniques[0], layout: PresetPainter.layouts[0], inks: PresetCover.inks(bare), ideas: painted.art?.ideas ?? [])
+                                       pick: pick, ideas: painted.art?.ideas ?? [])
         let names = quiet.examples.flatMap { [$0.title, $0.artist] }.filter { $0.count > 3 }
         report(ask.contains("a record called “Rainy evenings”") && ask.contains("A heron asleep on one leg") && ask.contains("a piano") && ask.contains("Nobody sings")
-            && ask.contains("Energy: ") && !names.contains(where: ask.contains) && ask.contains(PresetCover.inks(bare).main),
+            && ask.contains("Energy: ") && !names.contains(where: ask.contains) && ask.contains(pick.palette.text),
             "preset art       the request has the name, the sound, the colours and the earlier ideas, and no song")
         let alike = SongPreset.starters.first { $0.id == "muskey.slow-danceable" }!
         report(!PresetPainter.feeling(PresetCover.Look(alike), known: PresetPainter.known(alike), traits: [:]).contains { $0.hasPrefix("Mood") },

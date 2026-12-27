@@ -14,10 +14,12 @@ extension SongPreset {
     struct Art: Codable, Equatable, Hashable, Sendable {
         /// The start of the picture's SHA-256.
         var id: String
-        /// The techniques of this picture and of the ones before it, and what they showed, the latest first. The next
-        /// picture is asked to be another idea in another technique.
+        /// The kinds of sleeve of this picture and of the ones before it (`RecordSleeve`), and what they showed, the latest
+        /// first. The next picture is asked to be another idea on another kind of sleeve.
         var styles: [String] = []
         var ideas: [String] = []
+        /// The family of its colours, which the pictures of other presets stay away from.
+        var colours: String?
     }
 }
 

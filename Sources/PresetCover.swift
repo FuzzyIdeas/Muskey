@@ -6,7 +6,7 @@ import Foundation
 /// sounds. A calm one has round and even grooves, an energetic one has high and jagged ones, and more notes a second make
 /// more waves around it. The ground's colour goes from cold for sad music to warm for happy music. The colours are fixed, as
 /// on a printed cover, so it looks the same in light and dark mode. A preset with a painted picture (`PresetArt`) has it
-/// under the grooves, in the cover's colours.
+/// under the grooves, and everything that is drawn over it takes its colours from it.
 enum PresetCover {
     /// What the drawing depends on.
     struct Look: Codable, Equatable, Hashable, Sendable {
@@ -44,27 +44,6 @@ enum PresetCover {
         }
     }
 
-    /// The colours of a cover as a painter is told them, such as `#3B2A33`.
-    struct Inks: Equatable, Sendable {
-        var dark: String
-        var main: String
-        var light: String
-        var accent: String
-    }
-
-    static func inks(_ look: Look) -> Inks {
-        let tone = tone(look)
-        func hex(_ color: CGColor) -> String {
-            "#" + (color.components ?? []).prefix(3).map { String(format: "%02X", Int(($0 * 255).rounded())) }.joined()
-        }
-        // Brighter than the ground, since the overlay darkens the picture again. The accent is amber on a cold cover and pale
-        // blue on a warm one.
-        let cold = (0.5 ... 0.96).contains(tone.hue)
-        return Inks(dark: hex(color(tone.hue, tone.saturation, tone.brightness * 0.45)),
-                    main: hex(color(tone.hue, min(tone.saturation * 1.15, 1), min(tone.brightness * 1.45, 1))), light: hex(color(tone.hue, 0.09, 0.95)),
-                    accent: cold ? hex(color(0.095, 0.55, 0.9)) : hex(color(0.54, 0.32, 0.84)))
-    }
-
     private static func ground(_ look: Look) -> (top: CGColor, bottom: CGColor, line: CGColor) {
         let tone = tone(look)
         return (color(tone.hue, tone.saturation * 0.92, tone.brightness), color(tone.hue, tone.saturation, tone.brightness * 0.62), color(tone.hue, 0.09, 0.95))
@@ -95,16 +74,52 @@ enum PresetCover {
         return CGColor(srgbRed: r, green: g, blue: b, alpha: alpha)
     }
 
-    /// How a painted picture shows through: the cover's colour and its shade over it, and the strength of the grooves.
+    /// How a painted picture shows through: its main colour and its shade over it, and the strength of the grooves.
     struct Blend {
-        var color: CGFloat = 0.2
-        var shade: CGFloat = 0.2
+        var color: CGFloat = 0.1
+        var shade: CGFloat = 0.08
         /// Light that the grooves add where the picture is light, so they pass behind a dark subject.
-        var lines: Double = 1.2
-        /// What is left of them on the dark parts.
-        var trace: Double = 0.24
-        /// The rings nearer to the middle than this fade out, over the subject.
-        var clear: Double = 0.28
+        var lines: Double = 0.7
+        /// What is left of them everywhere else.
+        var trace: Double = 0.12
+        /// The rings nearer to the middle than this fade out.
+        var clear: Double = 0.3
+    }
+
+    /// The colours that go with a picture, all taken from it, so that no two covers share a tint.
+    private struct Tones {
+        let main: CGColor
+        /// Behind the name, close to what is there already.
+        let shade: CGColor
+        let ink: CGColor
+        let line: CGColor
+
+        init?(_ picture: CGImage) {
+            // The mean of each cell of a small grid, the top row first.
+            let side = 12
+            var pixels = [UInt8](repeating: 0, count: side * side * 4)
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                                                                             space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            context.interpolationQuality = .medium
+            context.draw(picture, in: CGRect(x: 0, y: 0, width: side, height: side))
+            func mean(_ rows: Range<Int>) -> [Double] {
+                (0 ..< 3).map { c in rows.reduce(0.0) { sum, y in sum + (0 ..< side).reduce(0.0) { $0 + Double(pixels[(y * side + $1) * 4 + c]) } } / Double(rows.count * side * 255) }
+            }
+            func light(_ c: [Double]) -> Double { 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] }
+            func color(_ c: [Double]) -> CGColor { CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 1) }
+            func dark(_ c: [Double], _ to: Double) -> [Double] { c.map { $0 * min(1, to / max(light(c), 0.001)) } }
+            func pale(_ c: [Double], _ to: Double) -> [Double] {
+                let share = max(0, (to - light(c)) / max(1 - light(c), 0.001))
+                return c.map { $0 + (1 - $0) * share }
+            }
+            let whole = mean(0 ..< side), foot = mean(side * 3 / 4 ..< side)
+            main = color(whole)
+            // A light foot keeps its light and gets a dark name.
+            let bright = light(foot) > 0.45
+            shade = color(bright ? pale(foot, 0.66) : dark(foot, 0.16))
+            ink = bright ? color(dark(foot, 0.07)) : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.95)
+            line = light(whole) > 0.62 ? color(dark(whole, 0.12)) : color(pale(whole, 0.94))
+        }
     }
 
     /// The cover as a square picture. `name` is printed at its foot, for the vinyl cabinet; the grid has the name under it.
@@ -121,13 +136,13 @@ enum PresetCover {
             context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: s), end: CGPoint(x: s * 0.3, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
             context.restoreGState()
         }
-        let picture = look.art.flatMap { PresetArt.image($0, pixels: pixels) }
-        if let picture {
+        let picture = look.art.flatMap { PresetArt.image($0, pixels: pixels) }, tones = picture.flatMap(Tones.init)
+        if let picture, let tones {
             context.interpolationQuality = .high
             context.draw(picture, in: CGRect(x: 0, y: 0, width: s, height: s))
-            // The cover's colour over the picture, and then its shade, which the light grooves and the name need.
-            fill(colors.top, colors.bottom, .color, blend.color)
-            fill(colors.top, colors.bottom, .multiply, blend.shade)
+            // Its main colour over the picture pulls it together a little, as cheap ink on card does.
+            fill(tones.main, tones.main, .color, blend.color)
+            fill(tones.main, tones.main, .multiply, blend.shade)
         } else {
             fill(colors.top, colors.bottom, .normal, 1)
         }
@@ -168,7 +183,8 @@ enum PresetCover {
             let width = s * (groove % 5 == 0 ? 0.0052 : 0.0034)
             func stroke(_ alpha: Double, _ mode: CGBlendMode) {
                 context.setBlendMode(mode)
-                context.setStrokeColor(colors.line.copy(alpha: min(alpha, 1)) ?? colors.line)
+                let line = tones?.line ?? colors.line
+                context.setStrokeColor(line.copy(alpha: min(alpha, 1)) ?? line)
                 context.setLineWidth(width)
                 context.addPath(path)
                 context.strokePath()
@@ -176,7 +192,7 @@ enum PresetCover {
             if picture == nil {
                 stroke(strength, .normal)
             } else {
-                // As strong at the edge as in the middle, since the picture has its subject in the middle.
+                // As strong at the edge as in the middle, where a picture often has its subject.
                 let even = (0.55 + (groove % 5 == 0 ? 0.2 : 0)) * min(max((radius - blend.clear * 0.4) / max(blend.clear * 0.6, 0.001), 0), 1)
                 stroke(even * blend.lines, .overlay)
                 stroke(even * blend.trace, .normal)
@@ -188,15 +204,18 @@ enum PresetCover {
             context.setFillColor(colors.line)
             context.fillEllipse(in: CGRect(x: middle.x - s * 0.013, y: middle.y - s * 0.013, width: s * 0.026, height: s * 0.026))
         }
-        if let name { print(name, in: context, side: s, shade: colors.bottom, ink: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.95)) }
+        if let name {
+            print(name, in: context, side: s, shade: tones?.shade ?? colors.bottom, strength: tones == nil ? 0.94 : 0.8, height: tones == nil ? 0.44 : 0.36,
+                  ink: tones?.ink ?? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.95))
+        }
         return context.makeImage()
     }
 
-    private static func print(_ name: String, in context: CGContext, side s: CGFloat, shade: CGColor, ink: CGColor) {
-        // Behind the name the grooves fade into the ground.
-        if let space = CGColorSpace(name: CGColorSpace.sRGB), let clear = shade.copy(alpha: 0), let solid = shade.copy(alpha: 0.94),
+    private static func print(_ name: String, in context: CGContext, side s: CGFloat, shade: CGColor, strength: CGFloat, height: CGFloat, ink: CGColor) {
+        // Behind the name the grooves and the picture fade into one shade.
+        if let space = CGColorSpace(name: CGColorSpace.sRGB), let clear = shade.copy(alpha: 0), let solid = shade.copy(alpha: strength),
            let fade = CGGradient(colorsSpace: space, colors: [solid, solid, clear] as CFArray, locations: [0, 0.45, 1]) {
-            context.drawLinearGradient(fade, start: .zero, end: CGPoint(x: 0, y: s * 0.44), options: [])
+            context.drawLinearGradient(fade, start: .zero, end: CGPoint(x: 0, y: s * height), options: [])
         }
         let width = s * 0.86
         // A long name gets smaller letters rather than a third line.

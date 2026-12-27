@@ -1048,7 +1048,8 @@ struct WebNotes: Encodable {
             // its preset.
             guard let preset = try? JSONDecoder().decode(SongPreset.self, from: request.body) else { return .text("Unreadable request", status: 400) }
             do {
-                return json(try await PresetPainter.paint(preset, in: await MainActor.run { LibraryPresets.shared.library }))
+                let (library, others) = await MainActor.run { (LibraryPresets.shared.library, LibraryPresets.shared.list.arts(besides: preset.id)) }
+                return json(try await PresetPainter.paint(preset, in: library, besides: others))
             } catch {
                 return .text((error as? any PresetPaintingFailure)?.shown ?? "No picture", status: 409)
             }
