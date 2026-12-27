@@ -19,6 +19,8 @@ import Foundation
         let results: [Result]
         /// The results are the songs played last, for a query that is still empty.
         let recent: Bool
+        /// The place of the best match among the results, which are listed by kind: artists, albums and then songs.
+        let best: Int?
         /// Songs whose tags aren't read yet.
         let pending: Int
         /// The music folders in Settings > Library.
@@ -50,11 +52,11 @@ import Foundation
 
     static func answer(_ query: String) async -> Answer {
         let folders = Preferences.shared.remoteFolders.count
-        guard folders > 0 else { return Answer(results: [], recent: false, pending: 0, folders: 0) }
+        guard folders > 0 else { return Answer(results: [], recent: false, best: nil, pending: 0, folders: 0) }
         let (library, ids) = await library()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let found = trimmed.isEmpty ? library.index.recent(limit: 12) : library.index.search(trimmed, limits: JumpSearch.Limits(songs: 30, total: 40))
-        let results = found.compactMap { result -> Result? in
+        let ranked = found.compactMap { result -> Result? in
             let row = JumpRow.of(result, in: library)
             let target = library.targets[result.index]
             let id: String
@@ -68,7 +70,8 @@ import Foundation
             return Result(kind: result.kind, id: id, title: row.title, subtitle: row.subtitle,
                           cover: library.coverAlbum(target).map { coverAddress($0, ids: ids) }, openIn: !OpenIn.target(target, in: library).isEmpty)
         }
-        return Answer(results: results, recent: trimmed.isEmpty, pending: library.pending, folders: folders)
+        let (results, best) = trimmed.isEmpty ? (ranked, nil) : JumpSearch.sections(ranked, kind: \.kind)
+        return Answer(results: results, recent: trimmed.isEmpty, best: best, pending: library.pending, folders: folders)
     }
 
     /// The files that a pick plays, nil for one that is no longer in the library.

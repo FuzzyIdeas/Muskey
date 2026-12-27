@@ -13,10 +13,18 @@ enum JumpHit: Identifiable {
         case let .artist(name, _): "artist:\(name)"
         }
     }
+
+    var kind: JumpSearch.Kind {
+        switch self {
+        case .song: .song
+        case .album: .album
+        case .artist: .artist
+        }
+    }
 }
 
 extension SongsState {
-    /// Return in the search bar plays the first result of Jump to.
+    /// Return in the search bar plays the best match of Jump to, whichever section it is in.
     func playFirstResult() {
         guard linkInQuery == nil, let hit = library.jump(query).first else { return }
         switch hit {

@@ -618,6 +618,19 @@ final class SongsSleeveFlowTests: SongsFaceTestCase {
         XCTAssertTrue(app.staticTexts["No songs, albums or artists match"].appears(within: 3))
     }
 
+    /// The results are in a section for each kind: artists, albums and then songs.
+    func testSearchListsArtistsAlbumsAndSongs() {
+        launch("library")
+        let search = openSearch()
+        search.typeText("mira")
+        let titles = ["Artists", "Albums", "Songs"].map { app.staticTexts["search-section.\($0)"] }
+        XCTAssertTrue(titles[1].appears(within: 3))
+        shot("search-sections")
+        let shown = titles.filter(\.exists).map(\.frame.minY)
+        XCTAssertEqual(shown.count, 3)
+        XCTAssertEqual(shown, shown.sorted(), "artists, albums and then songs")
+    }
+
     func testPlayFromQueue() {
         launch("library")
         reveal(app.buttons["queue.Wireless"]).tap()

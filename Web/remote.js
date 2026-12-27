@@ -8835,7 +8835,11 @@
 
     // MARK: Jump to
 
-    const JUMP_KINDS = { song: "Song", album: "Album", artist: "Artist" };
+    const JUMP_KINDS = {
+        artist: { pill: "Artist", section: "Artists", symbol: "person.fill" },
+        album: { pill: "Album", section: "Albums", symbol: "square.stack.fill" },
+        song: { pill: "Song", section: "Songs", symbol: "music.note" },
+    };
     let jumpAsked = 0;
     let jumpTimer;
     let jumpResults = [];
@@ -8863,7 +8867,7 @@
         }
         if (asked !== jumpAsked) return;
         jumpResults = answer.results;
-        jumpSelected = query && jumpResults.length ? 0 : -1;
+        jumpSelected = query && jumpResults.length ? answer.best ?? 0 : -1;
         if (!jumpResults.length) {
             const empty = document.createElement("div");
             empty.className = "empty";
@@ -8871,19 +8875,31 @@
             $("jump-list").replaceChildren(...(empty.textContent ? [empty] : []));
             return;
         }
-        const section = document.createElement("section");
-        section.className = "section";
-        if (answer.recent) {
-            const head = document.createElement("div");
-            head.className = "label";
-            head.textContent = "Recent";
-            section.append(head);
-        }
-        const card = document.createElement("div");
-        card.className = "card";
-        card.append(...jumpResults.map(jumpRow));
-        section.append(card);
-        $("jump-list").replaceChildren(section);
+        // A card for each kind, which the Mac lists together. The songs played last are one card.
+        const sections = [];
+        let card;
+        jumpResults.forEach((result, index) => {
+            if (!index || (!answer.recent && result.kind !== jumpResults[index - 1].kind)) {
+                const kind = answer.recent ? null : JUMP_KINDS[result.kind];
+                const section = document.createElement("section");
+                section.className = "section";
+                const head = document.createElement("div");
+                head.className = "label";
+                const title = document.createElement("span");
+                title.className = `jump-title${kind ? ` kind-${result.kind}` : ""}`;
+                if (kind) title.append(icon(kind.symbol));
+                title.append(kind?.section ?? "Recent");
+                head.append(title);
+                card = document.createElement("div");
+                card.className = "card";
+                section.append(head, card);
+                sections.push(section);
+            }
+            card.append(jumpRow(result, index));
+        });
+        $("jump-list").replaceChildren(...sections);
+        if (jumpSelected > 0) $("jump-list").querySelectorAll(".jump-row")[jumpSelected].scrollIntoView({ block: "nearest" });
+        else $("jump-list").closest(".settings-sheet").scrollTop = 0;
     }
 
     function jumpRow(result, index) {
@@ -8903,7 +8919,7 @@
         texts.append(title, subtitle);
         row.append(art, texts);
         if (result.openIn) row.append(openInButton({ kind: result.kind, id: result.id }));
-        row.append(pill(JUMP_KINDS[result.kind] ?? "", "muted"));
+        row.append(pill(JUMP_KINDS[result.kind].pill, `kind-${result.kind}`));
         row.onclick = () => playJump(result, row);
         // Only a pointer that moves highlights a row, so rows that change under a still pointer keep the highlight.
         row.onpointermove = (event) => {

@@ -218,6 +218,17 @@ html.offline #output-button.phone { color: var(--failed); background: color-mix(
 .jump-head { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; }
 .jump-row.selected { background: var(--fill-2); }
 .jump-row .pill { flex: none; height: 22px; font-size: 12px; }
+/* A hue for each kind of result, on its pills and on the symbol of its section. */
+#jump-list .kind-artist { --kind: 325; }
+#jump-list .kind-album { --kind: 245; }
+#jump-list .kind-song { --kind: 130; }
+#jump-list .pill { background: oklch(0.74 0.06 var(--kind) / 0.2); color: oklch(0.45 0.06 var(--kind)); }
+.jump-title { display: inline-flex; align-items: center; gap: 6px; }
+.jump-title .icon { width: 13px; height: 13px; color: oklch(0.55 0.06 var(--kind)); }
+@media (prefers-color-scheme: dark) {
+    #jump-list .pill { background: oklch(0.66 0.06 var(--kind) / 0.22); color: oklch(0.85 0.06 var(--kind)); }
+    .jump-title .icon { color: oklch(0.75 0.06 var(--kind)); }
+}
 .cover.round { border-radius: 50%; corner-shape: round; }
 .jump-hints { display: none; gap: 16px; padding: 12px 6px 0; font-size: 12px; color: color-mix(in srgb, var(--muted) 80%, transparent); }
 .jump-hints kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-right: 3px; padding: 0 4px; box-sizing: border-box; border-radius: calc(4px * var(--rk, 1)); border: 0.5px solid color-mix(in srgb, var(--muted) 35%, transparent); background: var(--fill); font: inherit; font-size: 11px; font-weight: 650; }

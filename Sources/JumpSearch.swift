@@ -24,6 +24,46 @@ enum JumpSearch {
             case .song: 2
             }
         }
+
+        /// The hue in OKLCH that tells the kind from the others, on its pills and on its section's symbol.
+        var hue: Double {
+            switch self {
+            case .artist: 325
+            case .album: 245
+            case .song: 130
+            }
+        }
+
+        /// The kinds in the order that the search bars list them. The songs come last because there can be hundreds of
+        /// them, which would leave the few artists and albums out of sight.
+        static let sections = allCases.sorted { $0.order < $1.order }
+
+        /// The title of its section among the results.
+        var section: String {
+            switch self {
+            case .artist: "Artists"
+            case .album: "Albums"
+            case .song: "Songs"
+            }
+        }
+
+        /// The symbol beside the section's title, and in place of a missing cover.
+        var symbol: String {
+            switch self {
+            case .artist: "person.fill"
+            case .album: "square.stack.fill"
+            case .song: "music.note"
+            }
+        }
+    }
+
+    /// The results as the search bars list them: artists, albums and then songs, each kind best first. `best` is the
+    /// place of the first result, the best match of all, which Return plays.
+    static func sections<Hit>(_ hits: [Hit], kind: (Hit) -> Kind) -> (hits: [Hit], best: Int?) {
+        guard let first = hits.first.map(kind) else { return ([], nil) }
+        let groups = Kind.sections.map { wanted in (wanted, hits.filter { kind($0) == wanted }) }
+        let best = groups.prefix { $0.0 != first }.reduce(0) { $0 + $1.1.count }
+        return (groups.flatMap(\.1), best)
     }
 
     /// Something that can be found: a song with its artist and album, an album with its artist, or an artist.

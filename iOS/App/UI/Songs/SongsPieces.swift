@@ -356,16 +356,28 @@ struct SongsHeader<Trailing: View>: View {
     var id: String?
     /// The size of its words: 13 on the iPhone and the iPad, larger on the Apple TV.
     var size: CGFloat = 13
+    /// A symbol before its words, in a colour of its own.
+    var symbol: (name: String, color: Color)?
 
-    init(_ text: String, id: String? = nil, size: CGFloat = 13, @ViewBuilder trailing: @escaping () -> Trailing) {
+    init(_ text: String, id: String? = nil, size: CGFloat = 13, symbol: (String, Color)? = nil, @ViewBuilder trailing: @escaping () -> Trailing) {
         self.text = text
         self.id = id
         self.size = size
+        self.symbol = symbol
         self.trailing = trailing
     }
 
     var body: some View {
         HStack(spacing: 8) {
+            if let symbol {
+                Image(systemName: symbol.name)
+                    .themeFont(size - 1, .semibold)
+                    .foregroundStyle(symbol.color)
+                    // The symbols differ in width, and the titles of the sections start at one place.
+                    .frame(width: size + 3)
+                    .padding(.trailing, -2)
+                    .accessibilityHidden(true)
+            }
             Text(text)
                 .themeFont(size, .semibold)
                 .foregroundStyle(Theme.muted.opacity(0.8))
@@ -381,10 +393,8 @@ struct SongsHeader<Trailing: View>: View {
 }
 
 extension SongsHeader where Trailing == EmptyView {
-    init(_ text: String, size: CGFloat = 13) {
-        self.text = text
-        self.size = size
-        trailing = { EmptyView() }
+    init(_ text: String, id: String? = nil, size: CGFloat = 13, symbol: (String, Color)? = nil) {
+        self.init(text, id: id, size: size, symbol: symbol) { EmptyView() }
     }
 }
 

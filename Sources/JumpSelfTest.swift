@@ -131,6 +131,19 @@ enum JumpSelfTest {
         let love = names("love", 50)
         report((love.firstIndex(of: "song:Lovers in the Snow / Dorian Sage") ?? 99) < (love.firstIndex(of: "song:Live Wire / Arc/Volt") ?? 99),
                "plays don't lift a typo over a word start: \(love.joined(separator: ", "))")
+        // The search bars list artists, albums and then songs, and Return still plays the best match.
+        for (query, best) in [("mira vale", "Mira Vale"), ("night garden", "Night Garden"), ("live", "Live Wire")] {
+            let found = index.search(query)
+            let listed = JumpSearch.sections(found, kind: \.kind)
+            let order = listed.hits.map(\.kind.order)
+            report(order == order.sorted() && listed.hits.count == found.count, "sections: \"\(query)\" lists artists, albums and then songs")
+            for kind in JumpSearch.Kind.allCases {
+                report(listed.hits.filter { $0.kind == kind }.map(\.index) == found.filter { $0.kind == kind }.map(\.index),
+                       "sections: \"\(query)\" keeps the \(kind.section.lowercased()) best first")
+            }
+            report(listed.best.map { index.items[listed.hits[$0].index].title } == best, "sections: Return for \"\(query)\" plays \(best)")
+        }
+        report(JumpSearch.sections([JumpSearch.Result](), kind: \.kind).best == nil, "sections: nothing found has no best match")
         report(index.search("").isEmpty, "empty query finds nothing")
         report(index.search("qqqq zzzz").isEmpty, "no match")
         report(index.recent().first.map { index.items[$0.index].title } == "Live Wire", "recent songs, newest first")

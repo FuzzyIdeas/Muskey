@@ -256,7 +256,7 @@ struct WebNotes: Encodable {
         "repeat", "checkmark", "exclamationmark.triangle.fill", "square.and.arrow.down", "arrow.down.app", "square.and.arrow.up", "folder", "gearshape", "arrow.counterclockwise",
         "mic.fill", "stop.fill", "trash", "speaker.slash.fill", "aqi.medium", "text.bubble.fill", "record.circle",
         "backward.fill", "forward.fill", "backward.end", "forward.end", "repeat.1", "hand.tap", "lock.fill", "lock.open",
-        "magnifyingglass", "person.fill", "square.stack", "arrow.up.right", "line.3.horizontal", "photo", "photo.stack", "square.dashed",
+        "magnifyingglass", "person.fill", "square.stack", "square.stack.fill", "arrow.up.right", "line.3.horizontal", "photo", "photo.stack", "square.dashed",
         // The features of Noiseblend integration in Settings.
         "metronome", "tag", "calendar", "guitars", "arrow.up.right.square", "person.crop.square",
         // The wand of the tag editor that cleans up titles and artists, and the arrow that puts back what it replaced.

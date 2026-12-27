@@ -166,6 +166,14 @@ struct JumpRow: Identifiable, Equatable {
     /// Where each row is in the panel, for the Open in menu that ⇧↩ opens beside the highlighted one.
     var rowFrames: [Int: CGRect] = [:]
 
+    /// The highlighted row's result, which the list scrolls to.
+    var selectedID: Int? { selection.flatMap { rows.indices.contains($0) ? rows[$0].id : nil } }
+
+    /// The row is the first of its kind, so its section's title goes above it.
+    func startsSection(_ row: Int) -> Bool {
+        !showsRecent && (row == 0 || rows[row].kind != rows[row - 1].kind)
+    }
+
     func reset() {
         query = ""
         pointer = NSEvent.mouseLocation
@@ -195,12 +203,12 @@ struct JumpRow: Identifiable, Equatable {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let selected = selection.flatMap { rows.indices.contains($0) ? rows[$0].id : nil }
         showsRecent = trimmed.isEmpty
-        let results = trimmed.isEmpty ? library.index.recent(limit: 8) : library.index.search(trimmed)
+        let (results, best) = showsRecent ? (library.index.recent(limit: 8), nil) : JumpSearch.sections(library.index.search(trimmed), kind: \.kind)
         rows = results.map { JumpRow.of($0, in: library) }
         if keepSelection, let selected, let at = rows.firstIndex(where: { $0.id == selected }) {
             selection = at
         } else {
-            selection = showsRecent || rows.isEmpty ? nil : 0
+            selection = best
         }
         requestCovers()
     }
@@ -514,9 +522,8 @@ struct JumpView: View {
             } else {
                 ScrollViewReader { reader in
                     ScrollView(.vertical, showsIndicators: false) { rowsStack }
-                        .onChange(of: model.selection) { _, selection in
-                            guard let selection, model.rows.indices.contains(selection) else { return }
-                            reader.scrollTo(model.rows[selection].id)
+                        .onChange(of: model.selectedID) { _, id in
+                            if let id { reader.scrollTo(id) }
                         }
                 }
             }
@@ -525,35 +532,65 @@ struct JumpView: View {
 
     private var rowsStack: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if model.showsRecent {
-                Text("Recent")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(palette.muted.opacity(0.8))
-                    .padding(.horizontal, 10)
-                    .padding(.top, 4)
-                    .padding(.bottom, 3)
-            }
+            if model.showsRecent { sectionTitle("Recent") }
             ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
-                self.row(row, highlighted: model.selection == index, pointer: pointerRow == index)
-                    .id(row.id)
-                    .contentShape(Rectangle())
-                    .onTapGesture { model.click(index) }
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case .active:
-                            model.hover(index)
-                            pointerRow = index
-                        case .ended:
-                            if pointerRow == index { pointerRow = nil }
-                        }
+                // The title belongs to the first row of its section, so scrolling to that row shows both.
+                VStack(alignment: .leading, spacing: 2) {
+                    if model.startsSection(index) {
+                        sectionTitle(row.kind.section, kind: row.kind).padding(.top, index == 0 ? 0 : 6)
                     }
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.rowFrames[index] = $0 }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { model.click(index) }
+                    self.row(row, highlighted: model.selection == index, pointer: pointerRow == index)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.click(index) }
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active:
+                                model.hover(index)
+                                pointerRow = index
+                            case .ended:
+                                if pointerRow == index { pointerRow = nil }
+                            }
+                        }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.rowFrames[index] = $0 }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { model.click(index) }
+                }
+                .id(row.id)
             }
         }
         .padding(8)
+    }
+
+    /// The title above the rows of a kind, with the kind's symbol in the colour of its pill.
+    private func sectionTitle(_ title: String, kind: JumpSearch.Kind? = nil) -> some View {
+        HStack(spacing: 5) {
+            if let kind {
+                Image(systemName: kind.symbol)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(hue(kind).mix(with: palette.muted, by: 0.3))
+                    // The symbols differ in width, and the titles start at one place.
+                    .frame(width: 13)
+            }
+            Text(title)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(palette.muted.opacity(0.8))
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+        .padding(.bottom, 3)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The colour that tells a kind of result from the others, the same hues as on the iPhone and in the web remote.
+    private func hue(_ kind: JumpSearch.Kind) -> Color {
+        let hue: SidebarHue = switch kind {
+        case .artist: .plum
+        case .album: .dustyBlue
+        case .song: .sage
+        }
+        return hue.color(for: colorScheme)
     }
 
     private var emptyText: String {
@@ -588,10 +625,10 @@ struct JumpView: View {
             }
             Text(row.pill)
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundStyle(palette.muted)
+                .foregroundStyle(hue(row.kind).mix(with: palette.ink, by: 0.25))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(palette.ink.opacity(0.07)))
+                .background(Capsule().fill(hue(row.kind).opacity(colorScheme == .dark ? 0.22 : 0.15)))
                 .fixedSize()
         }
         .padding(.horizontal, 10)
@@ -609,7 +646,7 @@ struct JumpView: View {
             } else {
                 ZStack {
                     palette.ink.opacity(0.08)
-                    Image(systemName: row.kind == .artist ? "person.fill" : row.kind == .album ? "square.stack" : "music.note")
+                    Image(systemName: row.kind.symbol)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(palette.muted.opacity(0.7))
                 }

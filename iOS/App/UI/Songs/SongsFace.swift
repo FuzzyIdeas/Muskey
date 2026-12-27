@@ -501,41 +501,48 @@ struct SongsSearchSections: View {
                 .listRowBackground(Color.clear)
             }
         } else {
-            Section {
-                ForEach(results) { hit in
-                    switch hit {
-                    case let .song(song):
-                        SongsRow(song: song, context: .search, subtitle: song.untagged == true ? song.album : "\(song.artist) · \(song.album)", state: state,
-                                 testID: "search")
-                            .songsSwipes(song, state: state)
-                            .listRowBackground(Theme.card)
-                    case let .album(album):
-                        SongsJumpRow(title: album.title, subtitle: album.untagged ? songCount(album.songs.count) : "\(album.artist) · \(songCount(album.songs.count))",
-                                     kind: "Album", cover: album.coverSong, round: false) { state.playAlbum(album) }
-                            .contextMenu {
-                                Button { state.queueAlbum(album) } label: { Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }
-                                Button { state.reveal(album) } label: { Label("Show in Library", systemImage: "square.stack") }
-                                Button { state.editTags(album) } label: { Label("Edit Album", systemImage: "pencil") }
-                                OpenInMenu(subjects: OpenIn.album(album))
-                            }
-                            .accessibilityIdentifier("search-album.\(album.title)")
-                            .listRowBackground(Theme.card)
-                    case let .artist(name, albums):
-                        SongsJumpRow(title: name, subtitle: albums.count == 1 ? "1 album" : "\(albums.count) albums", kind: "Artist",
-                                     cover: albums.first?.coverSong, round: true) { state.playArtist(name) }
-                            .contextMenu {
-                                if let first = albums.first {
-                                    Button { state.reveal(first) } label: { Label("Show in Library", systemImage: "square.stack") }
-                                }
-                                OpenInMenu(subjects: OpenIn.artist(name))
-                            }
-                            .accessibilityIdentifier("search-artist.\(name)")
-                            .listRowBackground(Theme.card)
+            ForEach(JumpSearch.Kind.sections, id: \.self) { kind in
+                let hits = results.filter { $0.kind == kind }
+                if !hits.isEmpty {
+                    Section {
+                        ForEach(hits) { row($0) }
+                    } header: {
+                        SongsHeader(kind.section, id: "search-section.\(kind.section)", symbol: (kind.symbol, Theme.tagText(kind.hue)))
                     }
                 }
-            } header: {
-                SongsHeader("Results")
             }
+        }
+    }
+
+    @ViewBuilder private func row(_ hit: JumpHit) -> some View {
+        switch hit {
+        case let .song(song):
+            SongsRow(song: song, context: .search, subtitle: song.untagged == true ? song.album : "\(song.artist) · \(song.album)", state: state,
+                     testID: "search")
+                .songsSwipes(song, state: state)
+                .listRowBackground(Theme.card)
+        case let .album(album):
+            SongsJumpRow(title: album.title, subtitle: album.untagged ? songCount(album.songs.count) : "\(album.artist) · \(songCount(album.songs.count))",
+                         kind: "Album", hue: hit.kind.hue, cover: album.coverSong, round: false) { state.playAlbum(album) }
+                .contextMenu {
+                    Button { state.queueAlbum(album) } label: { Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }
+                    Button { state.reveal(album) } label: { Label("Show in Library", systemImage: "square.stack") }
+                    Button { state.editTags(album) } label: { Label("Edit Album", systemImage: "pencil") }
+                    OpenInMenu(subjects: OpenIn.album(album))
+                }
+                .accessibilityIdentifier("search-album.\(album.title)")
+                .listRowBackground(Theme.card)
+        case let .artist(name, albums):
+            SongsJumpRow(title: name, subtitle: albums.count == 1 ? "1 album" : "\(albums.count) albums", kind: "Artist", hue: hit.kind.hue,
+                         cover: albums.first?.coverSong, round: true) { state.playArtist(name) }
+                .contextMenu {
+                    if let first = albums.first {
+                        Button { state.reveal(first) } label: { Label("Show in Library", systemImage: "square.stack") }
+                    }
+                    OpenInMenu(subjects: OpenIn.artist(name))
+                }
+                .accessibilityIdentifier("search-artist.\(name)")
+                .listRowBackground(Theme.card)
         }
     }
 
@@ -547,6 +554,8 @@ private struct SongsJumpRow: View {
     let title: String
     let subtitle: String
     let kind: String
+    /// The hue of the kind's pill, which its section's symbol has too.
+    let hue: Double
     let cover: Song?
     let round: Bool
     let play: () -> Void
@@ -566,7 +575,7 @@ private struct SongsJumpRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 6)
-                Pill(text: kind, textColor: Theme.muted)
+                Pill(text: kind, tint: Theme.tagTint(hue), textColor: Theme.tagText(hue))
             }
             .frame(minHeight: 44)
             .frame(maxWidth: .infinity, alignment: .leading)
