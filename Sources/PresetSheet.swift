@@ -406,7 +406,7 @@ struct PresetDraft: Equatable {
 
     var onShown: (Bool) -> Void = { _ in }
 
-    static let size = CGSize(width: 720, height: 666)
+    static let size = CGSize(width: 720, height: 679)
     static let margin: CGFloat = 20
 
     private var panel: PresetSheetPanel?
@@ -712,7 +712,8 @@ private struct PresetInstrumentsRow: View {
     @ObservedObject var model: PresetSheetModel
     let palette: Palette
 
-    static let height: CGFloat = 119
+    /// Room for a name on two lines, such as the ones of the guitars.
+    static let height: CGFloat = 132
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -731,7 +732,7 @@ private struct PresetInstrumentsRow: View {
             }
             .frame(height: 18)
             .padding(.horizontal, 16)
-            HStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
                 ForEach(SongTrait.instruments, id: \.self) { instrument in
                     ScrollLifted(region: .instrument(instrument), scroll: model.scroll, scale: 1.1, depth: 3.5) { lift, scrolling in
                         PresetInstrumentCircle(instrument: instrument, value: model.instruments[instrument] ?? 1, scrolling: scrolling, lift: lift, model: model, palette: palette)

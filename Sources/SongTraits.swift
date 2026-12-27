@@ -51,18 +51,22 @@ extension SongTrait {
         }
     }
 
-    /// The name under the circle, where a guitar's symbol already says which instrument it is.
+    /// The name under the circle.
     var short: String {
         switch self {
-        case .acousticGuitar: String(localized: "Acoustic")
-        case .electricGuitar: String(localized: "Electric")
         case .synthesizer: String(localized: "Synth")
         default: name
         }
     }
 
-    /// Rap shares the colour of the vocals, so it has a symbol of its own.
-    var symbol: String { self == .rap ? "quote.bubble.fill" : stem.symbol }
+    /// Rap shares the colour of the vocals, and the two guitars are hard to tell apart, so these have symbols of their own.
+    var symbol: String {
+        switch self {
+        case .rap: "quote.bubble.fill"
+        case .electricGuitar: "amplifier"
+        default: stem.symbol
+        }
+    }
 }
 
 /// The numbers that read a fingerprint: how happy a song with it sounds to people, the direction that songs are compared by,

@@ -345,6 +345,18 @@ enum PresetsSelfTest {
         Task.detached {
             var failures: Int32 = 0
             let ear = StemSampler.installed ? InstrumentEar { false } : nil
+            // Stop in the middle of the first song leaves its file alone, and the song waits for the next time.
+            if ear != nil, let url = files.first, let hash = ContentHash.of(url) {
+                for wait in [0.05, 0.6, 1.2] {
+                    let work = Task { await WebLibrary.shared.measure(url, instruments: ear) { $0.map { _ in nil } } }
+                    try? await Task.sleep(for: .seconds(wait))
+                    work.cancel()
+                    let started = Date(), done = await work.value, left = done == nil && ContentHash.of(url) == hash
+                    if !left { failures += 1 }
+                    print(String(format: "stopped after %.2f s: %@, %.2f s until it ended", wait, left ? "file untouched, tried again later" : "CHANGED or recorded as \(String(describing: done))",
+                                 Date().timeIntervalSince(started)))
+                }
+            }
             for url in files {
                 func dates() -> (Date?, Date?, Int) {
                     let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.creationDateKey, .addedToDirectoryDateKey, .fileSizeKey])

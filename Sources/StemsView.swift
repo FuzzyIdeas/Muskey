@@ -458,7 +458,7 @@ struct StemHalo: View {
 
     var body: some View {
         Button { action(NSEvent.modifierFlags.contains(.option)) } label: {
-            VStack(spacing: look != nil ? 10 : compact ? 5 : 6) {
+            VStack(spacing: look != nil ? 9 : compact ? 5 : 6) {
                 ZStack {
                     // An instrument of a preset plays nothing, so it has no level to show.
                     if look == nil {
@@ -507,8 +507,9 @@ struct StemHalo: View {
                     .monospacedDigit()
                     .font(.system(size: crowded ? 10 : compact ? 10.5 : 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(on ? palette.ink : palette.muted.opacity(0.5))
-                    .lineLimit(1)
-                    .fixedSize()
+                    .multilineTextAlignment(.center)
+                    .lineLimit(look == nil ? 1 : 2)
+                    .fixedSize(horizontal: look == nil, vertical: true)
             }
             .padding(.top, compact ? 4 : 6)
             .contentShape(Rectangle())

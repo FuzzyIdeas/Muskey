@@ -349,10 +349,13 @@ struct StemCircleFace<Glow: View>: View {
                 .font(Theme.font(11, adjusting ? .heavy : .semibold))
                 .monospacedDigit()
                 .foregroundStyle(adjusting ? Theme.honeyText : muted ? Theme.muted.opacity(0.55) : Theme.ink)
-                .lineLimit(1)
-                .fixedSize()
+                .multilineTextAlignment(.center)
+                .lineLimit(look == nil ? 1 : 2)
+                .fixedSize(horizontal: look == nil, vertical: true)
+                // A name on two lines keeps its room while the volume shows.
+                .frame(height: look == nil ? nil : 28, alignment: .top)
         }
-        .frame(width: 48)
+        .frame(width: look == nil ? 48 : 62)
         .animation(.snappy(duration: 0.15), value: adjusting)
     }
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Instruments, as the HUD's circles with a volume ring like its halo: a slide up or down sets the volume from 0 to
 /// 150%, a tap mutes or plays, a double tap sets 100%, and a long press plays that instrument alone.
@@ -569,7 +570,7 @@ private struct StemCircle: View {
 /// again, a second tap resets it, and a hold plays only it. The instruments of a preset work the same way.
 struct InstrumentSlide<Face: View>: View {
     let volume: Float
-    /// The circle is in a list, which would keep a still finger for itself until it lifts, and scroll under a slide.
+    /// The circle is in a list, which scrolls under a quick swipe.
     var inList = false
     let set: (Float) -> Void
     /// False when the tap changed nothing.
@@ -589,20 +590,15 @@ struct InstrumentSlide<Face: View>: View {
     }
 
     var body: some View {
-        touched(face(press?.sliding == true, press != nil).contentShape(Rectangle()))
+        face(press?.sliding == true, press != nil)
+            .contentShape(Rectangle())
+            // A drag of SwiftUI's only hears of a still finger once it lifts, in a list and in the player of the iPad.
+            .gesture(InstrumentTouch(scrolls: inList, moved: moved) { lifted in
+                if lifted { ended() } else { cancelled() }
+            })
             .accessibilityElement(children: .ignore)
             .accessibilityValue("\(Int((volume * 100).rounded()))%")
             .accessibilityAdjustableAction { direction in set(min(max(volume + (direction == .increment ? 0.1 : -0.1), 0), 1.5)) }
-    }
-
-    @ViewBuilder private func touched(_ face: some View) -> some View {
-        if inList {
-            face.gesture(InstrumentTouch(moved: moved) { lifted in
-                if lifted { ended() } else { cancelled() }
-            })
-        } else {
-            face.gesture(DragGesture(minimumDistance: 0).onChanged { moved(from: $0.startLocation.y, to: $0.location.y) }.onEnded { _ in ended() })
-        }
     }
 
     private func moved(from start: CGFloat, to y: CGFloat) {
@@ -658,39 +654,84 @@ struct InstrumentSlide<Face: View>: View {
     }
 }
 
-/// A touch on a circle in a list. It begins as soon as the finger lands, and the list doesn't scroll while it lasts.
+/// A touch on a circle. Nothing scrolls or turns under it while it lasts.
 private struct InstrumentTouch: UIGestureRecognizerRepresentable {
+    /// A quick swipe is left to the list that the circle is in.
+    let scrolls: Bool
     let moved: (_ start: CGFloat, _ y: CGFloat) -> Void
     /// The finger lifted, or the touch was taken away.
     let ended: (_ lifted: Bool) -> Void
 
     @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var start: CGFloat = 0
+        var began = false
 
         func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { other is UIPanGestureRecognizer }
     }
 
     func makeCoordinator(converter _: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
-    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
-        let touch = UILongPressGestureRecognizer()
-        touch.minimumPressDuration = 0
-        touch.allowableMovement = .greatestFiniteMagnitude
+    func makeUIGestureRecognizer(context: Context) -> CircleTouch {
+        let touch = CircleTouch()
+        touch.scrolls = scrolls
         touch.delegate = context.coordinator
         return touch
     }
 
-    func handleUIGestureRecognizerAction(_ touch: UILongPressGestureRecognizer, context: Context) {
-        let y = touch.location(in: nil).y
+    func handleUIGestureRecognizerAction(_ touch: CircleTouch, context: Context) {
         switch touch.state {
-        case .began:
-            context.coordinator.start = y
-            moved(y, y)
-        case .changed: moved(context.coordinator.start, y)
-        case .ended: ended(true)
-        case .cancelled, .failed: ended(false)
+        case .began, .changed:
+            context.coordinator.began = true
+            moved(touch.start.y, touch.location(in: nil).y)
+        case .ended:
+            // A quick tap lifts before the touch began.
+            if !context.coordinator.began { moved(touch.start.y, touch.start.y) }
+            context.coordinator.began = false
+            ended(true)
+        case .cancelled, .failed:
+            context.coordinator.began = false
+            ended(false)
         default: break
         }
+    }
+}
+
+/// A finger has the circle as soon as it lands. In a list, a finger that rests or moves slowly has it a moment later, and a
+/// quick swipe that starts there scrolls the list.
+private final class CircleTouch: UIGestureRecognizer {
+    private static let rest: TimeInterval = 0.08
+    private static let swipe: CGFloat = 16
+    var scrolls = false
+    private(set) var start = CGPoint.zero
+    private var timer: Timer?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard timer == nil, state == .possible, numberOfTouches <= 1, let touch = touches.first else { return touches.forEach { ignore($0, for: event) } }
+        start = touch.location(in: nil)
+        guard scrolls else { return state = .began }
+        timer = Timer.scheduledTimer(withTimeInterval: Self.rest, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.state == .possible else { return }
+                self.state = .began
+            }
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        let now = location(in: nil)
+        if state == .possible {
+            if hypot(now.x - start.x, now.y - start.y) > Self.swipe { state = .failed }
+        } else {
+            state = .changed
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { state = .ended }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = state == .possible ? .failed : .cancelled }
+
+    override func reset() {
+        timer?.invalidate()
+        timer = nil
     }
 }
 
