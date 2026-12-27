@@ -208,6 +208,81 @@ final class HiddenTests: XCTestCase {
         XCTAssertEqual(SongsState.unshareMessage(count: 1, mac: "Studio Mac"), "Studio Mac stops sharing this folder. Its 1 song stays on Studio Mac.")
     }
 
+    /// A song of the kept copies' tests, `id` also naming its file.
+    private func file(_ id: String, _ title: String, album: String, length: Double = 200, link: String? = nil, hash: String? = nil) -> Song {
+        var song = MockServices.songs[0]
+        song.id = id
+        song.source = .local(path: "Ada Vale/\(album)/\(id).m4a")
+        song.title = title
+        song.album = album
+        song.duration = length
+        song.sourceLink = link
+        song.contentHash = hash
+        return song
+    }
+
+    private func kept(_ songs: [Song], _ others: [Song]) -> String? {
+        KeptCopies(of: songs, among: others) { copy, _ in .album(copy.album) }.message
+    }
+
+    func testDeleteSaysWhichAlbumsKeepACopy() {
+        let live = (1 ... 5).map { file("l\($0)", "Song \($0)", album: "Live", length: 200 + Double($0) * 10, link: "https://a.example/\($0)") }
+        func copy(_ i: Int, _ album: String) -> Song {
+            file("\(album)\(i)", "Song \(i) (at the Harbour Hall)", album: album, length: 200.4 + Double(i) * 10, link: "https://a.example/\(i)")
+        }
+        XCTAssertNil(kept(live, []))
+        XCTAssertEqual(kept([live[0]], [copy(1, "Mix")]), "Another copy stays in “Mix”.")
+        XCTAssertEqual(kept(Array(live.prefix(2)), [copy(1, "Mix"), copy(2, "Mix")]), "Copies of both stay in “Mix”.")
+        XCTAssertEqual(kept(live, (1 ... 5).map { copy($0, "Mix") }), "Copies of all 5 stay in “Mix”.")
+        XCTAssertEqual(kept(live, (1 ... 4).map { copy($0, "Mix") }), "Copies of 4 songs stay in “Mix”. “Song 5” has no other copy.")
+        XCTAssertEqual(kept(live, (1 ... 3).map { copy($0, "Mix") }), "Copies of 3 songs stay in “Mix”. “Song 4” and “Song 5” have no other copy.")
+        XCTAssertEqual(kept(live, [copy(2, "Mix")]), "A copy of 1 song stays in “Mix”. The other 4 songs have no other copy.")
+        // An album that holds nothing that the first one lacks isn't named.
+        XCTAssertEqual(kept(live, (1 ... 5).map { copy($0, "Mix") } + [copy(1, "Best")]), "Copies of all 5 stay in “Mix”.")
+        XCTAssertEqual(kept(live, (1 ... 4).map { copy($0, "Mix") } + [copy(5, "Best")]), "Copies of all 5 stay in “Mix” and “Best”.")
+        XCTAssertEqual(kept(live, [copy(1, "Mix"), copy(2, "Mix"), copy(3, "Best"), copy(4, "Best"), copy(5, "Road")]),
+                       "Copies of all 5 stay in “Best” and 2 other albums.")
+    }
+
+    /// A longer upload of the same live song is named as another version, since the other album lists that song too.
+    func testDeleteNamesOtherVersions() {
+        let live = [file("l1", "Up (live)", album: "Live", length: 274), file("l2", "Butterfly (live)", album: "Live", length: 325, link: "https://a.example/2"),
+                    file("l3", "Coyotes (live)", album: "Live", length: 258), file("l4", "Unfold", album: "Live", length: 508)]
+        let up = file("m1", "Up (Live)", album: "Mix", length: 274.3)
+        let butterfly = file("m2", "Butterfly (Live in the city)", album: "Mix", length: 369, link: "https://a.example/2")
+        let coyotes = file("m3", "Coyotes (Live)", album: "Mix", length: 250)
+        XCTAssertEqual(kept(Array(live.prefix(3)), [up, butterfly, coyotes]),
+                       "A copy of 1 song stays in “Mix”. “Mix” has other versions of “Butterfly (live)” and “Coyotes (live)”.")
+        XCTAssertEqual(kept(live, [up, butterfly]),
+                       "A copy of 1 song stays in “Mix”. “Mix” has another version of “Butterfly (live)”. “Coyotes (live)” and “Unfold” have no other copy.")
+        XCTAssertNil(kept([live[1]], [butterfly]), "only another version stays")
+    }
+
+    /// The dialog promises a copy only for the same recording.
+    func testAnotherVersionIsNoCopy() {
+        let song = file("a", "Butterfly (live)", album: "Live", length: 325, link: "https://a.example/1", hash: "x")
+        func same(_ other: Song) -> Bool { KeptCopies.sameRecording(song, other) }
+        XCTAssertTrue(same(file("b", "Other name", album: "Mix", length: 325, hash: "x")))
+        XCTAssertFalse(same(file("b", "Butterfly (Live in the city)", album: "Mix", length: 369, link: "https://a.example/2")))
+        XCTAssertFalse(same(file("b", "Butterfly (live)", album: "Mix", length: 325, link: "https://a.example/2")), "a download of another page")
+        XCTAssertFalse(same(file("b", "Part two", album: "Mix", length: 180, link: "https://a.example/1")), "another part of the same video")
+        XCTAssertTrue(same(file("b", "Butterfly", album: "Mix", length: 325.6)), "a file without a page")
+        XCTAssertFalse(same(file("b", "Butterfly", album: "Mix", length: 330)))
+        XCTAssertFalse(same(file("b", "Dragonfly", album: "Mix", length: 325)))
+    }
+
+    /// The Mac's copies of the iPhone songs go to its Trash with them, so they don't count as copies that stay, and they
+    /// do while no Mac syncs.
+    func testKeptCopiesLeaveOutWhatTheMacDeletes() {
+        let model = MockServices.model(scenario: "idle")
+        let state = SongsState(model: model)
+        MockServices.syncedFolder(model)
+        let songs = Array(model.library.localSongs.prefix(2))
+        XCTAssertNil(state.keptCopies(of: songs).message)
+        model.settings.syncedFolder = nil
+        XCTAssertEqual(state.keptCopies(of: songs).message, "Copies of both stay on Studio Mac.")
+    }
+
     /// iPhone songs go through the Mac only while it syncs its Synced folder with the iPhone, and through the Mac that
     /// syncs when another Mac is browsed.
     func testDeletePlaces() {

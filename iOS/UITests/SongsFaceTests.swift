@@ -1056,6 +1056,25 @@ final class SongsHideTests: SongsFaceTestCase {
         XCTAssertFalse(app.buttons["album.Glass Orchard"].exists)
     }
 
+    /// Delete on an album whose songs are in another album too says that the other album keeps its copies, and it does.
+    func testDeleteSaysWhereCopiesStay() {
+        launch("songs", ["--kept-copies"])
+        waitForProbe("local=9")
+        openAlbum("Low Tide")
+        reveal(app.buttons["album-more"]).tap()
+        app.buttons["Delete Album"].tap()
+        let delete = app.buttons["Delete 4 Songs"].firstMatch
+        XCTAssertTrue(delete.appears(within: 3))
+        let words = "4 songs on iPhone.\n\nCopies of 3 songs stay in “Harbour Mix”. “Glass Orchard” has no other copy."
+        XCTAssertTrue(app.staticTexts[words].exists)
+        shot("delete-kept-copies")
+        delete.tap()
+        XCTAssertTrue(app.staticTexts["4 songs deleted"].appears(within: 4))
+        waitForProbe("local=5")
+        XCTAssertFalse(app.buttons["album-tile.Low Tide"].exists)
+        XCTAssertTrue(reveal(app.buttons["album-tile.Harbour Mix"]).exists)
+    }
+
     /// With a Synced folder, the Mac's copies of the iPhone songs are a single iPhone row in Folders, and deleting an
     /// album deletes them on the Mac too.
     func testSyncedFolderIsOneRowAndDeletesOnBoth() {

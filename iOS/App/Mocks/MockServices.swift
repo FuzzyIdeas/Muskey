@@ -61,6 +61,16 @@ enum MockServices {
             model.library.macSongs = []
             (model.mac as? MockMac)?.songList = []
         }
+        // `--kept-copies` adds the album Harbour Mix with a copy of the first 3 songs of Low Tide, for the Delete dialog.
+        if ProcessInfo.processInfo.arguments.contains("--kept-copies") {
+            model.library.localSongs += model.library.localSongs.filter { $0.album == songs[0].album }.prefix(3).map { song in
+                var copy = song
+                copy.id = "mix-" + song.id
+                copy.source = .local(path: "Harbour Mix/\(song.trackNumber) \(song.title).m4a")
+                copy.album = "Harbour Mix"
+                return copy
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("--synced-folder") { syncedFolder(model) }
         if ProcessInfo.processInfo.arguments.contains("--shelves") { shelves(model) }
         MockPlaylistSync.setUp(model)

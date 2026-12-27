@@ -40,6 +40,8 @@ struct PendingDelete: Identifiable {
     var name: String
     var songs: [Song]
     var control: SongsControl
+    /// Where copies of the songs stay, and which songs have none (`KeptCopies.message`).
+    var kept: String?
 }
 
 /// A Remove of a Mac's folder that waits for its dialog.
@@ -891,7 +893,23 @@ final class SongsState {
         let songs = songs.filter { $0.isLocal || Self.onMac($0) }
         guard !songs.isEmpty else { return }
         Haptics.tick()
-        pendingDelete = PendingDelete(name: name, songs: songs, control: control)
+        pendingDelete = PendingDelete(name: name, songs: songs, control: control, kept: keptCopies(of: songs).message)
+    }
+
+    /// The copies of `songs` that a Delete leaves: every other file of the library, without the copies that the Mac that
+    /// syncs moves to its Trash with the iPhone's songs.
+    func keptCopies(of songs: [Song]) -> KeptCopies {
+        var gone = Set(songs.map(\.id))
+        if syncsWithMac, let macID = model.mac?.syncMac?.id, let root = model.syncedRoot(macID: macID) {
+            gone.formUnion(library.syncedCopies(of: songs.filter(\.isLocal), macID: macID, synced: root).map(\.id))
+        }
+        let others = library.allSongs.filter { !gone.contains($0.id) && !$0.isStream }
+        return KeptCopies(of: songs, among: others) { copy, song in
+            if copy.isLocal != song.isLocal, library.albumID(of: copy) == library.albumID(of: song) {
+                return .device(copy.isLocal ? "iPhone" : macName(copy.macID) ?? "the Mac")
+            }
+            return .album(library.album(of: copy)?.title ?? copy.album)
+        }
     }
 
     /// The Delete of the dialog. The Mac moves its files to its Trash first: its songs, and its copies of the iPhone
@@ -902,8 +920,12 @@ final class SongsState {
         clearFailure(pending.control)
         Haptics.tap()
         let songs = pending.songs
+        // Songs that are only on the iPhone are deleted at once, while the dialog still closes. A pill that comes in at that
+        // moment can stay invisible for all of its 4 seconds, so it waits until the dialog is gone.
+        let dialogGone = ContinuousClock.now + .milliseconds(500)
         Task {
             guard await trash(songs, control: pending.control, retry: { [weak self] in self?.delete(pending) }) else { return }
+            try? await Task.sleep(until: dialogGone)
             show(SongsToast(text: songs.count == 1 ? "1 song deleted" : "\(spacedCount(songs.count)) songs deleted"))
         }
     }
