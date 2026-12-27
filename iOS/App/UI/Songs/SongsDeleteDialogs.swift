@@ -53,27 +53,35 @@ struct KeptCopies: Equatable {
             if found.isEmpty { rest.append(song) } else { left.append(found) }
         }
         count = left.count
-        // Every title of the library is cleaned up for this, so only when the dialog says something about copies.
-        let known = AlbumNames.Known(count > 0 && !rest.isEmpty ? others.map { ($0.title, $0.artist) } : [])
-        for song in rest {
-            if let index = known.match((song.title, song.artist)) {
-                versions.append(song.title)
-                versionPlaces.insert(place(others[index], song))
-            } else {
-                only.append(song.title)
-            }
-        }
         while !left.isEmpty {
             let songs = Dictionary(left.flatMap { $0 }.map { ($0, 1) }, uniquingKeysWith: +)
             guard let best = songs.max(by: { $0.value == $1.value ? Self.name($0.key) > Self.name($1.key) : $0.value < $1.value })?.key else { break }
             places.append(best)
             left.removeAll { $0.contains(best) }
         }
+        // Every title of the library is cleaned up for this, so only when the dialog says something about copies. The
+        // places that it names already come first.
+        guard count > 0, !rest.isEmpty else {
+            only = rest.map(\.title)
+            return
+        }
+        let named = others.filter { places.contains(place($0, rest[0])) }
+        let lists = [named, others].map { list in (songs: list, known: AlbumNames.Known(list.map { ($0.title, $0.artist) })) }
+        for song in rest {
+            let version = lists.lazy.compactMap { list in list.known.match((song.title, song.artist)).map { list.songs[$0] } }.first
+            if let version {
+                versions.append(song.title)
+                versionPlaces.insert(place(version, song))
+            } else {
+                only.append(song.title)
+            }
+        }
     }
 
     /// The same recording: the same file, a download of the same page with the same length, or the same title, artist
     /// and length. Two downloads of different pages are different recordings, like a live version of the same song, so
-    /// the dialog never promises a song that is only alike.
+    /// the dialog never promises a song that is only alike. A file that names no page can have the title of the video
+    /// that it comes from, so a length that is equal to one frame of audio counts with a word of the title.
     static func sameRecording(_ a: Song, _ b: Song) -> Bool {
         if let hash = a.contentHash, hash == b.contentHash { return true }
         let known = a.duration > 0 && b.duration > 0, apart = abs(a.duration - b.duration)
@@ -81,7 +89,18 @@ struct KeptCopies: Equatable {
             // The songs of an album cut from one video have the same page, and differ by their lengths or titles.
             return first == second && (known && apart <= 2 || !known && AlbumNames.sameSong((a.title, a.artist), (b.title, b.artist)))
         }
-        return known && apart <= 1 && AlbumNames.sameSong((a.title, a.artist), (b.title, b.artist))
+        guard known, apart <= 1 else { return false }
+        if AlbumNames.sameSong((a.title, a.artist), (b.title, b.artist)) { return true }
+        return apart <= 0.025 && LyricsFinder.sameArtist(a.artist, b.artist) && !words(a.title).isDisjoint(with: words(b.title))
+    }
+
+    /// The words of a title that can tell songs apart: four letters or more, outside brackets, which hold the version, as in
+    /// `(Remastered 1998)`.
+    private static func words(_ title: String) -> Set<String> {
+        let plain = title.replacing(#/[(\[][^)\]]*[)\]]/#, with: " ").lowercased().folding(options: .diacriticInsensitive, locale: nil)
+        let common: Set = ["live", "from", "with", "feat", "video", "audio", "official", "remaster", "remastered", "version", "session", "sessions", "acoustic",
+                           "that", "this", "your", "show"]
+        return Set(plain.split { !$0.isLetter && $0 != "'" }.map(String.init).filter { $0.count >= 4 && !common.contains($0) })
     }
 
     private static func name(_ place: Place) -> String {

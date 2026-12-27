@@ -269,6 +269,13 @@ final class HiddenTests: XCTestCase {
         XCTAssertTrue(same(file("b", "Butterfly", album: "Mix", length: 325.6)), "a file without a page")
         XCTAssertFalse(same(file("b", "Butterfly", album: "Mix", length: 330)))
         XCTAssertFalse(same(file("b", "Dragonfly", album: "Mix", length: 325)))
+        // A download that kept the title of its video, and no page.
+        let video = file("v", "Take Away Show 03 Collapsible Plans", album: "Live", length: 376.21)
+        XCTAssertTrue(KeptCopies.sameRecording(video, file("b", "Collapsible Plans", album: "Mix", length: 376.2, link: "https://a.example/3")))
+        XCTAssertFalse(KeptCopies.sameRecording(video, file("b", "Collapsible Plans", album: "Mix", length: 376.6)))
+        XCTAssertFalse(KeptCopies.sameRecording(video, file("b", "The Boy's Gone (Live Show)", album: "Mix", length: 376.21)))
+        XCTAssertFalse(KeptCopies.sameRecording(file("a", "Glad Rags (Remastered 1998)", album: "Hours", length: 160.41),
+                                                file("b", "Blue Mood (Remastered 1998)", album: "Mix", length: 160.41)), "only the version is the same")
     }
 
     /// The Mac's copies of the iPhone songs go to its Trash with them, so they don't count as copies that stay, and they
