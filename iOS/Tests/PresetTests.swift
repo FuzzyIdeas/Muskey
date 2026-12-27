@@ -88,11 +88,9 @@ final class PresetTests: XCTestCase {
         XCTAssertEqual(model.playingPreset, preset.id)
         XCTAssertEqual(model.player.contextSongs.count, PresetMixer.length)
         model.face = .songs
-        model.frontPreset = other.id
-        model.playRandomAlbum()
+        model.playRandomAlbum(over: other.id)
         try await wait { model.playingPreset == other.id }
         // An album that plays with no preset in front leaves the scratch to the albums.
-        model.frontPreset = nil
         await model.player.play(model.library.localSongs[0], context: .album(id: model.library.localSongs[0].albumID))
         model.face = .songs
         model.playRandomAlbum()

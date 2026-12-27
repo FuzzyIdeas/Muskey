@@ -81,9 +81,15 @@ final class ScratchZoneView: UIView {
         Self.zones.add(self)
         guard Self.recognizers.object(forKey: window) == nil else { return }
         let scratch = ScratchRecognizer(ScratchCounter(stroke: 35))
-        scratch.accepts = { [weak window] point in window.map { Self.takes(point, in: $0) } ?? false }
+        // The first stroke of a scratch also riffles the sleeves, so the preset is the one in front when the finger lands.
+        var preset: String?
+        scratch.accepts = { [weak window] point in
+            guard let window, Self.takes(point, in: window) else { return false }
+            preset = AppModel.shared.flatMap { $0.face == .songs ? $0.frontPreset : nil }
+            return true
+        }
         scratch.onStroke = { Haptics.tick() }
-        scratch.onScratch = { AppModel.shared?.playRandomAlbum() }
+        scratch.onScratch = { AppModel.shared?.playRandomAlbum(over: preset) }
         window.addGestureRecognizer(scratch)
         Self.recognizers.setObject(scratch, forKey: window)
     }
@@ -107,13 +113,13 @@ struct RandomPick {
 }
 
 extension AppModel {
-    /// Plays a new queue of the preset that plays, or of the one in front in the vinyl cabinet. Without one, it plays a
+    /// Plays a new queue of `preset`, the one in front in the vinyl cabinet, or of the preset that plays. Without one, it plays a
     /// random album or playlist from its start, on the output that songs play on now. Hidden albums, recordings
     /// and albums whose songs all wait for a Mac that doesn't answer are left out, and so is the album that plays.
     /// Nothing happens while the microphone records.
-    func playRandomAlbum() {
+    func playRandomAlbum(over preset: String? = nil) {
         guard studio?.state != .recording, studio?.state != .preRoll else { return }
-        if let id = (face == .songs ? frontPreset : nil) ?? playingPreset, let preset = presets[id], preset.removed != true {
+        if let id = preset ?? playingPreset, let preset = presets[id], preset.removed != true {
             let songs = newQueue(of: preset)
             if let first = songs.first { return play(first, .preset(id: id), queue: songs) }
         }
