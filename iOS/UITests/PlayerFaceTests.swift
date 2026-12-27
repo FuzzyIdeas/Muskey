@@ -1049,7 +1049,8 @@ final class PlayerInstrumentTests: PlayerFaceTestCase {
         waitFor { self.value("tempo") == "96 BPM, 1x" }
         drag(tempo, by: CGVector(dx: 60, dy: 0))
         waitFor { self.speed() > 1.04 }
-        element("resetTempo").tap()
+        // On the top of the button, which the dock's handle once covered, so the tap closed the dock.
+        element("resetTempo").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
         waitFor { self.value("tempo") == "96 BPM, 1x" }
         // A slide up or down changes the speed as a slide sideways does. The finger rests a moment first, as on the
         // instruments, since the dock's scroll view takes a drag up or down that moves at once.
@@ -1058,7 +1059,7 @@ final class PlayerInstrumentTests: PlayerFaceTestCase {
         let faster = speed()
         drag(tempo, by: CGVector(dx: 0, dy: 120), press: 0.2)
         waitFor { self.speed() < faster - 0.1 }
-        element("resetTempo").tap()
+        element("resetTempo").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         waitFor { self.value("tempo") == "96 BPM, 1x" }
     }
 

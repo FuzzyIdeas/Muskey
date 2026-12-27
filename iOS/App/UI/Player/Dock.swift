@@ -75,9 +75,10 @@ struct Dock: View {
             .fill(Theme.ink.opacity(0.3))
             .frame(width: 40, height: 5)
             .frame(height: 26)
-            // The whole strip across the top of the dock, above the waveform, takes the drag, not only the handle.
+            // The whole strip across the top of the dock, above the waveform, takes the drag, not only the handle. In the
+            // open dock it stops above the tempo's row, or a tap on Reset tempo would close the dock.
             .frame(maxWidth: .infinity)
-            .padding(.bottom, 10)
+            .padding(.bottom, 10 * (1 - ui.dock))
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
