@@ -158,6 +158,17 @@ final class TagRekeyTests: XCTestCase {
         XCTAssertEqual(TagRekey.relative(root.appendingPathComponent("Low Tide/1.m4a"), root: root), "Low Tide/1.m4a")
         XCTAssertNil(TagRekey.relative(URL(fileURLWithPath: "/users/alex/Elsewhere/1.m4a"), root: root))
     }
+
+    /// A new album name moves every song, and the old album's folder goes away with the last one. The edit names the old
+    /// places by their real path, `/private/var` on an iPhone and `/private/tmp` here.
+    func testRelativePathInAFolderThatWentAway() throws {
+        let name = "muskey-rekey-\(UUID().uuidString)"
+        let root = URL(fileURLWithPath: "/tmp/\(name)"), real = URL(fileURLWithPath: "/private/tmp/\(name)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        XCTAssertEqual(TagRekey.relative(real.appendingPathComponent("Mira Vale/Low Tide/1.m4a"), root: root), "Mira Vale/Low Tide/1.m4a")
+        XCTAssertEqual(TagRekey.relative(root.appendingPathComponent("Mira Vale/Low Tide/1.m4a"), root: root), "Mira Vale/Low Tide/1.m4a")
+    }
 }
 
 /// The ids of the Mac's songs after a save that took two requests.

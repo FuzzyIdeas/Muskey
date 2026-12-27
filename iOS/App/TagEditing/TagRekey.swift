@@ -82,12 +82,10 @@ enum TagRekey {
         model.coverEdits += 1
     }
 
-    /// A file's path inside the Muskey folder, with links followed on both sides (`/var` is `/private/var`).
+    /// A file's path inside the Muskey folder, whichever way the path is spelled (`/var` is `/private/var`). The folder of
+    /// the file may be gone, as an album's old folder is once every song of it moved.
     static func relative(_ url: URL, root: URL? = nil) -> String? {
-        let base = (root ?? Library.folder).resolvingSymlinksInPath().standardizedFileURL.path
-        let full = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.appendingPathComponent(url.lastPathComponent).path
-        guard full.hasPrefix(base + "/") else { return nil }
-        return String(full.dropFirst(base.count + 1))
+        SyncJournal.relative(url, in: root ?? Library.folder)
     }
 
     // MARK: Carrying

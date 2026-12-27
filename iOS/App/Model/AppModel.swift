@@ -240,6 +240,9 @@ final class Library {
     }
     /// What the last scan read from each file of the Muskey folder, by path.
     @ObservationIgnored private var index: [String: ScannedFile]?
+    /// The number of scans of the folder so far, and the number of the one whose list the library holds.
+    @ObservationIgnored private var scansStarted = 0
+    @ObservationIgnored private var scanApplied = 0
     /// Ids of recently played songs, newest first.
     var recentIDs: [String] = [] { didSet { if !transient { UserDefaults.standard.set(recentIDs, forKey: "recents") } } }
     /// How many songs of each album started playing, by album id, counted on this iPhone.
@@ -572,6 +575,8 @@ final class Library {
     func scanLocal() async {
         scanning = true
         let started = Date()
+        scansStarted += 1
+        let turn = scansStarted
         defer { scanning = false }
         let root = Self.folder
         let previous: [String: ScannedFile]
@@ -585,6 +590,10 @@ final class Library {
             }
         }
         let (scanned, read) = await Task.detached(priority: .userInitiated) { await Self.scan(root, previous: previous) }.value
+        // A scan that started later has listed the folder already, and this list is older: songs that moved in between
+        // would show at the places that they left.
+        guard turn > scanApplied else { return }
+        scanApplied = turn
         index = scanned
         let songs = SongAnalysisStore.shared.apply(to: Self.songs(in: scanned))
         if songs != localSongs.map(\.withAlbumCover) { localSongs = songs }
