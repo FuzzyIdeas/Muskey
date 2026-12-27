@@ -5,13 +5,15 @@ import UIKit
 ///
 /// Two of the albums stand on the top shelf and two are hidden, as an iPhone would send them with a song, and six
 /// made-up recordings fill the Recordings box. `--mock-top-shelf=Title,Title` and `--mock-hidden=Title,Title` pick
-/// other albums, an empty list picks none, and `--mock-recordings=0` leaves the box out.
+/// other albums, an empty list picks none, and `--mock-recordings=0` leaves the box out. `--mock-presets` makes up how the
+/// songs sound, so Muskey's presets show, with a preset made from three of the songs after them.
 ///
 /// With it, `--mock-flow-at=7.4` holds the flow between two sleeves, as in the middle of a riffle, `--mock-front=5`
-/// stands it on an album, counted from the first album of the top shelf and -1 for the Recordings box,
-/// `--mock-flipped` turns the front cover over to its tracks with the third one highlighted, `--mock-sort-row` moves
-/// the focus down to the order under the flow, `--mock-grid` shows the grid, `--mock-play` plays the front album, and
-/// `--mock-back=4` comes back to the library from Now Playing after 4 seconds, as the Back button does.
+/// stands it on an album, counted from the first album of the top shelf, with the newest preset at -1 and the
+/// Recordings box before the presets, or at -1 without them, `--mock-flipped` turns the front cover over to its tracks
+/// with the third one highlighted, `--mock-sort-row` moves the focus down to the order under the flow, `--mock-grid`
+/// shows the grid, `--mock-play` plays the front album or preset, and `--mock-back=4` comes back to the library from Now
+/// Playing after 4 seconds, as the Back button does.
 enum TVMockLibrary {
     static let enabled = ProcessInfo.processInfo.arguments.contains("--mock-library")
     static let macID = "mock-mac"
@@ -73,12 +75,27 @@ enum TVMockLibrary {
             if let album = albums.first(where: { $0.title == title }) { shelf[album.id] = now - Double(top.count - i) * day }
         }
         library.mockShelves = TVHandoff.Shelves(top: shelf, hidden: hidden.compactMap { title in albums.first { $0.title == title }?.id })
+        if argument("--mock-presets") != nil { fillPresets(library, songs: albums.flatMap(\.songs)) }
         library.mock(albums: albums, mac: mac)
         let count = argument("--mock-recordings").flatMap(Int.init) ?? recordingNames.count
         library.setRecordings(recordingNames.prefix(max(count, 0)).enumerated().map { i, recording in
             MacWire.Recording(id: "mac/\(recording.name).m4a", name: recording.name, date: now - 3600 - Double(i) * day * 1.7,
                               duration: recording.minutes * 60, ext: "m4a")
         }, of: macID)
+    }
+
+    /// Made-up measures of the songs, and a preset made from three of them.
+    @MainActor private static func fillPresets(_ library: TVLibrary, songs: [Song]) {
+        let measures = Dictionary(songs.compactMap { song in SongSound.mock(of: song).map { (TVPlayer.mockEntry + song.id, $0.text) } },
+                                  uniquingKeysWith: { first, _ in first })
+        let examples = songs.prefix(3).compactMap { song in
+            SongSound.mock(of: song).map {
+                SongPreset.Example(title: song.title, artist: song.artist, album: song.album, duration: song.duration, sound: $0.text, bpm: song.bpm)
+            }
+        }
+        var list = SongPresetList()
+        list.save(SongPreset(id: "mock-preset", name: "Rainy evenings", examples: examples))
+        library.presets.mock(list, measures: measures)
     }
 
     /// The titles of a flag like `--mock-top-shelf=Granite,Tin Roof`, an empty list for `--mock-top-shelf=`, or nil
@@ -95,7 +112,7 @@ enum TVMockLibrary {
 
     /// Holds the flow in the place that the flags ask for, once the library shows: `--mock-flow-at=7.4` between two
     /// sleeves, `--mock-flipped` with the front cover turned over and its third track highlighted, and `--mock-play`
-    /// playing the front album, which shows Now Playing. They work on the albums of a real Mac too.
+    /// playing the front album or preset, which shows Now Playing. They work on the albums of a real Mac too.
     @MainActor static func pose(_ library: TVLibrary, player: TVPlayer) {
         // Once, so the way back from Now Playing stands on the album that plays.
         guard !posed else { return }
@@ -110,8 +127,12 @@ enum TVMockLibrary {
             library.backTrack = min(2, album.songs.count - 1)
             flow.holdFlip(id: album.id, at: 1)
         }
-        if argument("--mock-play") != nil, player.song == nil, let album = library.album(at: flow.front) {
-            player.play(album, from: 0)
+        if argument("--mock-play") != nil, player.song == nil {
+            if let preset = library.preset(at: flow.front) {
+                player.play(preset)
+            } else if let album = library.album(at: flow.front) {
+                player.play(album, from: 0)
+            }
         }
     }
 

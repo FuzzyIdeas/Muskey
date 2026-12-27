@@ -37,8 +37,9 @@ struct TVLibraryScreen: View {
             ZStack(alignment: .topLeading) {
                 switch content {
                 case .albums where showsGrid:
-                    TVAlbumGrid(tile: $tile, reveal: $reveal, playingID: playingAlbumID, spinning: player.playing, open: openFromGrid,
-                                play: { album in play(album) }, change: { album, change in
+                    TVAlbumGrid(tile: $tile, reveal: $reveal, playingID: playingAlbumID, playingPresetID: player.queuePresetID,
+                                spinning: player.playing, open: openFromGrid, play: { album in play(album) },
+                                openPreset: { preset in open(preset) }, playPreset: { preset in play(preset) }, change: { album, change in
                                     library.change(album, change)
                                     if Self.reveals(change) { focusTile(album.id) }
                                 }) {
@@ -49,7 +50,8 @@ struct TVLibraryScreen: View {
                     .onExitCommand(perform: tile == nil ? nil : { control = .view(.grid) })
                 case .albums:
                     TVFlow(albums: library.albums, recordings: library.recordings,
-                           boxImage: boxPicture?.key == boxKey ? boxPicture?.image : nil, flow: library.flow, layout: layout,
+                           boxImage: boxPicture?.key == boxKey ? boxPicture?.image : nil, presets: library.presets.shown,
+                           flow: library.flow, layout: layout,
                            playingID: playingAlbumID, spinning: player.playing, backTrack: library.backTrack,
                            playingEntry: player.song?.entry, artwork: library.artwork)
                         // The sleeves dim a little while the controls under them have the focus. A veil of the
@@ -92,8 +94,15 @@ struct TVLibraryScreen: View {
                 Button("Cancel", role: .cancel) {}
             }
             .onAppear { setUp(layout) }
-            .onChange(of: shelfLayout) { _, shelves in
-                library.flow.setLead(shelves.lead, shelf: shelves.shelf, hidden: shelves.hidden, count: shelves.count)
+            .onChange(of: shelfLayout) { old, shelves in
+                let flow = library.flow
+                let slot = flow.front + old.openers.count
+                stand(shelves)
+                // The presets come between the box and the albums once the songs are compared, and a new one before the others:
+                // the flow goes with the box or the preset that it stood on.
+                guard flow.front < 0, old.openers.indices.contains(slot), let place = library.place(of: old.openers[slot]), place != flow.front
+                else { return }
+                flow.jump(to: place)
             }
             .onChange(of: library.draws) {
                 library.flow.unflip()
@@ -146,10 +155,14 @@ struct TVLibraryScreen: View {
         TVLibraryControls(focus: $control, showNowPlaying: showNowPlaying, pickView: pickView)
     }
 
-    /// The Recordings box before the albums, the albums of the top shelf and the hidden albums, which the flow stands
-    /// behind soft stops.
+    /// The Recordings box and the presets before the albums, the albums of the top shelf and the hidden albums, which the
+    /// flow stands behind soft stops.
     private var shelfLayout: TVShelfLayout {
-        TVShelfLayout(lead: library.recordings == nil ? 0 : 1, shelf: library.shelfCount, hidden: library.hiddenCount, count: library.albums.count)
+        TVShelfLayout(openers: library.openerIDs, shelf: library.shelfCount, hidden: library.hiddenCount, count: library.albums.count)
+    }
+
+    private func stand(_ shelves: TVShelfLayout) {
+        library.flow.setLead(shelves.openers.count, shelf: shelves.shelf, hidden: shelves.hidden, count: shelves.count)
     }
 
     /// The album of the song that plays, which spins the record beside its sleeve.
@@ -161,13 +174,13 @@ struct TVLibraryScreen: View {
     private func setUp(_ layout: SleeveFlowLayout) {
         let flow = library.flow
         flow.vertical = false
-        let shelves = shelfLayout
-        flow.setLead(shelves.lead, shelf: shelves.shelf, hidden: shelves.hidden, count: shelves.count)
+        stand(shelfLayout)
         TVMockLibrary.pose(library, player: player)
-        // An album that a Top Shelf item opened stands in front. Back from Now Playing, the album that plays does, still
-        // turned over to its tracks when they were what it was played from.
-        let shown = library.takeShownAlbum() ?? playingAlbumID
-        if let id = shown, let index = id == RecordingsBox.flipID ? -1 : library.albums.firstIndex(where: { $0.id == id }) {
+        // An album that a Top Shelf item opened stands in front. Back from Now Playing, the preset or the album that plays
+        // does, the album still turned over to its tracks when they were what it was played from.
+        let preset = player.queuePresetID.flatMap { library.place(of: $0) == nil ? nil : $0 }
+        let shown = library.takeShownAlbum() ?? preset ?? playingAlbumID
+        if let id = shown, let index = library.place(of: id) {
             if flow.flippedID != id { flow.unflip() }
             flow.jump(to: index)
         }
@@ -202,8 +215,7 @@ struct TVLibraryScreen: View {
     /// A click on a sleeve of the grid: the vinyl cabinet shows with the album in front, and turns it over to its tracks.
     private func openFromGrid(_ id: String) {
         let flow = library.flow
-        guard let index = id == RecordingsBox.flipID ? -1 : library.albums.firstIndex(where: { $0.id == id }),
-              let album = library.album(at: index) else { return }
+        guard let index = library.place(of: id), let album = library.album(at: index) else { return }
         flow.unflip()
         flow.jump(to: index)
         library.backTrack = player.song.flatMap { song in album.songs.firstIndex { library.entry(of: $0) == song.entry } } ?? 0
@@ -217,18 +229,19 @@ struct TVLibraryScreen: View {
         }
     }
 
-    /// `--mock-grid=Title` focuses that album's sleeve in the grid, or the Recordings box for `Recordings`, and
-    /// `--mock-grid-open=Title` clicks it 2 seconds after launch, as the simulator takes no presses without
-    /// Simulator.app.
+    /// `--mock-grid=Title` focuses that album's sleeve in the grid, a preset's tile by its name, or the Recordings box for
+    /// `Recordings`, and `--mock-grid-open=Title` clicks it 2 seconds after launch, as the simulator takes no presses
+    /// without Simulator.app.
     private func mockGrid() {
         func id(_ title: String) -> String? {
-            title == "Recordings" ? RecordingsBox.flipID : library.albums.first { $0.title == title }?.id
+            title == "Recordings" ? RecordingsBox.flipID
+                : library.presets.shown.first { $0.name == title }?.id ?? library.albums.first { $0.title == title }?.id
         }
         if let title = TVMockLibrary.argument("--mock-grid"), let id = id(title) { focusTile(id) }
         if let title = TVMockLibrary.argument("--mock-grid-open"), let id = id(title) {
             Task {
                 try? await Task.sleep(for: .seconds(2))
-                openFromGrid(id)
+                if let preset = library.presets.shown.first(where: { $0.id == id }) { open(preset) } else { openFromGrid(id) }
             }
         }
     }
@@ -256,6 +269,28 @@ struct TVLibraryScreen: View {
         }
     }
 
+    // MARK: Presets
+
+    /// Play/Pause on a preset: a new queue of it, or a pause of the one that plays.
+    private func play(_ preset: SongPreset) {
+        if preset.id == player.queuePresetID, !player.ended {
+            player.togglePlay()
+        } else {
+            player.play(preset)
+        }
+    }
+
+    /// A click on a preset plays a new queue of it and shows Now Playing. The preset that plays goes on, as the album that
+    /// plays does.
+    private func open(_ preset: SongPreset) {
+        if preset.id != player.queuePresetID || player.ended {
+            guard player.play(preset) else { return }
+        } else if player.paused {
+            player.togglePlay()
+        }
+        showNowPlaying()
+    }
+
     // MARK: Shelves
 
     /// Add to Top Shelf, Remove from Top Shelf and Unhide Album bring the album into view where it went, as on the
@@ -267,8 +302,7 @@ struct TVLibraryScreen: View {
     private func changeShelf(_ album: Album, _ change: TVShelfChange) {
         let flow = library.flow
         library.change(album, change)
-        let shelves = shelfLayout
-        flow.setLead(shelves.lead, shelf: shelves.shelf, hidden: shelves.hidden, count: shelves.count)
+        stand(shelfLayout)
         guard Self.reveals(change), let index = library.albums.firstIndex(where: { $0.id == album.id }) else { return }
         flow.unflip()
         if reduceMotion { flow.jump(to: index) } else { flow.goTo(index, omega: 7) }
@@ -280,7 +314,7 @@ struct TVLibraryScreen: View {
         let flow = library.flow
         return TVFlowRemote.Actions(
             step: { by in
-                // The Recordings box stands at -1, one step before the first album of the top shelf.
+                // The presets and the Recordings box stand before the first album of the top shelf.
                 let to = min(max(flow.front + by, -flow.lead), library.albums.count - 1)
                 guard to != flow.front || abs(flow.pos - Double(to)) > 0.01 else { return }
                 if reduceMotion { flow.jump(to: to) } else { flow.goTo(to) }
@@ -325,6 +359,7 @@ struct TVLibraryScreen: View {
                 showNowPlaying()
             },
             playAlbum: {
+                if let preset = library.preset(at: flow.front) { return open(preset) }
                 guard let album = library.album(at: flow.front) else { return }
                 if album.id != playingAlbumID || player.ended {
                     player.play(album)
@@ -334,12 +369,13 @@ struct TVLibraryScreen: View {
                 showNowPlaying()
             },
             playPause: {
+                if let preset = library.preset(at: flow.front) { return play(preset) }
                 guard let album = library.album(at: flow.front) else { return }
                 play(album)
             },
             showsTracks: { flow.flippedID != nil },
             hold: {
-                // The Recordings box has no shelf of its own.
+                // The Recordings box and the presets have no shelf of their own.
                 guard flow.front >= 0, let album = library.album(at: flow.front) else { return }
                 flow.settle()
                 menuAlbum = album
@@ -392,10 +428,10 @@ struct TVShelfButtons: View {
     }
 }
 
-/// What the flow stands before its first album and after its last: the Recordings box, the albums of the top shelf and
-/// the hidden albums.
+/// What the flow stands before its first album and after its last: the Recordings box and the presets by their ids, the
+/// albums of the top shelf and the hidden albums.
 private struct TVShelfLayout: Equatable {
-    var lead: Int
+    var openers: [String]
     var shelf: Int
     var hidden: Int
     var count: Int

@@ -450,6 +450,7 @@ targets:
         group: Mac
         buildPhase: resources
       - path: App/UI/Songs/PresetPictures.swift
+      - path: App/Mocks/MockSound.swift
       - path: ../Sources/AlbumShelves.swift
         group: Mac
       - path: ../Sources/SourceLinks.swift

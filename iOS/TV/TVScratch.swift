@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// A scratch on the Siri Remote's touch surface plays a random album or playlist, from the vinyl cabinet, from the grid
-/// and from the record of Now Playing, as a scratch on the iPhone does. On the waveform and on a value of the key, the
+/// and from the record of Now Playing, as a scratch on the iPhone does. It plays a new queue of the preset in front in the
+/// cabinet, or of the one that plays, instead. On the waveform and on a value of the key, the
 /// tempo or the instruments, a finger that moves back and forth only changes the value.
 struct TVScratch: UIViewRepresentable {
     @Environment(TVPlayer.self) private var player
@@ -14,7 +15,8 @@ struct TVScratch: UIViewRepresentable {
     }
 
     func updateUIView(_ view: TVScratchView, context: Context) {
-        view.scratched = { [player, library] in player.playRandomAlbum(of: library) }
+        view.preset = { [library] in TVScreenShown.library ? library.frontPreset : nil }
+        view.scratched = { [player, library] preset in player.playRandomAlbum(of: library, preset: preset) }
     }
 }
 
@@ -45,7 +47,11 @@ final class TVRub {
 }
 
 final class TVScratchView: UIView {
-    var scratched: () -> Void = {}
+    var scratched: (SongPreset?) -> Void = { _ in }
+    /// The preset in front in the vinyl cabinet.
+    var preset: () -> SongPreset? = { nil }
+    /// The one that was there when the finger landed, as the first stroke of a scratch also riffles the sleeves.
+    private var touched: SongPreset?
     private var scratch: ScratchRecognizer?
 
     override func didMoveToWindow() {
@@ -58,14 +64,15 @@ final class TVScratchView: UIView {
         // down, as a thumb moves on the narrow remote.
         let scratch = ScratchRecognizer(ScratchCounter(stroke: 240, slopes: 15 ... 90, rise: 16 / 9))
         scratch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
-        scratch.accepts = { [weak window] _ in
+        scratch.accepts = { [weak window, weak self] _ in
             guard window?.rootViewController?.presentedViewController == nil else { return false }
+            self?.touched = self?.preset()
             return TVScreenShown.library || TVRemoteGestureView.onRecord
         }
         scratch.onStroke = { TVRub.shared.began() }
         scratch.onScratch = { [weak self] in
             TVRub.shared.ended(after: 1)
-            self?.scratched()
+            self?.scratched(self?.touched)
         }
         scratch.onEnd = { TVRub.shared.ended(after: 0.3) }
         window.addGestureRecognizer(scratch)
@@ -74,9 +81,10 @@ final class TVScratchView: UIView {
 }
 
 extension TVPlayer {
-    /// Plays a random album or playlist of the library from its start. Hidden albums, recordings and the album that plays
-    /// are left out.
-    func playRandomAlbum(of library: TVLibrary) {
+    /// Plays a new queue of `preset`, or of the preset that plays. Without one, it plays a random album or playlist of the
+    /// library from its start. Hidden albums, recordings and the album that plays are left out.
+    func playRandomAlbum(of library: TVLibrary, preset: SongPreset?) {
+        if let preset = preset ?? queuePresetID.flatMap({ library.presets.list[$0] }), preset.removed != true, play(preset) { return }
         let current = queueAlbumID ?? song.flatMap { library.album(of: $0.entry)?.id }
         let albums = Array(library.shelfAlbums) + Array(library.orderedAlbums)
         guard let album = albums.filter({ $0.id != current && !$0.session && !$0.songs.isEmpty }).randomElement() else { return }

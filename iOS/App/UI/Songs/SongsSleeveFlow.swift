@@ -165,15 +165,6 @@ struct SongsSleeveFlow: View {
         return presets.indices.contains(slot) ? presets[slot] : nil
     }
 
-    /// The sleeves before the first album, once the flow has room for them.
-    private func openers(box: RecordingsBox?, boxImage: UIImage?, presets: [SongPreset], side: CGFloat) -> [SleeveFlowOpener] {
-        guard flow.lead > 0, flow.lead == presets.count + (box == nil ? 0 : 1) else { return [] }
-        // Smaller than the screen's pixels: the drawing is soft lines, and a dozen of them stay in memory.
-        let pixels = min(Int(side * displayScale), 720)
-        return (box == nil ? [] : [SleeveFlowOpener(id: RecordingsBox.flipID, image: boxImage)])
-            + presets.map { SleeveFlowOpener(id: $0.id, image: PresetPictures.shared.picture(of: $0, named: true, pixels: pixels)) }
-    }
-
     /// The rail stands on the album or playlist that plays: its place among the albums. Nil on the songs face, whose riffle
     /// stays where it was left, and for a song that no album lists.
     private var railFront: Int? {
@@ -225,7 +216,8 @@ struct SongsSleeveFlow: View {
         let presets = presets
         let lead = presets.count + (box == nil ? 0 : 1)
         let boxKey = box.map { RecordingsBoxPicture.key($0, side: layout.side, scale: displayScale) }
-        let openers = openers(box: box, boxImage: boxPicture?.key == boxKey ? boxPicture?.image : nil, presets: presets, side: layout.side)
+        let openers = SleeveFlowOpener.all(box: box != nil, boxImage: boxPicture?.key == boxKey ? boxPicture?.image : nil, presets: presets,
+                                           lead: flow.lead, side: layout.side, scale: displayScale)
         let before = flow.lead > 0 && flow.front < 0
         let presetInFront = before ? preset(at: flow.front, presets: presets) : nil
         let boxInFront = before && presetInFront == nil

@@ -407,6 +407,15 @@ struct TVNowPlaying: View {
     /// songs, with its name. Nil for a single song.
     private var queueAlbum: Album? {
         guard player.queue.isEmpty else {
+            if let id = player.queuePresetID {
+                // Numbered in the order of the queue: each song has the track number of its own album.
+                let songs = player.queue.enumerated().map { i, song in
+                    var song = song
+                    song.trackNumber = i + 1
+                    return song
+                }
+                return Album(id: id, title: library.presets.list[id]?.name ?? "", artist: "", songs: songs)
+            }
             guard let id = player.queueAlbumID, var album = library.album(id: id) else { return nil }
             album.songs = player.queue
             return album

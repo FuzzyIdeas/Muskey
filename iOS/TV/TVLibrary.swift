@@ -9,9 +9,9 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TVLibra
 /// into albums as the iPhone groups them (AlbumGrouping), in the order picked under the flow, Smart by default. The
 /// albums of the top shelf come first and the hidden albums last, as in the iPhone's vinyl cabinet, from the lists that
 /// the Mac shares with its iPhones and iPads (`/api/shelves`), which a held click on an album changes here too. The
-/// Mac's recordings stand before them in the Recordings box (`GET /api/recordings`). The covers come from the Mac too,
-/// and the artwork store keeps, trims and styles them as on the iPhone. The listing is kept in the caches, so the
-/// albums show at launch before the Mac answers.
+/// Mac's recordings stand before them in the Recordings box (`GET /api/recordings`), and the presets between the box and
+/// the top shelf (TVPresets). The covers come from the Mac too, and the artwork store keeps, trims and styles them as on
+/// the iPhone. The listing is kept in the caches, so the albums show at launch before the Mac answers.
 @MainActor @Observable
 final class TVLibrary: CoverSupply, CoverSources {
     enum Phase: Equatable {
@@ -39,6 +39,8 @@ final class TVLibrary: CoverSupply, CoverSources {
     private(set) var recordings: Album?
     /// The box that the flow and the grid show for the recordings, while the Mac has any.
     private(set) var recordingsBox: RecordingsBox?
+    /// The presets, which stand between the box and the top shelf.
+    let presets = TVPresets()
     private(set) var order: AlbumOrder
     /// The vinyl cabinet or the grid, picked under the flow.
     private(set) var view: AlbumView
@@ -95,6 +97,7 @@ final class TVLibrary: CoverSupply, CoverSources {
         }
         if let mac = macs.macs.first, let listing = Self.loadListing(mac.id) {
             self.mac = mac
+            presets.open(mac.id)
             take(listing, of: mac)
             phase = .loading
         }
@@ -116,6 +119,7 @@ final class TVLibrary: CoverSupply, CoverSources {
             drawn = []
             entries = [:]
             setRecordings([], of: mac.id)
+            presets.open(mac.id)
             draws += 1
         }
         if albums.isEmpty { phase = .loading }
@@ -134,6 +138,8 @@ final class TVLibrary: CoverSupply, CoverSources {
             phase = .ready
             Self.keep(data, of: mac.id)
             await exchangeShelves(mac)
+            await loadPresets(mac)
+            guard !Task.isCancelled else { return }
             // The Mac reads the tags of new files in the background, and says how many it hasn't read yet.
             if listing.pending > 0 {
                 try? await Task.sleep(for: .seconds(3))
@@ -209,6 +215,23 @@ final class TVLibrary: CoverSupply, CoverSources {
             StudioRecording(id: song.id, name: song.title, duration: song.duration, date: song.added ?? .distantPast, unsaved: false,
                             file: nil, peaks: [])
         })
+    }
+
+    // MARK: Presets
+
+    /// The Mac's presets, and how its songs sound when that changed since the last answer. Both stay as they were while the
+    /// Mac doesn't answer.
+    private func loadPresets(_ mac: MacInfo) async {
+        do {
+            try presets.take(list: await get("/api/presets", mac: mac), of: mac.id)
+            let version = await presets.version
+            let query = version.isEmpty ? [] : [URLQueryItem(name: "version", value: version)]
+            try await presets.take(measures: await get("/api/sounds", query: query, mac: mac), of: mac.id)
+        } catch let error as URLError where error.code == .badServerResponse {
+            // An older Mac.
+        } catch {
+            log.error("the presets didn't load: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     // MARK: Order
@@ -348,6 +371,8 @@ final class TVLibrary: CoverSupply, CoverSources {
         shelfCount = shelf.count
         hiddenCount = bottom.count
         albums = shelf + ordered + bottom
+        presets.use(Dictionary(presetSongs.compactMap { song in entry(of: song).map { (song.id, TVPresets.Listed(entry: $0, bpm: song.bpm)) } },
+                               uniquingKeysWith: { first, _ in first }))
     }
 
     /// What the Smart order knows about an album: its plays on this TV and when its newest song came to the Mac.
@@ -386,9 +411,6 @@ final class TVLibrary: CoverSupply, CoverSources {
         defer { shownAlbumID = nil }
         return shownAlbumID
     }
-
-    /// The album at a place of the flow, where -1 is the Recordings box.
-    func album(at index: Int) -> Album? { index == -1 ? recordings : albums.indices.contains(index) ? albums[index] : nil }
 
     /// The album that lists the song, Singles and Live included.
     func album(of entry: String) -> Album? {
@@ -495,9 +517,12 @@ final class TVLibrary: CoverSupply, CoverSources {
 
     // MARK: Listing on disk
 
-    private static func listingURL(_ id: String) -> URL {
+    private static func listingURL(_ id: String) -> URL { cacheURL("listing-", of: id) }
+
+    /// The file of what a Mac answered, in the caches.
+    nonisolated static func cacheURL(_ prefix: String, of id: String) -> URL {
         let name = id.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
-        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Library/listing-\(name).json")
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Library/\(prefix)\(name).json")
     }
 
     private static func keep(_ data: Data, of id: String) {

@@ -1,20 +1,25 @@
 import SwiftUI
 
 /// The albums in the iPhone's grid of sleeves, with the row of controls above them, as the iPhone's grid has the order
-/// on its first heading. The sections are the iPhone's (SongsAlbumGroup): the top shelf first, with the Recordings box
-/// in its first place and its albums newest first, then the albums in the order picked, under letters in A–Z, and the
+/// on its first heading. The sections are the iPhone's (SongsAlbumGroup): the Recordings box and the presets first, then
+/// the top shelf with its albums newest first, then the albums in the order picked, under letters in A–Z, and the
 /// hidden albums last. Each sleeve is the iPhone's (SongsSleeveTileFace), drawn larger. The Siri Remote's focus moves
 /// from sleeve to sleeve, which lifts the sleeve and slides its record out: a click opens the album in the vinyl cabinet,
-/// turned over to its tracks, and Play/Pause plays it.
+/// turned over to its tracks, and Play/Pause plays it. A click on a preset plays it.
 struct TVAlbumGrid<Controls: View>: View {
     @Environment(TVLibrary.self) private var library
     var tile: FocusState<String?>.Binding
     /// The sleeve to scroll into sight and focus, as a sleeve further down the grid isn't drawn until it is in sight.
     @Binding var reveal: String?
     let playingID: String?
+    let playingPresetID: String?
     let spinning: Bool
     let open: (String) -> Void
     let play: (Album) -> Void
+    /// A click on a preset, which plays it and shows Now Playing.
+    let openPreset: (SongPreset) -> Void
+    /// Play/Pause on a preset.
+    let playPreset: (SongPreset) -> Void
     /// A change from the menu that a held click opens on a sleeve.
     let change: (Album, TVShelfChange) -> Void
     @ViewBuilder let controls: () -> Controls
@@ -28,7 +33,7 @@ struct TVAlbumGrid<Controls: View>: View {
         GeometryReader { box in
             let layout = SongsSleeveLayout(width: box.size.width - 2 * Self.margin, columns: Self.columns, gutter: Self.gutter)
             let groups = SongsAlbumGroup.sections(shelf: Array(library.shelfAlbums), albums: Array(library.orderedAlbums),
-                                                  hidden: Array(library.hiddenAlbums), box: library.recordingsBox,
+                                                  hidden: Array(library.hiddenAlbums), box: library.recordingsBox, presets: library.presets.shown,
                                                   alphabetical: library.order == .alphabetical)
             ScrollViewReader { scroller in
                 ScrollView(.vertical) {
@@ -50,6 +55,19 @@ struct TVAlbumGrid<Controls: View>: View {
                                         .focused(tile, equals: RecordingsBox.flipID)
                                         .accessibilityLabel("Recordings")
                                         .accessibilityValue(box.countText)
+                                    }
+                                    ForEach(row.presets) { preset in
+                                        let playing = preset.id == playingPresetID
+                                        Button { openPreset(preset) } label: {
+                                            PresetTileFace(preset: preset, layout: layout, playing: playing, titleFont: Theme.font(26, .semibold),
+                                                           textGap: 14)
+                                        }
+                                        .buttonStyle(TVTileStyle())
+                                        .focused(tile, equals: preset.id)
+                                        .onPlayPauseCommand { playPreset(preset) }
+                                        .accessibilityLabel(preset.name)
+                                        .accessibilityValue("Preset")
+                                        .accessibilityAddTraits(playing ? .isSelected : [])
                                     }
                                     ForEach(row.albums) { album in
                                         Button { open(album.id) } label: {
@@ -77,7 +95,9 @@ struct TVAlbumGrid<Controls: View>: View {
                 .onChange(of: reveal, initial: true) { _, id in
                     // The lazy grid knows its rows before it draws them, and a sleeve only once its row is drawn.
                     guard let id, let row = groups.lazy.flatMap({ $0.rows(of: Self.columns) })
-                        .first(where: { row in id == RecordingsBox.flipID ? row.box != nil : row.albums.contains { $0.id == id } })
+                        .first(where: { row in
+                            id == RecordingsBox.flipID ? row.box != nil : row.albums.contains { $0.id == id } || row.presets.contains { $0.id == id }
+                        })
                     else { return reveal = nil }
                     scroller.scrollTo(row.scrollID, anchor: .center)
                     Task {

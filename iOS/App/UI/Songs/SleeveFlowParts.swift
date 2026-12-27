@@ -687,7 +687,7 @@ struct SleeveFlowStage: View {
         let pos = flow.pos
         let (first, lo, hi) = shownRange(layout)
         let nearby = Set((openerPlaces(first) + (lo <= hi ? Array(lo ... hi) : [])).filter {
-            abs(Double($0) - pos) < near || $0 >= 0 && albums[$0].id == flippedID || $0 < 0 && flippedID == RecordingsBox.flipID
+            abs(Double($0) - pos) < near || ($0 < 0 ? openers[openers.count + $0].id : albums[$0].id) == flippedID
         })
         return sleeves(layout: layout, only: nearby, record: layout.showsRecord)
             .offset(x: layout.front.minX, y: layout.front.minY)

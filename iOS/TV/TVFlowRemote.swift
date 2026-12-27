@@ -12,8 +12,8 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TVRemot
 ///   brings the next albums, as the focus moves with the finger everywhere else on tvOS. A click on the left or the
 ///   right of the clickpad steps one album, and a turn of the finger around the clickpad's ring riffles one album for
 ///   every twelfth of a turn. While the controls under the flow have the focus, the flow takes no swipes.
-/// - A click in the middle plays the front album and opens Now Playing, once it is let go. Holding it instead opens the
-///   album's menu of the top shelf and the hidden albums, and the album doesn't play.
+/// - A click in the middle plays the front album or preset and opens Now Playing, once it is let go. Holding it instead
+///   opens the album's menu of the top shelf and the hidden albums, and the album doesn't play.
 /// - A swipe up or a click up turns the front cover over to its tracks. On the tracks, the clicks up and down move
 ///   through them, a click in the middle plays the highlighted track and the album after it, and a swipe down or the
 ///   Back button turns the cover back.

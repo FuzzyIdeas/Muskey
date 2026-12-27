@@ -38,6 +38,18 @@ final class PresetPictures {
     }
 }
 
+extension SleeveFlowOpener {
+    /// The sleeves before the first album of a flow: the Recordings box while there are recordings, then the presets, the
+    /// newest nearest to the albums. None until the flow has room for them (`SleeveFlowModel.lead`).
+    @MainActor static func all(box: Bool, boxImage: UIImage?, presets: [SongPreset], lead: Int, side: CGFloat, scale: CGFloat) -> [SleeveFlowOpener] {
+        guard lead > 0, lead == presets.count + (box ? 1 : 0) else { return [] }
+        // Smaller than the screen's pixels: the drawing is soft lines, and a dozen of them stay in memory.
+        let pixels = min(Int(side * scale), 720)
+        return (box ? [SleeveFlowOpener(id: RecordingsBox.flipID, image: boxImage)] : [])
+            + presets.map { SleeveFlowOpener(id: $0.id, image: PresetPictures.shared.picture(of: $0, named: true, pixels: pixels)) }
+    }
+}
+
 /// A preset's cover at a size in points.
 struct PresetCoverView: View {
     let preset: SongPreset

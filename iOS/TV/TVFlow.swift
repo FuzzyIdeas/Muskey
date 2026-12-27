@@ -10,13 +10,15 @@ extension SleeveFlowLayout {
 /// sleeves that Core Animation draws in the stacks (SleeveFlowStacks), the front sleeve and its neighbours with the
 /// record beside it (SleeveFlowStage), the title and artist under the front sleeve (SleeveFlowCaption), and the cover
 /// turned over to its tracks (TVCoverBack). The albums of the top shelf come first and the hidden ones last, each
-/// behind a soft stop, and the Recordings box stands before them at -1, where it turns over to the recordings. The
-/// Siri Remote moves it through TVFlowRemote.
+/// behind a soft stop. The presets stand before them, the newest nearest, and the Recordings box before the presets, where
+/// it turns over to the recordings. The Siri Remote moves it through TVFlowRemote.
 struct TVFlow: View {
     let albums: [Album]
     /// The recordings that the box holds, and the box's picture once it is drawn.
     let recordings: Album?
     let boxImage: UIImage?
+    /// The presets between the box and the top shelf, which play and never turn over.
+    let presets: [SongPreset]
     let flow: SleeveFlowModel
     let layout: SleeveFlowLayout
     let playingID: String?
@@ -25,15 +27,19 @@ struct TVFlow: View {
     let playingEntry: String?
     let artwork: ArtworkStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
 
     /// The depth of the blur at both ends of the screen, where the stacks go on under it.
     static let edgeBand: CGFloat = 150
 
     var body: some View {
         let flippedID = flow.flippedID
-        let flipped = flippedID == RecordingsBox.flipID ? (recordings == nil ? nil : -1) : flippedID.flatMap { id in albums.firstIndex { $0.id == id } }
+        // The box is the first sleeve, before the presets.
+        let boxPlace = recordings == nil ? nil : -presets.count - 1
+        let flipped = flippedID == RecordingsBox.flipID ? boxPlace : flippedID.flatMap { id in albums.firstIndex { $0.id == id } }
         let turned = flipped == nil ? nil : flippedID
-        let openers = flow.lead > 0 ? [SleeveFlowOpener(id: RecordingsBox.flipID, image: boxImage)] : []
+        let openers = SleeveFlowOpener.all(box: recordings != nil, boxImage: boxImage, presets: presets, lead: flow.lead, side: layout.side,
+                                           scale: displayScale)
         ZStack(alignment: .topLeading) {
             SleeveFlowStacks(albums: albums, flow: flow, layout: layout, near: SleeveFlowStage.rowNear, expandedID: nil, waitingID: nil,
                              flippedID: turned, openers: openers, focus: .bands(start: Self.edgeBand, end: Self.edgeBand), artwork: artwork)
@@ -46,9 +52,9 @@ struct TVFlow: View {
             SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: nil)
                 .opacity(flippedID != nil ? 0 : 1)
                 .animation(.easeOut(duration: 0.2), value: flippedID != nil)
-            if let flipped, let album = flipped == -1 ? recordings : albums[flipped] {
+            if let flipped, let album = flipped < 0 ? recordings : albums[flipped] {
                 TVCoverBack(album: album, index: flipped, flow: flow, layout: layout, track: backTrack, playingEntry: playingEntry,
-                            cover: flipped == -1 ? boxImage : nil)
+                            cover: flipped < 0 ? boxImage : nil)
             }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
@@ -58,7 +64,11 @@ struct TVFlow: View {
     }
 
     private var accessibilityValue: String {
-        if flow.front == -1, let recordings { return "Recordings, \(recordings.artist)" }
+        if flow.front < 0 {
+            let slot = flow.front + presets.count
+            if presets.indices.contains(slot) { return "\(presets[slot].name), Preset" }
+            return recordings.map { "Recordings, \($0.artist)" } ?? ""
+        }
         return albums.indices.contains(flow.front) ? "\(albums[flow.front].title), \(albums[flow.front].artist)" : ""
     }
 }

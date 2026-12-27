@@ -96,6 +96,8 @@ final class TVPlayer {
     private(set) var queueIndex = 0
     /// The album of the library that the queue plays.
     private(set) var queueAlbumID: String?
+    /// The preset that the queue plays, in place of an album. Shuffle and a scratch then make a new queue of it.
+    private(set) var queuePresetID: String?
     /// Shuffle on the TV put the songs after the one that plays in a random order.
     private(set) var queueShuffled = false
     /// The album's songs in its own order, which Shuffle's hold or double click goes back to.
@@ -652,13 +654,26 @@ final class TVPlayer {
     /// Plays an album from the song at `index`, and its next songs after it.
     func play(_ album: Album, from index: Int = 0) {
         guard !album.songs.isEmpty else { return }
-        queue = album.songs
-        queueInOrder = album.songs
-        queueAlbumID = album.id
+        startQueue(album.songs, at: min(max(index, 0), album.songs.count - 1), album: album.id)
+    }
+
+    /// Plays a new queue of songs that match the preset. False when no song of the library can.
+    @discardableResult
+    func play(_ preset: SongPreset) -> Bool {
+        guard let songs = library?.newQueue(of: preset), !songs.isEmpty else { return false }
+        startQueue(songs, at: 0, preset: preset.id)
+        return true
+    }
+
+    private func startQueue(_ songs: [Song], at index: Int, album: String? = nil, preset: String? = nil) {
+        queue = songs
+        queueInOrder = songs
+        queueAlbumID = album
+        queuePresetID = preset
         queueShuffled = false
         wantsPlaying = true
         starts += 1
-        playQueued(at: min(max(index, 0), album.songs.count - 1))
+        playQueued(at: index)
     }
 
     /// The songs of the list that plays, in the order that they play: the TV's queue while it plays an album of its
@@ -743,7 +758,8 @@ final class TVPlayer {
 
     /// Shuffle, as in CarPlay: the album's other songs come in a smart shuffle, and the first of them plays at once.
     /// Previous goes back to the song that played before. Each press shuffles again, on the TV or on the iPhone that
-    /// drives it. False with fewer than two other songs.
+    /// drives it. A preset gets a new queue instead, which isn't a shuffled order of the one before. False with fewer than
+    /// two other songs.
     @discardableResult
     func shuffle() -> Bool {
         guard song != nil, songsAround.canShuffle else { return false }
@@ -752,9 +768,20 @@ final class TVPlayer {
             return true
         }
         let current = queue[queueIndex]
+        if let library, let preset = queuePresetID.flatMap({ library.presets.list[$0] }), preset.removed != true {
+            let songs = library.newQueue(of: preset).filter { $0.id != current.id }
+            if !songs.isEmpty {
+                queue = [current] + songs
+                queueInOrder = queue
+                queueShuffled = false
+                playQueued(at: 1)
+                return true
+            }
+        }
         let others = queue.indices.filter { $0 != queueIndex }.map { queue[$0] }
         var byID = Dictionary(others.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var shuffled = SmartShuffle.order(others.map(\.shuffleItem)).compactMap { byID.removeValue(forKey: $0) }
+        let items = others.map { library?.shuffleItem($0) ?? $0.shuffleItem }
+        var shuffled = SmartShuffle.order(items).compactMap { byID.removeValue(forKey: $0) }
         shuffled += others.filter { byID[$0.id] != nil }
         queue = [current] + shuffled
         queueShuffled = true
@@ -793,7 +820,8 @@ final class TVPlayer {
         // brought to the middle keeps its label.
         let full = library.artwork.cached(next)
         begin(request, cover: full ?? library.artwork.cachedThumbnail(next))
-        if let albumID = queueAlbumID { library.countPlay(of: albumID) }
+        // The songs of a preset count for the albums that list them.
+        if let albumID = queueAlbumID ?? library.album(of: handed.entry)?.id { library.countPlay(of: albumID) }
         // The Top Shelf shows the album's cover, also while a song shows its own.
         if next.ownCover == true {
             Task { [artwork = library.artwork] in
@@ -818,6 +846,7 @@ final class TVPlayer {
         queueInOrder = []
         queueIndex = 0
         queueAlbumID = nil
+        queuePresetID = nil
         queueShuffled = false
     }
 
