@@ -5466,7 +5466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return false
             }()),
             keepKey: keptKey != nil, keepTempo: keptSpeed != nil, keepInstruments: keptStems != nil,
-            album: track?.album
+            album: track?.album, preset: presetNow
         )
     }
 

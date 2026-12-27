@@ -177,6 +177,8 @@ struct WebNotes: Encodable {
         var keepInstruments = false
         /// The album of the song, which Open in searches for.
         var album: String? = nil
+        /// The preset whose queue Muskey Player plays, by its id.
+        var preset: String? = nil
 
         struct Loop: Encodable {
             let start: Double

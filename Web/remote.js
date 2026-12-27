@@ -659,6 +659,7 @@
     let songsAskedAt = -Infinity;
 
     async function loadSongs() {
+        loadPresets();
         songsAskedAt = performance.now();
         try {
             songs = await api("/api/songs");
@@ -695,6 +696,76 @@
             return row;
         }));
         restoreTagForm("songs");
+    }
+
+    // MARK: Presets
+
+    /** The presets of the Mac's library, the newest first, as in the grid of the iPhone. The Mac lists none until enough
+     * songs are measured, and the section hides then. They are made and changed on the Mac and the iPhone. */
+    let presets = [];
+
+    async function loadPresets() {
+        let listed;
+        try {
+            listed = (await api("/api/presets/shown")).reverse();
+        } catch {
+            // The ones that were listed stay while the Mac is away.
+            return;
+        }
+        if (JSON.stringify(listed) === JSON.stringify(presets)) return;
+        presets = listed;
+        $("presets-section").hidden = !presets.length;
+        $("presets").replaceChildren(...presets.map((item) => {
+            const tile = document.createElement("button");
+            tile.className = "preset";
+            const name = document.createElement("span");
+            name.className = "preset-name";
+            name.textContent = item.name;
+            // Without the name on it, which stands under it here.
+            tile.append(cover(`/api/presets/cover?${new URLSearchParams({ id: item.id, v: item.cover, plain: "1" })}`), name);
+            tile.onclick = () => playPreset(item, tile);
+            return tile;
+        }));
+        markPreset();
+    }
+
+    /** The preset that plays has its name in honey. */
+    function markPreset() {
+        [...$("presets").children].forEach((tile, index) => {
+            if (state?.preset === presets[index].id) tile.setAttribute("aria-current", "true");
+            else tile.removeAttribute("aria-current");
+        });
+    }
+
+    /** A new queue of a preset plays on the Mac, and the song view opens on its first song. The preset that plays only
+     * opens the song view. */
+    async function playPreset(item, tile) {
+        if (tile.classList.contains("starting")) return;
+        if (state?.preset === item.id) {
+            if (state.playing) preferPhone();
+            return openSong();
+        }
+        preferPhone();
+        clearFailures();
+        const asked = ++songAsked;
+        const before = state?.title;
+        tile.classList.add("starting");
+        try {
+            await api("/api/presets/play", { id: item.id });
+            // The Mac answers before the first song plays, and the song view would open on the song before it.
+            for (const until = performance.now() + 3000; asked === songAsked && performance.now() < until;) {
+                await refreshState();
+                if (state?.preset === item.id && state.title !== before) break;
+                await new Promise((resolve) => setTimeout(resolve, 200));
+            }
+            if (asked === songAsked) openSong();
+        } catch (error) {
+            $("presets-error").textContent = error.message;
+            $("presets-error").hidden = false;
+            setTimeout(() => { $("presets-error").hidden = true; }, 6000);
+        } finally {
+            tile.classList.remove("starting");
+        }
     }
 
     // MARK: Tags
@@ -2557,6 +2628,7 @@
         $("mac-name").textContent = state.mac;
         rememberMac(state.mac);
         drawNow();
+        markPreset();
         drawWork();
         drawNowPlaying();
         // A recording that starts on the Mac takes the song view's place, as it takes the HUD's.
