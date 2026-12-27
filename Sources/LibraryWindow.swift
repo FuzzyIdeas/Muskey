@@ -62,12 +62,15 @@ final class LibraryWindow: NSWindow {
     static let titleRowMiddle: CGFloat = 19.5
     /// The space between the window's left edge and its traffic lights, which the buttons of the title row keep from
     /// the right edge.
-    private(set) static var trafficLightsLeading: CGFloat = 20
+    private(set) static var trafficLightsLeading: CGFloat = 9
+    /// Where the last of the traffic lights ends, which the tabs start after.
+    private(set) static var trafficLightsEnd: CGFloat = 69
 
     /// The traffic lights move down to the middle of the tabs. A toolbar would make the title row that tall, but it
     /// takes the clicks on the tabs under it once the window is key.
     @objc private func placeTrafficLights() {
         if let close = standardWindowButton(.closeButton), close.frame.minX > 0 { Self.trafficLightsLeading = close.frame.minX }
+        if let zoom = standardWindowButton(.zoomButton), zoom.frame.minX > 0 { Self.trafficLightsEnd = zoom.frame.maxX }
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             guard let button = standardWindowButton(kind), let row = button.superview else { continue }
             let middle = row.isFlipped ? Self.titleRowMiddle : row.bounds.height - Self.titleRowMiddle

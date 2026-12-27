@@ -23,8 +23,8 @@ enum AlbumsGlass {
     static var height: CGFloat { header + CabinetLayout.height + 1 + hints }
     /// Room at the start of the title row for the HUD's ✕.
     static let closeInset: CGFloat = 40
-    /// Room at the start of the title row of the library window for its close, minimize and zoom buttons.
-    static let trafficLightsInset: CGFloat = 80
+    /// The space between the traffic lights of the library window and its title row.
+    static let trafficLightsGap: CGFloat = 12
     /// The list of the artists in Artists, beside the riffle of the picked artist's albums, wide enough for a shelf of
     /// spines beside each name.
     static let artists: CGFloat = 290
@@ -2205,7 +2205,8 @@ struct AlbumCabinetView<Recents: View>: View {
 
     private var header: some View {
         // The tabs and the buttons at the end keep one width whichever tab shows and wherever the pointer is. The controls
-        // of the view get what is left between them, and leave out the name of the order first and then their keys.
+        // of the view get what is left between them. They leave out the name of the order first, then their keys, and last the
+        // arrow of the order.
         HStack(alignment: .center, spacing: 8) {
             tabs
             ViewThatFits(in: .horizontal) {
@@ -2216,7 +2217,7 @@ struct AlbumCabinetView<Recents: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // Level with the HUD's ✕ in the top left corner, which closes the HUD, or after the traffic lights of the window.
-        .padding(.leading, window == nil ? AlbumsGlass.closeInset : AlbumsGlass.trafficLightsInset)
+        .padding(.leading, window == nil ? AlbumsGlass.closeInset : LibraryWindow.trafficLightsEnd + AlbumsGlass.trafficLightsGap - LibraryWindow.inset)
         // In the window, the last button is as far from the right edge as the traffic lights are from the left one.
         // That is less than the window's inset, so the padding can be negative.
         .padding(.trailing, window == nil ? 12 : LibraryWindow.trafficLightsLeading - LibraryWindow.inset)
@@ -2234,7 +2235,7 @@ struct AlbumCabinetView<Recents: View>: View {
 
     /// How much of the view's controls shows in the title row, from all of it to the least.
     private enum HeaderFit: Int, CaseIterable, Comparable {
-        case full, compact, bare
+        case full, compact, keyless, bare
 
         static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
     }
@@ -2277,7 +2278,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 Rectangle()
                     .fill(palette.ink.opacity(0.16))
                     .frame(width: 1, height: 18)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 1)
             }
             HStack(spacing: 5) {
                 ForEach(window) { TitleRowButton(action: $0, palette: palette) }
@@ -2316,33 +2317,30 @@ struct AlbumCabinetView<Recents: View>: View {
         }
     }
 
-    /// Albums, Artists, Recents, Downloads, Recordings, Hidden and Presets, each after its number key, with the one that shows
-    /// filled in. They have one size, which leaves room for the controls of Albums in the library window with Hidden shown,
-    /// so they stay where they are when another tab is picked.
+    /// Albums, Artists, Recents, Downloads, Recordings, Hidden and Presets, each with its number key in a keycap after the
+    /// name, and the one that shows filled in. They have one size, which leaves room for the controls of Albums in the
+    /// library window with Hidden shown, so they stay where they are when another tab is picked.
     private var tabs: some View {
         HStack(spacing: 1) {
             ForEach(model.tabs) { view in
                 let on = model.view == view
                 Button { model.view = view } label: {
-                    HStack(spacing: 3.5) {
-                        Text(view.key)
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(palette.ink.opacity(0.5))
+                    HStack(spacing: 4) {
                         Text(view.title)
-                        // The downloads that wait, as the mockup's tab shows them.
+                        // The downloads that wait, without a shape around the number, so only the keys are in one.
                         if view == .downloads, downloads.count > 0 {
                             Text("\(downloads.count)")
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
                                 .monospacedDigit()
-                                .foregroundStyle(palette.ink.opacity(0.75))
-                                .padding(.horizontal, 5)
-                                .frame(minWidth: 16, minHeight: 15)
-                                .background(Capsule().fill(palette.ink.opacity(0.1)))
+                                .foregroundStyle(palette.ink.opacity(0.6))
                         }
+                        controlKey(view.key)
                     }
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundStyle(on ? palette.ink : palette.muted)
-                        .padding(.horizontal, 5)
+                        // The keycap is as far from the end of the tab as from its top and bottom.
+                        .padding(.leading, 6)
+                        .padding(.trailing, 4.5)
                         .frame(height: 22)
                         .background(Capsule().fill(palette.ink.opacity(on ? 0.12 : 0)))
                         .contentShape(Capsule())
@@ -2379,7 +2377,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 .accessibilityLabel(layout.title(in: model.view))
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
-            if fit < .bare { controlKey("S").padding(.horizontal, 5) }
+            if fit < .keyless { controlKey("S").padding(.horizontal, 5) }
         }
         .padding(2)
         .background(Capsule().strokeBorder(palette.ink.opacity(0.22), lineWidth: 1))
@@ -2409,11 +2407,11 @@ struct AlbumCabinetView<Recents: View>: View {
         HStack(spacing: 5) {
             Image(systemName: "arrow.up.arrow.down").font(.system(size: 9, weight: .bold))
             if fit == .full { Text(orderTitle).font(.system(size: 11, weight: .semibold, design: .rounded)) }
-            Image(systemName: "chevron.down").font(.system(size: 7, weight: .heavy)).foregroundStyle(palette.muted)
-            if fit < .bare { controlKey("O").padding(.leading, 2) }
+            if fit < .bare { Image(systemName: "chevron.down").font(.system(size: 7, weight: .heavy)).foregroundStyle(palette.muted) }
+            if fit < .keyless { controlKey("O").padding(.leading, 2) }
         }
         .foregroundStyle(palette.ink)
-        .padding(.horizontal, 9)
+        .padding(.horizontal, fit < .keyless ? 9 : 7)
         .frame(height: 20)
         .background(Capsule().strokeBorder(palette.ink.opacity(0.22), lineWidth: 1))
         .contentShape(Capsule())
