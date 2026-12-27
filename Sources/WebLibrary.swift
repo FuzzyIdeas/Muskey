@@ -205,6 +205,8 @@ actor WebLibrary {
     }
 
     private var saving = false
+    /// The files that `measure` wrote, until `retagged` is told about them.
+    private var justMeasured: Set<String> = []
 
     /// Writes the list after a while, since Analyze changes it with every song.
     private func saveSoon() {
@@ -624,6 +626,7 @@ actor WebLibrary {
                                              loudness: heard.sound.loudness, peak: heard.peak, sound: heard.sound)
             // The tag editor tells `retagged`, which reads the new tags. They are read here as well, so a song never
             // counts as unmeasured right after it was measured.
+            justMeasured.insert(path)
             if await AnalysisTags.write(values, to: url), let new = await Self.read(url), new.sound != nil {
                 if tags[path]?.hash != new.hash { keep(new, for: url) }
                 return true
@@ -819,7 +822,9 @@ actor WebLibrary {
         guard !changes.isEmpty else { return }
         if coversChange { covers.removeAll() }
         dirty = true
-        saveSoon()
+        // Analyze writes one song after the other. An edit in the tag editor is saved at once, as a quit right after it would
+        // lose the key and the tempo that it carried to the new tags.
+        if changes.filter({ justMeasured.remove($0.to.path) != nil }).count == changes.count { saveSoon() } else { save() }
     }
 
     /// The cover of an album, from the song picked for it or the first of its songs that carries one, as a JPEG of at most 1000 pixels.
