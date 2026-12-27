@@ -223,10 +223,12 @@ final class TVLibrary: CoverSupply, CoverSources {
     /// Mac doesn't answer.
     private func loadPresets(_ mac: MacInfo) async {
         do {
-            try presets.take(list: await get("/api/presets", mac: mac), of: mac.id)
+            // Once the ones of the last launch are read, which would take the place of the Mac's.
             let version = await presets.version
+            try presets.take(list: await get("/api/presets", mac: mac), of: mac.id)
             let query = version.isEmpty ? [] : [URLQueryItem(name: "version", value: version)]
-            try await presets.take(measures: await get("/api/sounds", query: query, mac: mac), of: mac.id)
+            // The measures of a large library are megabytes, so this answer gets as long as on the iPhone.
+            try await presets.take(measures: await get("/api/sounds", query: query, timeout: 60, mac: mac), of: mac.id)
         } catch let error as URLError where error.code == .badServerResponse {
             // An older Mac.
         } catch {
@@ -472,12 +474,12 @@ final class TVLibrary: CoverSupply, CoverSources {
 
     // MARK: Requests
 
-    private func get(_ path: String, query: [URLQueryItem] = [], mac: MacInfo) async throws -> Data {
-        try await send(path, query: query, body: nil, mac: mac)
+    private func get(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval? = nil, mac: MacInfo) async throws -> Data {
+        try await send(path, query: query, body: nil, timeout: timeout, mac: mac)
     }
 
     /// A request to the Mac: a GET, or a POST of `body` as JSON.
-    private func send(_ path: String, query: [URLQueryItem] = [], body: Data?, mac: MacInfo) async throws -> Data {
+    private func send(_ path: String, query: [URLQueryItem] = [], body: Data?, timeout: TimeInterval? = nil, mac: MacInfo) async throws -> Data {
         guard let route = await macs.route(for: mac, hint: nil) else {
             setAnswers(false)
             throw URLError(.cannotConnectToHost)
@@ -490,6 +492,7 @@ final class TVLibrary: CoverSupply, CoverSources {
         guard let url = components.url else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.setValue(mac.key, forHTTPHeaderField: MacReach.keyHeader)
+        if let timeout { request.timeoutInterval = timeout }
         if let body {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
