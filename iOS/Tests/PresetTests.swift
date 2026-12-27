@@ -35,6 +35,27 @@ final class PresetTests: XCTestCase {
         XCTAssertEqual(model.shownPresets.count, SongPreset.starters.count)
     }
 
+    func testSearchBySound() async throws {
+        let model = await measuredModel()
+        for i in model.library.localSongs.indices {
+            model.library.localSongs[i].bpm = Double(60 + i)
+            model.library.localSongs[i].key = i % 2 == 0 ? "Am" : "C"
+        }
+        func titles(_ query: String) -> [String] { model.find(query).compactMap { if case let .song(song) = $0.hit { song.title } else { nil } } }
+        XCTAssertEqual(Set(titles("100 bpm")), Set((37 ... 43).map { "Song \($0)" }))
+        XCTAssertEqual(titles("100 bpm").first, "Song 40", "the closest tempo comes first")
+        XCTAssertEqual(titles("Am").count, 60)
+        let drums = model.find("drums")
+        XCTAssertFalse(drums.isEmpty)
+        XCTAssertTrue(drums.allSatisfy { $0.values.first?.hasPrefix("Drums ") == true })
+        XCTAssertTrue(model.library.jump("drums").isEmpty, "Siri looks for names only")
+        // A song that plays two semitones up is in the key that its row shows.
+        let moved = model.library.localSongs[0]
+        model.player.memory.save(SongMemory(semitones: 2), for: moved)
+        XCTAssertFalse(titles("Am").contains(moved.title))
+        XCTAssertTrue(titles("Bm").contains(moved.title))
+    }
+
     func testAPresetPlaysItsQueueAndShuffleMakesANewOne() async throws {
         let model = await measuredModel()
         let preset = try XCTUnwrap(model.shownPresets.first)

@@ -218,6 +218,12 @@ html.offline #output-button.phone { color: var(--failed); background: color-mix(
 .jump-head { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; }
 .jump-row.selected { background: var(--fill-2); }
 .jump-row .pill { flex: none; height: 22px; font-size: 12px; }
+.has-values { display: flex; }
+.has-values span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.jump-values { flex: none; white-space: pre; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--ink) 80%, transparent); }
+.jump-examples { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.jump-examples button { height: 38px; padding: 0 8px; border: 0; border-radius: 19px; background: var(--fill); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; }
+.jump-examples button:active { background: var(--fill-2); }
 /* A hue for each kind of result, on its pills and on the symbol of its section. */
 #jump-list .kind-artist { --kind: 325; }
 #jump-list .kind-album { --kind: 245; }

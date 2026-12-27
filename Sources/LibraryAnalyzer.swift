@@ -437,10 +437,14 @@ final class LibraryPresets: ObservableObject {
         guard let song = songs[path] else { return nil }
         // A song of a hidden album, which the library leaves out, is still shuffled by how it sounds.
         let heard = library?.heard(path) ?? library.flatMap { library in SongSound(text: song.sound).map { library.read($0, bpm: song.bpm) } }
-        // A tempo that was read at the wrong octave counts as it was put right.
-        let scale = KeyCache.id([song.title, song.artist, song.album]).flatMap { TagEditMac.bpmScales[$0] } ?? 1
-        return SmartShuffle.Item(id: path, artist: song.artist, album: song.album, key: song.key.flatMap(AnalysisTags.parseKey), bpm: song.bpm.map { $0 * scale },
-                                 sound: heard)
+        return SmartShuffle.Item(id: path, artist: song.artist, album: song.album, key: song.key.flatMap(AnalysisTags.parseKey), bpm: tempo(path), sound: heard)
+    }
+
+    /// The tempo of a song. One that was read at the wrong octave counts as it was put right (`scales`).
+    func tempo(_ path: String, scales: [String: Double]? = nil) -> Double? {
+        guard let song = songs[path], let bpm = song.bpm else { return nil }
+        let scales = scales ?? TagEditMac.bpmScales
+        return bpm * (scales.isEmpty ? 1 : KeyCache.id([song.title, song.artist, song.album]).flatMap { scales[$0] } ?? 1)
     }
 
     func example(_ path: String) -> SongPreset.Example? {

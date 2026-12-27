@@ -200,6 +200,10 @@ struct SoundLibrary: Sendable {
         index[id].map { Double(places[SongTrait.allCases.firstIndex(of: trait)!][$0]) }
     }
 
+    /// The place of the song at a place of `index`, and how much of an instrument it has.
+    func place(_ trait: SongTrait, at i: Int) -> Double { Double(places[SongTrait.allCases.firstIndex(of: trait)!][i]) }
+    func amount(_ trait: SongTrait, at i: Int) -> Double? { SongTrait.instruments.firstIndex(of: trait).map { Double(amounts[$0][i]) } }
+
     func direction(of id: String) -> [Float]? {
         index[id].map { Array(directions[$0 * SoundHeads.size ..< ($0 + 1) * SoundHeads.size]) }
     }

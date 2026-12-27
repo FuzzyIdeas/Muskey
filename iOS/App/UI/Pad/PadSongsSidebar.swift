@@ -149,7 +149,7 @@ struct PadSongsSidebar: View {
             if !state.query.isEmpty {
                 list { SongsSearchSections(state: state) }
                     .accessibilityIdentifier("sidebar-results")
-            } else if !state.recentSearches.isEmpty {
+            } else if !state.recentSearches.isEmpty || model.sounds.ready {
                 SongsRecentSearches(state: state, sidebar: true)
             } else {
                 SongsEmptyLine("Search songs, albums and artists")

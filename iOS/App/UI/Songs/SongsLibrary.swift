@@ -23,10 +23,40 @@ enum JumpHit: Identifiable {
     }
 }
 
+/// A result of the search bar, with what the song's sound has of the query, such as "Piano 82%" or "120 BPM".
+struct SearchMatch: Identifiable {
+    let hit: JumpHit
+    var values: [String] = []
+    var id: String { hit.id }
+}
+
+extension AppModel {
+    /// Jump to with the words about the sound of the songs too, such as "piano", "slow" or "A minor". A key is the one that
+    /// the song's row shows, with the shift that the song plays with.
+    func find(_ query: String) -> [SearchMatch] {
+        library.updateJumpIndex()
+        guard let jump = library.jumpIndex else { return [] }
+        func song(_ item: Int) -> Song? { if case let .song(song) = jump.hits[item] { song } else { nil } }
+        let sounds = JumpSearch.Sounds(library: sounds.library, id: { song($0)?.id }, bpm: { [player] item in
+            // Half or double the tempo that was read, once it was put right in the tempo's menu.
+            song(item).flatMap { song in song.bpm.map { $0 * (player.memory[song]?.bpmScale ?? 1) } }
+        }, key: { [player] item in
+            guard let song = song(item), let key = song.key.flatMap(MusicKey.init) else { return nil }
+            let shift = player.song?.id == song.id ? player.semitones : player.memory[song]?.semitones ?? 0
+            let shown = key.transposed(shift)
+            return (shown.tonic, shown.minor)
+        })
+        // The row of a song has its key already.
+        let keys = Set((0 ..< 12).flatMap { [SoundQuery.name(of: ($0, false)), SoundQuery.name(of: ($0, true))] })
+        return jump.index.search(query, limits: Library.jumpLimits, sounds: sounds)
+            .map { SearchMatch(hit: jump.hits[$0.index], values: $0.values.filter { !keys.contains($0) }) }
+    }
+}
+
 extension SongsState {
     /// Return in the search bar plays the best match of Jump to, whichever section it is in.
     func playFirstResult() {
-        guard linkInQuery == nil, let hit = library.jump(query).first else { return }
+        guard linkInQuery == nil, let hit = model.find(query).first?.hit else { return }
         switch hit {
         case let .song(song): play(song, .search)
         case let .album(album): playAlbum(album)
@@ -103,10 +133,16 @@ extension Library {
     /// Jump to: the songs, albums and artists that the words of the query name, best first, ranked the way the Mac
     /// ranks them. Hidden songs are left out, as the albums and the artists leave them out.
     func jump(_ query: String) -> [JumpHit] {
+        updateJumpIndex()
+        guard let jumpIndex else { return [] }
+        return jumpIndex.index.search(query, limits: Self.jumpLimits).map { jumpIndex.hits[$0.index] }
+    }
+
+    fileprivate static let jumpLimits = JumpSearch.Limits(artists: 5, albums: 10, songs: 300, total: 320)
+
+    fileprivate func updateJumpIndex() {
         let key = JumpIndex.Key(generation: generation, recent: recentIDs.first, recents: recentIDs.count, plays: albumPlays.values.reduce(0, +))
         if jumpIndex?.key != key { jumpIndex = makeJumpIndex(key) }
-        guard let jumpIndex else { return [] }
-        return jumpIndex.index.search(query, limits: JumpSearch.Limits(artists: 5, albums: 10, songs: 300, total: 320)).map { jumpIndex.hits[$0.index] }
     }
 
     private func makeJumpIndex(_ key: JumpIndex.Key) -> JumpIndex {

@@ -140,7 +140,7 @@ private struct SongsFaceContent: View {
                     PadSongsLayout(state: state)
                 } else if state.linkMode, state.linkInQuery == nil {
                     SongsLinkPrompt(state: state)
-                } else if state.searching, state.query.isEmpty, !state.recentSearches.isEmpty {
+                } else if state.searching, state.query.isEmpty, !state.recentSearches.isEmpty || model.sounds.ready {
                     SongsRecentSearches(state: state)
                 } else if riffle, state.query.isEmpty {
                     let (shelf, albums, hidden) = state.shelvedAlbums()
@@ -500,7 +500,7 @@ struct SongsSearchSections: View {
             SongsLinkSections(url: link, state: state)
         }
         // Jump to: songs, albums and artists, ranked as the Mac ranks them.
-        let results = link == nil ? model.library.jump(state.query) : []
+        let results = link == nil ? model.find(state.query) : []
         if results.isEmpty {
             if link == nil {
                 Section {
@@ -510,7 +510,7 @@ struct SongsSearchSections: View {
             }
         } else {
             ForEach(JumpSearch.Kind.sections, id: \.self) { kind in
-                let hits = results.filter { $0.kind == kind }
+                let hits = results.filter { $0.hit.kind == kind }
                 if !hits.isEmpty {
                     Section {
                         ForEach(hits) { row($0) }
@@ -522,11 +522,15 @@ struct SongsSearchSections: View {
         }
     }
 
-    @ViewBuilder private func row(_ hit: JumpHit) -> some View {
+    @ViewBuilder private func row(_ match: SearchMatch) -> some View {
+        let hit = match.hit
         switch hit {
         case let .song(song):
-            SongsRow(song: song, context: .search, subtitle: song.untagged == true ? song.album : "\(song.artist) · \(song.album)", state: state,
-                     testID: "search")
+            // What matched by sound takes the album's place.
+            let values = match.values.isEmpty ? nil : match.values.prefix(2).joined(separator: " · ")
+            SongsRow(song: song, context: .search,
+                     subtitle: song.untagged == true ? song.album : values == nil ? "\(song.artist) · \(song.album)" : song.artist,
+                     values: values, state: state, testID: "search")
                 .songsSwipes(song, state: state)
                 .listRowBackground(Theme.card)
         case let .album(album):

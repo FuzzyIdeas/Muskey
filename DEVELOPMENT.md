@@ -112,6 +112,16 @@ A cover has the grooves of a record on a colour (`PresetCover`), both drawn from
 
 On the Mac, the Presets tab of the library (`PresetGrid`) shows the presets as the covers that `PresetCover` draws, and a click on one plays a new queue. `PresetSheet` makes and edits a preset in a sheet over the library, in the same kind of panel as `TagSheet`. Its instruments are the circles of the HUD, with the same click, Option-click and scroll, and the iPhone's preset screen has the circles of its player (`InstrumentSlide`). In a list, `CircleTouch` leaves a quick swipe that starts on a circle to the list, which scrolls. They show what the examples have in common until somebody sets one. A song without measures waits there until it is measured alone, and its measures stay on this Mac when another Mac writes the tags of the synced folder. `LibraryPresets` leaves the songs of the hidden albums out of the songs that presets pick from, but they can still be examples.
 
+### Search
+
+Jump to on the Mac and in the web remote, and Search on the iPhone and iPad, rank names with `JumpSearch`. The words about the sound of a song are read by `SoundQuery`: instruments ("piano", "no vocals", "only guitar"), how a song feels ("energetic", "not danceable", "slow"), a tempo ("120 bpm", "under 90 bpm", "100-110 bpm") and a key ("A minor", "F#m", "8A"). Every term has to fit, and the other words have to be in the names of the song, so "june harlow piano" lists the songs of June Harlow with a piano.
+
+- The amounts, the places and the tempo are the ones that the presets use, read at the time of the search. Songs without measures are only found by their names.
+- Songs that have the words in their names come first, then the ones that sound like that, the best fit first. Names with only a part of a word or a typo come last. A query that says nothing about the sound finds the same as before.
+- Letters that start many names are read with care. A key without "minor" or "key" needs its capital letter, such as "Am", and then its songs come before the names.
+- On the iPhone, a song is in the key that its row shows, with the shift that it plays with.
+- Siri looks for names only.
+
 ### Hotkey
 
 The hotkey is registered with Carbon's `RegisterEventHotKey`, which works without the Accessibility permission.

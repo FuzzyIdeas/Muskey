@@ -193,62 +193,19 @@ struct SongsRecentRow: View {
     }
 }
 
-/// The search bar open with no text: the searches that played a song, newest first. A tap searches again.
+/// The search bar open with no text: searches by sound once songs were measured, and the searches that played a song,
+/// newest first. A tap searches again.
 struct SongsRecentSearches: View {
     let state: SongsState
     /// The Search tab of the iPad's sidebar: on the sidebar's glass, without the room for the glass controls under it.
     var sidebar = false
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    SectionLabel(text: "Recent searches")
-                    Spacer()
-                    Button("Clear") {
-                        Haptics.tap()
-                        withAnimation(.snappy(duration: 0.25)) { state.clearSearches() }
-                    }
-                    .themeFont(13, .semibold)
-                    .foregroundStyle(Theme.honeyText)
-                    .accessibilityLabel("Clear recent searches")
-                    .accessibilityIdentifier("recent-searches-clear")
-                }
-                .padding(.horizontal, 4)
-                VStack(spacing: 0) {
-                    ForEach(state.recentSearches, id: \.self) { text in
-                        Button { state.query = text } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "clock.arrow.circlepath")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(Theme.muted.opacity(0.6))
-                                Text(text)
-                                    .themeFont(16)
-                                    .foregroundStyle(Theme.ink)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Image(systemName: "arrow.up.left")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Theme.muted.opacity(0.5))
-                            }
-                            .frame(minHeight: 46)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button("Remove from recent searches", systemImage: "trash", role: .destructive) {
-                                withAnimation(.snappy(duration: 0.25)) { state.forgetSearch(text) }
-                            }
-                        }
-                        .accessibilityIdentifier("recent-search")
-                        if text != state.recentSearches.last {
-                            Rectangle().fill(Theme.separator).frame(height: 1).padding(.leading, 26)
-                        }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 2)
-                .background(Theme.fill.opacity(0.5), in: .rect(cornerRadius: 18))
+            VStack(alignment: .leading, spacing: 22) {
+                if model.sounds.ready { examples }
+                if !state.recentSearches.isEmpty { recents }
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
@@ -260,5 +217,73 @@ struct SongsRecentSearches: View {
         .background(sidebar ? .clear : Theme.background)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("recent-searches")
+    }
+
+    private var examples: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(text: "Sound, tempo and key")
+                .padding(.horizontal, 4)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(SoundQuery.examples, id: \.self) { example in
+                    SongsCapsuleButton(title: example, height: 38, fill: true) {
+                        Haptics.tap()
+                        state.query = example
+                    }
+                    .accessibilityIdentifier("search-example.\(example)")
+                }
+            }
+        }
+    }
+
+    private var recents: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                SectionLabel(text: "Recent searches")
+                Spacer()
+                Button("Clear") {
+                    Haptics.tap()
+                    withAnimation(.snappy(duration: 0.25)) { state.clearSearches() }
+                }
+                .themeFont(13, .semibold)
+                .foregroundStyle(Theme.honeyText)
+                .accessibilityLabel("Clear recent searches")
+                .accessibilityIdentifier("recent-searches-clear")
+            }
+            .padding(.horizontal, 4)
+            VStack(spacing: 0) {
+                ForEach(state.recentSearches, id: \.self) { text in
+                    Button { state.query = text } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Theme.muted.opacity(0.6))
+                            Text(text)
+                                .themeFont(16)
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "arrow.up.left")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Theme.muted.opacity(0.5))
+                        }
+                        .frame(minHeight: 46)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Remove from recent searches", systemImage: "trash", role: .destructive) {
+                            withAnimation(.snappy(duration: 0.25)) { state.forgetSearch(text) }
+                        }
+                    }
+                    .accessibilityIdentifier("recent-search")
+                    if text != state.recentSearches.last {
+                        Rectangle().fill(Theme.separator).frame(height: 1).padding(.leading, 26)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 2)
+            .background(Theme.fill.opacity(0.5), in: .rect(cornerRadius: 18))
+        }
     }
 }

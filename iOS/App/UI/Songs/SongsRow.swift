@@ -40,6 +40,8 @@ struct SongsRow: View {
     /// artists. The column is as wide as that length, so the keys of every row start on the same line.
     var widestLength: String?
     var subtitle: String?
+    /// What a search found in the song's sound, after the subtitle, which gives it the room that it needs.
+    var values: String?
     /// A pill in place of the key, like the Mac's name on the song that the Mac plays from another app.
     var pill: String?
     let state: SongsState
@@ -135,6 +137,19 @@ struct SongsRow: View {
                 if let failure = state.rowFailures[song.id]?.pill {
                     Pill(text: failure.text, tint: Theme.redTint, textColor: Theme.redText)
                         .accessibilityIdentifier("row-failure")
+                } else if let values {
+                    HStack(spacing: 0) {
+                        if let subtitle, !subtitle.isEmpty {
+                            Text(subtitle + " · ").foregroundStyle(Theme.muted.opacity(0.8))
+                        }
+                        Text(values)
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.ink.opacity(0.8))
+                            .fixedSize()
+                    }
+                    .font(Theme.font(14))
+                    .lineLimit(1)
+                    .opacity(dim)
                 } else if let subtitle, !subtitle.isEmpty {
                     Marquee(active: isCurrent) {
                         Text(subtitle)

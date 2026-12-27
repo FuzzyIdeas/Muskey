@@ -13,6 +13,8 @@ import Foundation
         let cover: String?
         /// The result has links to other sites, which a folder without tags hasn't.
         let openIn: Bool
+        /// What the song's sound has of the search: "Piano 82%", "120 BPM".
+        let values: String?
     }
 
     struct Answer: Encodable {
@@ -25,6 +27,8 @@ import Foundation
         let pending: Int
         /// The music folders in Settings > Library.
         let folders: Int
+        /// Searches by sound to show while the search is empty, once songs were measured.
+        var examples: [String]? = nil
     }
 
     struct Pick: Decodable {
@@ -55,23 +59,28 @@ import Foundation
         guard folders > 0 else { return Answer(results: [], recent: false, best: nil, pending: 0, folders: 0) }
         let (library, ids) = await library()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let found = trimmed.isEmpty ? library.index.recent(limit: 12) : library.index.search(trimmed, limits: JumpSearch.Limits(songs: 30, total: 40))
+        let found = trimmed.isEmpty ? library.index.recent(limit: 12) : library.index.search(trimmed, limits: JumpSearch.Limits(songs: 40, total: 50), sounds: library.sounds())
         let ranked = found.compactMap { result -> Result? in
             let row = JumpRow.of(result, in: library)
             let target = library.targets[result.index]
             let id: String
+            var subtitle = row.subtitle
             switch target {
-            case let .song(song, _):
+            case let .song(song, a):
                 guard let songID = ids[song.url.path] else { return nil }
                 id = songID
+                // What matched by sound takes the album's place on a phone's narrow row.
+                if !row.values.isEmpty, !library.albums[a].untagged { subtitle = library.albums[a].artist }
             case let .album(a): id = library.albums[a].id
             case let .artist(artist, _, _): id = artist
             }
-            return Result(kind: result.kind, id: id, title: row.title, subtitle: row.subtitle,
-                          cover: library.coverAlbum(target).map { coverAddress($0, ids: ids) }, openIn: !OpenIn.target(target, in: library).isEmpty)
+            return Result(kind: result.kind, id: id, title: row.title, subtitle: subtitle,
+                          cover: library.coverAlbum(target).map { coverAddress($0, ids: ids) }, openIn: !OpenIn.target(target, in: library).isEmpty,
+                          values: row.values.isEmpty ? nil : row.values)
         }
         let (results, best) = trimmed.isEmpty ? (ranked, nil) : JumpSearch.sections(ranked, kind: \.kind)
-        return Answer(results: results, recent: trimmed.isEmpty, best: best, pending: library.pending, folders: folders)
+        return Answer(results: results, recent: trimmed.isEmpty, best: best, pending: library.pending, folders: folders,
+                      examples: trimmed.isEmpty && LibraryPresets.shared.library != nil ? SoundQuery.examples : nil)
     }
 
     /// The files that a pick plays, nil for one that is no longer in the library.

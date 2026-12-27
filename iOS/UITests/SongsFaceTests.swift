@@ -631,6 +631,24 @@ final class SongsSleeveFlowTests: SongsFaceTestCase {
         XCTAssertEqual(shown, shown.sorted(), "artists, albums and then songs")
     }
 
+    /// The empty search has searches by sound, and the songs that they find say what fits.
+    func testSearchBySound() {
+        launch("library", ["--mock-presets"])
+        openSearch()
+        let example = app.buttons["search-example.Piano"]
+        XCTAssertTrue(example.appears(within: 5))
+        shot("search-examples")
+        example.tap()
+        let found = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'search.' AND label CONTAINS 'Piano '")).firstMatch
+        XCTAssertTrue(found.appears(within: 3), "a song with a piano says how much of it")
+        shot("search-sound")
+        app.buttons["search-clear"].tap()
+        XCTAssertTrue(example.appears(within: 3))
+        app.textFields["search"].typeText("under 100 bpm")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'search.' AND label CONTAINS ' BPM'")).firstMatch.appears(within: 3))
+        shot("search-tempo")
+    }
+
     func testPlayFromQueue() {
         launch("library")
         reveal(app.buttons["queue.Wireless"]).tap()

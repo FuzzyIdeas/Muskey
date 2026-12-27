@@ -184,7 +184,7 @@ struct PresetDraft: Equatable {
     private func search() {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let library, !text.isEmpty else { return found = [] }
-        found = library.index.search(text, limits: JumpSearch.Limits(artists: 0, albums: 0, songs: 60, total: 60)).compactMap { song(library.targets[$0.index]) }
+        found = library.index.search(text, limits: JumpSearch.Limits(artists: 0, albums: 0, songs: 60, total: 60), sounds: library.sounds(presets)).compactMap { song(library.targets[$0.index]) }
     }
 
     /// What the songs have in common and the songs that sound the closest change with every song added or removed.

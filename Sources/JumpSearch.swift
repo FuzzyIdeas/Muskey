@@ -10,6 +10,9 @@ import Foundation
 /// whole without it, and a query that names the version too puts that version first. Ties go to what was played more
 /// often, then more recently.
 ///
+/// Words about the sound, such as "piano", "slow" or "120 bpm", also find the songs that sound like that (`SoundQuery`).
+/// They come after the songs that have the words in their names.
+///
 /// The names are folded and split into words once, in `Index`, and the words are kept once each, so a query checks
 /// every distinct word of the library once and then adds up the matches of each item.
 enum JumpSearch {
@@ -95,6 +98,8 @@ enum JumpSearch {
         let index: Int
         let kind: Kind
         let score: Int
+        /// What the song's sound has of the query, such as "Piano 82%", for its row.
+        var values: [String] = []
     }
 
     /// How many results of each kind a search gives at most, so the songs of an artist don't push the artist and the
@@ -444,19 +449,49 @@ enum JumpSearch {
         // MARK: Search
 
         /// The items that every word of the query matches, best first, at most `limits` of each kind. An empty query
-        /// finds nothing.
-        func search(_ query: String, limits: Limits = Limits()) -> [Result] {
+        /// finds nothing. With `sounds`, the words about the sound find songs too.
+        func search(_ query: String, limits: Limits = Limits(), sounds: Sounds? = nil) -> [Result] {
+            let names = named(query)
+            let heard = sounds.flatMap { sounds in SoundQuery(query).map { ($0, self.heard($0, sounds: sounds)) } }
+            guard let (asked, songs) = heard, !songs.isEmpty else { return ranked(names.map(\.result), limits: limits) }
+            let values = Dictionary(uniqueKeysWithValues: songs.map { ($0.index, $0.values) })
+            func told(_ results: [Result]) -> [Result] {
+                sorted(results).map { Result(index: $0.index, kind: $0.kind, score: $0.score, values: values[$0.index] ?? []) }
+            }
+            // The names that have the words as they were typed come first. The songs with only a part of a word or a typo come
+            // last. Artists and albums like that are left out, because they are listed above the songs.
+            let whole = told(names.filter { asked.doubtful || $0.whole }.map(\.result))
+            let rest = told(names.map(\.result).filter { $0.kind == .song })
+            var taken: Set<Int> = []
+            // The letters of a key start a word of nearly every name, so a key lists its songs first and no parts of words.
+            let order = asked.keyOnly ? songs + whole : whole + songs + rest
+            return limited(order.filter { taken.insert($0.index).inserted }, limits: limits)
+        }
+
+        /// The items that every word of the query matches, and whether each word is typed as it is in the names, or is the
+        /// start of a word there.
+        private func named(_ query: String) -> [(result: Result, whole: Bool)] {
             let words = JumpSearch.queryWords(query)
             guard !words.isEmpty else { return [] }
             let tiers = words.map { tiers(for: $0.chars) }
             let initials = words.map { initialMatches(for: $0.chars) }
-            var found: [Result] = []
-            for item in items.indices {
-                if let score = score(item, words: words, tiers: tiers, initials: initials) {
-                    found.append(Result(index: item, kind: items[item].kind, score: score))
-                }
+            return items.indices.compactMap { item in
+                score(item, words: words, tiers: tiers, initials: initials).map { (Result(index: item, kind: items[item].kind, score: $0.points), $0.whole) }
             }
-            return ranked(found, limits: limits)
+        }
+
+        /// The songs that sound as asked and have the other words in their names, the best fit first.
+        private func heard(_ asked: SoundQuery, sounds: Sounds) -> [Result] {
+            var songs = items.indices.filter { items[$0].kind == .song }
+            if !asked.names.isEmpty {
+                // A typo only counts when no name has the words as they were typed.
+                let names = named(asked.names), typed = names.contains(where: \.whole)
+                songs = names.filter { $0.result.kind == .song && ($0.whole || !typed) }.map(\.result.index)
+            }
+            // Fits in steps of 1%, so songs that fit as well are listed by their plays.
+            return sorted(songs.compactMap { item in
+                asked.match(sounds.song(item)).map { Result(index: item, kind: .song, score: Int(($0.fit * 100).rounded()), values: $0.values) }
+            })
         }
 
         /// The songs that were played, the most recent first, for a query that is still empty.
@@ -465,8 +500,10 @@ enum JumpSearch {
             return played.sorted { items[$0].played! > items[$1].played! }.prefix(limit).map { Result(index: $0, kind: .song, score: 0) }
         }
 
-        private func ranked(_ found: [Result], limits: Limits) -> [Result] {
-            let sorted = found.sorted { a, b in
+        private func ranked(_ found: [Result], limits: Limits) -> [Result] { limited(sorted(found), limits: limits) }
+
+        private func sorted(_ found: [Result]) -> [Result] {
+            found.sorted { a, b in
                 if a.score != b.score { return a.score > b.score }
                 let x = items[a.index], y = items[b.index]
                 if x.plays != y.plays { return x.plays > y.plays }
@@ -475,6 +512,9 @@ enum JumpSearch {
                 if x.title.count != y.title.count { return x.title.count < y.title.count }
                 return a.index < b.index
             }
+        }
+
+        private func limited(_ sorted: [Result], limits: Limits) -> [Result] {
             var taken: [Kind: Int] = [:]
             var result: [Result] = []
             for found in sorted {
@@ -486,8 +526,9 @@ enum JumpSearch {
             return result
         }
 
-        /// The points of an item for the query, or nil when a word that the query needs matches none of its names.
-        private func score(_ item: Int, words query: [(chars: [UInt32], optional: Bool)], tiers: [[UInt8]], initials: [[Bool]]) -> Int? {
+        /// The points of an item for the query, or nil when a word that the query needs matches none of its names, and whether
+        /// the names have every word as it was typed: whole, or its first letters.
+        private func score(_ item: Int, words query: [(chars: [UInt32], optional: Bool)], tiers: [[UInt8]], initials: [[Bool]]) -> (points: Int, whole: Bool)? {
             let names = fields[item]
             let range = Int(wordStarts[item]) ..< Int(wordStarts[item + 1])
             var total = 0
@@ -496,6 +537,7 @@ enum JumpSearch {
             // A typo or a word inside another word finds the item, but never earns the bonuses for a whole title, or a
             // typo of a title would beat the songs of an artist whose name was typed in full ("cole" for J. Cole).
             var strong = true
+            var whole = true
             var required = 0
             for (q, word) in query.enumerated() {
                 var best = 0, bestField = -1
@@ -539,6 +581,9 @@ enum JumpSearch {
                     required += 1
                     if bestField != 0 { primaryOnly = false }
                     if bestTier.rawValue < Tier.initials.rawValue { strong = false }
+                    // The last of several words can still be half typed.
+                    let started = typed >= 3 || q > 0 && q == query.count - 1
+                    if bestTier != .exact, bestTier != .prefix || !started { whole = false }
                 }
             }
             // Every word in the title or the name itself: the item is what was typed, not something by it or on it.
@@ -546,13 +591,13 @@ enum JumpSearch {
             // The whole title or name was typed, versions left out, and its version too or it has none.
             if strong, let primary = names.first {
                 let base = primary.base
-                let whole = base == 0 ? covered[0] != 0 : covered[0] & base == base
-                if whole {
+                let complete = base == 0 ? covered[0] != 0 : covered[0] & base == base
+                if complete {
                     total += 40
                     if primary.version == 0 || covered[0] & primary.version == primary.version { total += 15 }
                 }
             }
-            return total
+            return (total, whole)
         }
     }
 }

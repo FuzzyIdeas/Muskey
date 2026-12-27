@@ -42,7 +42,7 @@ import SwiftUI
         album.songs.enumerated().map { n, song in
             let sound = sounds[a * 10 + n]
             return WebLibrary.Measured(path: song.url.path, hash: nil, title: song.title, artist: album.artist, album: album.title, duration: 200,
-                                       sound: sound.sound.text, bpm: sound.bpm)
+                                       sound: sound.sound.text, bpm: sound.bpm, key: ["Am", "C", "F#m", "Eb"][n % 4])
         }
     }
 
@@ -102,6 +102,14 @@ import SwiftUI
             let searchable = JumpLibrary.build(albums: albums, pending: 0, plays: [:], played: Dictionary(uniqueKeysWithValues: albums.prefix(9).enumerated().map {
                 ($1.songs[$0].url.path, Date(timeIntervalSince1970: Double($0)))
             }))
+            for (name, query) in [("empty", ""), ("instrument", "slow piano"), ("tempo", "90-120 bpm"), ("key", "Am")] {
+                let jump = JumpModel()
+                jump.sounds = { $0.sounds(presets) }
+                jump.setCovers(Dictionary(uniqueKeysWithValues: albums.enumerated().map { ($1.id, CoverPlates.plate($0 % 3)) }))
+                jump.set(searchable, status: .ready)
+                jump.query = query
+                write(JumpView(model: jump), "search-sound-\(name)", scheme, size: JumpPanel.size)
+            }
             func editor(_ draft: PresetDraft, adding: [String] = [], query: String = "") -> PresetSheetModel {
                 let model = PresetSheetModel(draft, adding: adding, presets: presets, cabinet: hud.library)
                 // The editor reads the plays of the Mac's songs first, which made-up songs don't have.

@@ -148,7 +148,61 @@ enum JumpSelfTest {
         report(index.search("qqqq zzzz").isEmpty, "no match")
         report(index.recent().first.map { index.items[$0.index].title } == "Live Wire", "recent songs, newest first")
 
+        sound(index, report: report)
         speed(report: report)
+    }
+
+    /// The words of a search about the sound of the songs, and where the songs that they find go.
+    private static func sound(_ index: JumpSearch.Index, report: (Bool, String) -> Void) {
+        typealias Instrument = SoundQuery.Instrument
+        let guitar = Instrument("Guitar", [.acousticGuitar, .electricGuitar])
+        let cases: [(String, [SoundQuery.Term], String)] = [
+            ("piano", [.has(Instrument(.piano))], ""), ("no vocals", [.without(Instrument(.vocals))], ""), ("-vocals", [.without(Instrument(.vocals))], ""),
+            ("instrumental", [.without(Instrument(.vocals))], ""), ("only piano", [.only(Instrument(.piano))], ""), ("solo guitar", [.only(guitar)], ""),
+            ("acoustic guitar", [.has(Instrument(.acousticGuitar))], ""), ("acoustic", [.high(.acoustic)], ""), ("acoustic g", [.has(Instrument(.acousticGuitar))], ""),
+            ("energetic", [.high(.energy)], ""), ("low energy", [.low(.energy)], ""), ("not danceable", [.low(.danceability)], ""), ("high energy", [.high(.energy)], ""),
+            ("slow piano, no vocals", [.low(.tempo), .has(Instrument(.piano)), .without(Instrument(.vocals))], ""),
+            ("songs with a lot of drums", [.has(Instrument(.drums))], ""), ("sad songs", [.low(.happiness)], ""), ("voca", [.has(Instrument(.vocals))], ""),
+            ("120 bpm", [.tempo(116.5 ... 123.5)], ""), ("120bpm", [.tempo(116.5 ... 123.5)], ""), ("100-110 bpm", [.tempo(99.5 ... 110.5)], ""),
+            ("under 90 bpm", [.tempo(1 ... 90)], ""), ("<90bpm", [.tempo(1 ... 90)], ""), ("tempo 120", [.tempo(116.5 ... 123.5)], ""),
+            ("A minor", [.key(tonic: 9, minor: true)], ""), ("Am", [.key(tonic: 9, minor: true)], ""), ("f#m", [.key(tonic: 6, minor: true)], ""), ("F♯m", [.key(tonic: 6, minor: true)], ""),
+            ("b flat major", [.key(tonic: 10, minor: false)], ""), ("Bb", [.key(tonic: 10, minor: nil)], ""), ("8a", [.key(tonic: 9, minor: true)], ""), ("8B", [.key(tonic: 0, minor: false)], ""),
+            ("key of c", [.key(tonic: 0, minor: nil)], ""), ("June Harlow piano", [.has(Instrument(.piano))], "June Harlow"), ("harlow songs in A minor", [.key(tonic: 9, minor: true)], "harlow"),
+        ]
+        for (query, terms, names) in cases {
+            let read = SoundQuery(query)
+            report(read?.terms == terms && read?.names == names, "sound: \"\(query)\" is read as \(terms.count == 1 ? "one term" : "\(terms.count) terms")\(names.isEmpty ? "" : " and the name \(names)")")
+        }
+        for query in ["paper moon", "a", "e", "bb", "I am", "C# tuning", "no woman", "just the two", "120", "key", "The Em"] {
+            report(SoundQuery(query).map { !$0.names.isEmpty && query == "The Em" } ?? true, "sound: \"\(query)\" is only a name")
+        }
+        report(SoundQuery("am")?.doubtful == true && SoundQuery("Am")?.doubtful == false, "sound: \"am\" could be a name, and \"Am\" is a key")
+
+        func song(_ amounts: [SongTrait: Double], places: [SongTrait: Double] = [:], bpm: Double? = nil, key: (tonic: Int, minor: Bool)? = nil) -> SoundQuery.Song {
+            SoundQuery.Song(bpm: bpm, key: key, amount: { SongTrait.instruments.contains($0) ? amounts[$0] ?? 0 : nil }, place: { places[$0] ?? 0.5 })
+        }
+        func values(_ query: String, _ song: SoundQuery.Song) -> [String]? { SoundQuery(query)?.match(song)?.values }
+        let ballad = song([.piano: 0.82, .vocals: 0.04], places: [.tempo: 0.1, .energy: 0.05], bpm: 62.3, key: (9, true))
+        let rock = song([.electricGuitar: 0.5, .acousticGuitar: 0.14, .drums: 0.9, .vocals: 0.7], places: [.tempo: 0.8, .energy: 0.91], bpm: 121, key: (6, true))
+        report(values("piano", ballad) == ["Piano 82%"] && values("piano", rock) == nil, "sound: the row says how much piano a song has")
+        report(values("guitar", rock) == ["Guitar 64%"], "sound: both guitars count as the guitar")
+        report(values("slow piano no vocals", ballad) == ["62 BPM", "Piano 82%", "Vocals 4%"], "sound: every term has its value")
+        report(values("only piano", ballad) == ["Piano 82%"] && values("only guitar", rock) == nil, "sound: only an instrument leaves out songs with others")
+        report(values("energetic", rock) == ["Energy 91%"] && values("calm", ballad) == ["Energy 5%"] && values("energetic", ballad) == nil, "sound: energy, high and low")
+        report(values("120 bpm", rock) == ["121 BPM"] && values("120 bpm", ballad) == nil && values("under 90 bpm", ballad) == ["62 BPM"], "sound: tempo")
+        report(values("F#m", rock) == ["F♯m"] && values("key of a", ballad) == ["Am"] && values("A major", ballad) == nil, "sound: key")
+        let bare = SoundQuery.Song(bpm: nil, key: nil, amount: { _ in nil }, place: { _ in nil })
+        report(["piano", "no vocals", "calm", "slow", "120 bpm", "Am"].allSatisfy { values($0, bare) == nil }, "sound: a song without measures fits nothing")
+
+        // Every song of the invented library is in A minor at 120 BPM, except for the ones of Tomas Reed.
+        let sounds = JumpSearch.Sounds(library: nil, id: { _ in nil }, bpm: { index.items[$0].artist == "Tomas Reed" ? 80 : 120 },
+                                       key: { index.items[$0].artist == "Tomas Reed" ? (2, false) : (9, true) })
+        func titles(_ query: String) -> [String] { index.search(query, sounds: sounds).map { index.items[$0.index].title } }
+        report(Set(titles("80 bpm")) == ["The Long Road", "Long Roads Home", "Velvet Hour - 2019 Remaster"], "sound: \"80 bpm\" finds the songs with that tempo")
+        report(titles("harlow 120 bpm").count == 3, "sound: a name and a tempo: \(titles("harlow 120 bpm").joined(separator: ", "))")
+        report(titles("reed 120 bpm").isEmpty, "sound: a name and a tempo that don't go together find nothing")
+        report(index.search("live", sounds: sounds) == index.search("live") && index.search("piano", sounds: sounds) == index.search("piano"),
+               "sound: names are found as before, also when no song was measured")
     }
 
     /// A large invented library: songs of made-up words, a tenth of them played.

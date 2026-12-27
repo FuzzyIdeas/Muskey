@@ -8940,6 +8940,8 @@
         if (asked !== jumpAsked) return;
         jumpResults = answer.results;
         jumpSelected = query && jumpResults.length ? answer.best ?? 0 : -1;
+        const examples = answer.examples ? [jumpExamples(answer.examples)] : [];
+        if (!jumpResults.length && examples.length) return $("jump-list").replaceChildren(...examples);
         if (!jumpResults.length) {
             const empty = document.createElement("div");
             empty.className = "empty";
@@ -8969,9 +8971,32 @@
             }
             card.append(jumpRow(result, index));
         });
-        $("jump-list").replaceChildren(...sections);
+        $("jump-list").replaceChildren(...examples, ...sections);
         if (jumpSelected > 0) $("jump-list").querySelectorAll(".jump-row")[jumpSelected].scrollIntoView({ block: "nearest" });
         else $("jump-list").closest(".settings-sheet").scrollTop = 0;
+    }
+
+    /** Searches by the sound of the songs, which fill the field when they are tapped. */
+    function jumpExamples(examples) {
+        const section = document.createElement("section");
+        section.className = "section";
+        const head = document.createElement("div");
+        head.className = "label";
+        head.textContent = "Sound, tempo and key";
+        const buttons = document.createElement("div");
+        buttons.className = "jump-examples";
+        buttons.append(...examples.map((example) => {
+            const button = document.createElement("button");
+            button.textContent = example;
+            button.onclick = () => {
+                $("jump-field").value = example;
+                loadJump();
+                $("jump-field").focus();
+            };
+            return button;
+        }));
+        section.append(head, buttons);
+        return section;
     }
 
     function jumpRow(result, index) {
@@ -8988,6 +9013,16 @@
         const subtitle = document.createElement("div");
         subtitle.className = "song-artist";
         subtitle.textContent = result.subtitle;
+        if (result.values) {
+            // What the song's sound has of the search keeps its width, and the artist is cut before it.
+            const names = document.createElement("span");
+            names.textContent = result.subtitle;
+            const values = document.createElement("span");
+            values.className = "jump-values";
+            values.textContent = ` · ${result.values}`;
+            subtitle.classList.add("has-values");
+            subtitle.replaceChildren(names, values);
+        }
         texts.append(title, subtitle);
         row.append(art, texts);
         if (result.openIn) row.append(openInButton({ kind: result.kind, id: result.id }));

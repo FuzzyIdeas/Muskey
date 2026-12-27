@@ -434,7 +434,8 @@ private struct PresetSongPicker: View {
     @Environment(AppModel.self) private var model
 
     private var songs: [Song] {
-        let found = query.trimmingCharacters(in: .whitespaces).isEmpty ? model.library.recents : model.library.search(query)
+        let found = query.trimmingCharacters(in: .whitespaces).isEmpty ? model.library.recents
+            : model.find(query).compactMap { if case let .song(song) = $0.hit { song } else { nil } }
         var seen = Set<String>()
         return found.filter { !$0.isStream && seen.insert($0.id).inserted }.prefix(200).map { $0 }
     }
@@ -480,9 +481,12 @@ struct AnalyzeLibraryRow: View {
     var body: some View {
         let running = model.analyzingLibrary
         let mac = model.macAnalysis
-        // The Mac counts its own library, which holds the songs that sync with it.
-        let done = mac?.running == true ? mac?.done ?? 0 : model.sounds.measured
-        let total = mac?.running == true ? mac?.total ?? 0 : model.sounds.total
+        // The Mac counts its own library, which holds the songs that sync with it, and has more to measure in them when it can
+        // separate their instruments.
+        let more = model.sounds.measured >= model.sounds.total && mac.map { $0.installed && $0.done < $0.total } == true
+        let counts = mac.flatMap { $0.running || more ? $0 : nil }
+        let done = counts?.done ?? model.sounds.measured
+        let total = counts?.total ?? model.sounds.total
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Analyze library")

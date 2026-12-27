@@ -80,6 +80,15 @@ struct JumpLibrary: Sendable {
         }
     }
 
+    /// How the songs sound, for the words of a search about it, such as "piano" or "120 bpm".
+    @MainActor func sounds(_ presets: LibraryPresets? = nil) -> JumpSearch.Sounds {
+        let presets = presets ?? .shared, songs = presets.songs, scales = TagEditMac.bpmScales
+        func path(_ item: Int) -> String? { if case let .song(song, _) = targets[item] { song.url.path } else { nil } }
+        return JumpSearch.Sounds(library: presets.library, id: path, bpm: { path($0).flatMap { presets.tempo($0, scales: scales) } }, key: { item in
+            path(item).flatMap { songs[$0]?.key }.flatMap(AnalysisTags.parseKey)
+        })
+    }
+
     /// The album whose cover a result shows: an artist shows the cover of their first album.
     func coverAlbum(_ target: Target) -> MacAlbum? {
         switch target {
@@ -98,6 +107,8 @@ struct JumpRow: Identifiable, Equatable {
     let subtitle: String
     /// The album whose cover the row shows, by its id.
     let cover: String?
+    /// What the song's sound has of the search: "Piano 82%", "120 BPM".
+    var values = ""
 
     static func of(_ result: JumpSearch.Result, in library: JumpLibrary) -> JumpRow {
         let target = library.targets[result.index]
@@ -115,7 +126,7 @@ struct JumpRow: Identifiable, Equatable {
             subtitle = "\(list.count == 1 ? "1 album" : "\(list.count) albums") · \(songs == 1 ? "1 song" : "\(spaced(songs)) songs")"
         }
         return JumpRow(id: result.index, kind: result.kind, title: library.index.items[result.index].title, subtitle: subtitle,
-                       cover: library.coverAlbum(target)?.id)
+                       cover: library.coverAlbum(target)?.id, values: result.values.prefix(3).joined(separator: " · "))
     }
 
     /// Counts of five digits and more get a narrow space between the thousands.
@@ -159,6 +170,10 @@ struct JumpRow: Identifiable, Equatable {
     @Published private(set) var covers: [String: NSImage] = [:]
 
     private(set) var library: JumpLibrary?
+    /// How the songs of the library sound. A preview has sounds of its own.
+    var sounds: (JumpLibrary) -> JumpSearch.Sounds = { $0.sounds() }
+    /// Searches by sound to click while the search bar is empty, once songs were measured.
+    var examples: [String] { showsRecent && library.map { sounds($0).library != nil } == true ? SoundQuery.examples : [] }
     private var requested: Set<String> = []
     /// Where the pointer was when a row was last highlighted by it. Rows that move under a pointer that stays still
     /// don't take the highlight.
@@ -210,7 +225,7 @@ struct JumpRow: Identifiable, Equatable {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let selected = selection.flatMap { rows.indices.contains($0) ? rows[$0].id : nil }
         showsRecent = trimmed.isEmpty
-        let (results, best) = showsRecent ? (library.index.recent(limit: 8), nil) : JumpSearch.sections(library.index.search(trimmed), kind: \.kind)
+        let (results, best) = showsRecent ? (library.index.recent(limit: 8), nil) : JumpSearch.sections(library.index.search(trimmed, sounds: sounds(library)), kind: \.kind)
         rows = results.map { JumpRow.of($0, in: library) }
         if keepSelection, let selected, let at = rows.firstIndex(where: { $0.id == selected }) {
             selection = at
@@ -501,7 +516,9 @@ struct JumpView: View {
     }
 
     @ViewBuilder private var list: some View {
-        if model.rows.isEmpty {
+        if model.rows.isEmpty, !model.examples.isEmpty {
+            examples.padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else if model.rows.isEmpty {
             Text(emptyText)
                 .font(.system(size: 13, weight: .medium, design: .rounded))
                 .foregroundStyle(palette.muted)
@@ -509,7 +526,7 @@ struct JumpView: View {
         } else {
             if renderingPreview {
                 // ImageRenderer draws nothing inside a scroll view.
-                rowsStack.frame(maxHeight: .infinity, alignment: .top).clipped()
+                Color.clear.overlay(alignment: .top) { rowsStack }.clipped()
             } else {
                 ScrollViewReader { reader in
                     ScrollView(.vertical, showsIndicators: false) { rowsStack }
@@ -523,6 +540,7 @@ struct JumpView: View {
 
     private var rowsStack: some View {
         VStack(alignment: .leading, spacing: 2) {
+            if !model.examples.isEmpty { examples.padding(.bottom, 6) }
             if model.showsRecent { sectionTitle("Recent") }
             ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
                 // The title belongs to the first row of its section, so scrolling to that row shows both.
@@ -551,6 +569,24 @@ struct JumpView: View {
             }
         }
         .padding(8)
+    }
+
+    /// Searches by sound, which fill the search bar when they are clicked.
+    private var examples: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            sectionTitle("Sound, tempo and key")
+            HStack(spacing: 6) {
+                ForEach(model.examples, id: \.self) { example in
+                    Button(example) {
+                        model.query = example
+                        model.focus += 1
+                    }
+                    .buttonStyle(PillButtonStyle(palette: palette))
+                    .focusable(false)
+                }
+            }
+            .padding(.horizontal, 10)
+        }
     }
 
     /// The title above the rows of a kind, with the kind's symbol in the colour of its pill.
@@ -613,6 +649,14 @@ struct JumpView: View {
             Spacer(minLength: 8)
             if pointer, !subjects(row).isEmpty {
                 OpenInButton(palette: palette) { subjects(row) }
+            }
+            if !row.values.isEmpty {
+                Text(row.values)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.ink.opacity(0.75))
+                    .lineLimit(1)
+                    .fixedSize()
             }
             Text(row.pill)
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
