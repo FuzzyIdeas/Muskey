@@ -1026,6 +1026,9 @@ final class SongsState {
         if case let .song(id) = control { rowFailures[id] = nil } else { controlFailures[control] = nil }
     }
 
+    /// The preset that the preset screen shows.
+    var presetDraft: PresetDraft?
+
     // MARK: Pills
 
     func show(_ new: SongsToast) {

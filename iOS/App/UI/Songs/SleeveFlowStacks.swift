@@ -19,7 +19,8 @@ struct SleeveFlowStacks: UIViewRepresentable {
     let expandedID: String?
     let waitingID: String?
     let flippedID: String?
-    let boxImage: UIImage?
+    /// The Recordings box and the presets, which stand before the first album.
+    let openers: [SleeveFlowOpener]
     /// Where the sleeves blur, if anywhere.
     let focus: SleeveFlowFocus.Kind?
     let artwork: ArtworkStore
@@ -151,8 +152,12 @@ final class SleeveFlowStackView: UIView {
             }
         }
 
-        if let box = config.boxImage, first <= -1, abs(-1 - pos) >= config.near {
-            place("box", d: -1 - pos, album: nil) { (box.cgImage, "box") }
+        let openers = config.openers
+        if first < 0, !openers.isEmpty {
+            for i in max(first, -openers.count) ... -1 where abs(Double(i) - pos) >= config.near && Double(i) <= pos + reach.after {
+                let opener = openers[openers.count + i]
+                place(opener.key, d: Double(i) - pos, album: nil) { (opener.image?.cgImage, opener.key) }
+            }
         }
         if lo <= hi {
             for i in lo ... hi where abs(Double(i) - pos) >= config.near {
@@ -424,7 +429,7 @@ final class SleeveFlowSleeveLayer: CALayer {
         sheen.contents = nil
     }
 
-    /// The sleeve shows another album, or the Recordings box.
+    /// The sleeve shows another album, or the Recordings box or a preset.
     func reset(cover image: CGImage?, coverKey: String?, box: Bool, look: SleeveFlowLook) {
         self.coverKey = coverKey
         self.box = box

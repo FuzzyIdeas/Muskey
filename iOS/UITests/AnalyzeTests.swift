@@ -9,7 +9,7 @@ final class TrackListAnalyzeTests: PlayerFaceTestCase {
     private func waitForSomeKeys(timeout: TimeInterval = 6) {
         waitFor(timeout: timeout) {
             let value = self.element("analyze-progress").value as? String ?? ""
-            return value == "1 of 4 keys" || value == "2 of 4 keys"
+            return value == "1 of 4 songs" || value == "2 of 4 songs"
         }
     }
 
@@ -59,7 +59,7 @@ final class TrackListAnalyzeTests: PlayerFaceTestCase {
         element("analyze").tap()
         let progress = element("analyze-progress")
         XCTAssertTrue(progress.appears(within: 2))
-        XCTAssertNotEqual(progress.value as? String, "0 of 4 keys")
+        XCTAssertNotEqual(progress.value as? String, "0 of 4 songs")
         waitFor(timeout: 8) { !self.element("analyze-progress").exists }
         XCTAssertFalse(element("analyze").exists)
     }
@@ -85,7 +85,7 @@ final class TrackListAnalyzeTests: PlayerFaceTestCase {
     }
 }
 
-/// Analyze Keys in the More menu of an open album of the songs face: Mac songs get their keys from the Mac, and the
+/// Analyze songs in the More menu of an open album of the songs face: Mac songs get their keys from the Mac, and the
 /// songs of a Mac that doesn't answer are left alone. While it runs, "3 of 12" shows in the album's heading.
 final class SongsAnalyzeTests: SongsFaceTestCase {
     /// The More menu of the open album, opened.
@@ -105,7 +105,7 @@ final class SongsAnalyzeTests: SongsFaceTestCase {
         openAlbum("Field Notes")
         XCTAssertFalse(app.buttons["analyze"].exists, "Analyze is in the More menu, not in the heading")
         openMore()
-        let analyze = app.buttons["Analyze Keys"]
+        let analyze = app.buttons["Analyze songs"]
         XCTAssertTrue(analyze.exists)
         XCTAssertLessThan(app.buttons["Edit Album"].frame.minY, analyze.frame.minY, "Edit Album comes first")
         shot("analyze-album-menu")
@@ -116,7 +116,7 @@ final class SongsAnalyzeTests: SongsFaceTestCase {
         XCTAssertTrue(progress.disappears(within: 8))
         XCTAssertFalse(app.descendants(matching: .any)["key-waiting"].exists)
         openMore()
-        XCTAssertFalse(app.buttons["Analyze Keys"].exists, "every song has its key")
+        XCTAssertFalse(app.buttons["Analyze songs"].exists, "every song has its key")
         shot("analyze-album-done")
     }
 
@@ -125,12 +125,12 @@ final class SongsAnalyzeTests: SongsFaceTestCase {
         openAlbum("Field Notes")
         XCTAssertTrue(reveal(app.buttons["album-queue"]).exists)
         openMore()
-        XCTAssertFalse(app.buttons["Analyze Keys"].exists)
+        XCTAssertFalse(app.buttons["Analyze songs"].exists)
         closeMenu()
         // The iPhone's own album can still be analysed.
         app.collectionViews.firstMatch.swipeDown(velocity: .fast)
         openAlbum("Low Tide")
         openMore()
-        XCTAssertTrue(app.buttons["Analyze Keys"].exists)
+        XCTAssertTrue(app.buttons["Analyze songs"].exists)
     }
 }

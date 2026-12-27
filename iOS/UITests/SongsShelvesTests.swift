@@ -187,7 +187,7 @@ final class SongsShelvesTests: SongsFaceTestCase {
     }
     #endif
 
-    /// Full Album fits beside Queue and More in the heading of an album whose songs have no keys, since Analyze Keys
+    /// Full Album fits beside Queue and More in the heading of an album whose songs have no keys, since Analyze songs
     /// waits in the More menu under Edit Album, and the artist's name keeps the width that it has in the heading of
     /// Singles.
     func testFullAlbumBesideAnalyze() {
@@ -217,7 +217,7 @@ final class SongsShelvesTests: SongsFaceTestCase {
         app.buttons["album-more"].tap()
         let edit = app.buttons["Edit Album"]
         XCTAssertTrue(edit.appears(within: 3))
-        let analyze = app.buttons["Analyze Keys"]
+        let analyze = app.buttons["Analyze songs"]
         XCTAssertTrue(analyze.exists)
         XCTAssertLessThan(edit.frame.minY, analyze.frame.minY)
         XCTAssertLessThan(analyze.frame.minY, app.buttons["Hide Album"].frame.minY)

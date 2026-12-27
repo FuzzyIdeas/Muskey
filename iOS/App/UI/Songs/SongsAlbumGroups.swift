@@ -9,21 +9,30 @@ struct SongsAlbumGroup: Identifiable {
     var albums: [Album]
     /// The albums of the top shelf.
     var shelf = false
-    /// The Recordings box, at the start of the top shelf.
+    /// The Recordings box, at the start of the presets, or of the top shelf without any.
     var box: RecordingsBox?
+    /// The presets, the newest first, as the vinyl cabinet stands them from the top shelf on.
+    var presets: [SongPreset] = []
     /// The hidden albums of the bottom shelf.
     var hidden = false
 
-    var id: String { shelf ? "top-shelf" : hidden ? "hidden-shelf" : title }
+    var id: String { shelf ? "top-shelf" : hidden ? "hidden-shelf" : presets.isEmpty ? title : "presets" }
 
     static let shelfTitle = "Top shelf"
     static let hiddenTitle = "Hidden"
+    static let presetsTitle = "Presets"
+    static let recordingsAndPresetsTitle = "Recordings and presets"
 
-    /// The sections of the grid: the top shelf, with the Recordings box first while there are recordings and the
-    /// shelf's albums after it, newest first, then the other albums under letters in A–Z or under one heading in the
+    /// The sections of the grid: the presets, with the Recordings box first while there are recordings, then the top shelf's
+    /// albums, newest first, then the other albums under letters in A–Z or under one heading in the
     /// other orders, and the hidden albums last. `shelf` comes oldest first, as the vinyl cabinet stands it.
-    static func sections(shelf: [Album], albums: [Album], hidden: [Album], box: RecordingsBox?, alphabetical: Bool) -> [SongsAlbumGroup] {
-        let top = shelf.isEmpty && box == nil ? [] : [SongsAlbumGroup(title: shelfTitle, albums: shelf.reversed(), shelf: true, box: box)]
+    /// Without presets the box starts the top shelf.
+    static func sections(shelf: [Album], albums: [Album], hidden: [Album], box: RecordingsBox?, presets: [SongPreset] = [],
+                         alphabetical: Bool) -> [SongsAlbumGroup] {
+        let first = presets.isEmpty ? [] : [SongsAlbumGroup(title: box == nil ? presetsTitle : recordingsAndPresetsTitle, albums: [], box: box,
+                                                            presets: presets.reversed())]
+        let box = presets.isEmpty ? box : nil
+        let top = first + (shelf.isEmpty && box == nil ? [] : [SongsAlbumGroup(title: shelfTitle, albums: shelf.reversed(), shelf: true, box: box)])
         let bottom = hidden.isEmpty ? [] : [SongsAlbumGroup(title: hiddenTitle, albums: hidden, hidden: true)]
         return top + (alphabetical ? groups(albums) : drawn(albums)) + bottom
     }
@@ -70,6 +79,13 @@ struct SongsAlbumGroup: Identifiable {
 
     /// The rows of the section. The Recordings box takes the first place of the first row.
     func rows(of columns: Int) -> [SongsSleeveRowItems] {
+        if !presets.isEmpty {
+            let first = min(max(columns - (box == nil ? 0 : 1), 0), presets.count)
+            return [SongsSleeveRowItems(albums: [], box: box, presets: Array(presets[..<first]))]
+                + stride(from: first, to: presets.count, by: columns).map {
+                    SongsSleeveRowItems(albums: [], presets: Array(presets[$0 ..< min($0 + columns, presets.count)]))
+                }
+        }
         guard let box else {
             return stride(from: 0, to: albums.count, by: columns).map { SongsSleeveRowItems(albums: Array(albums[$0 ..< min($0 + columns, albums.count)])) }
         }
@@ -79,11 +95,12 @@ struct SongsAlbumGroup: Identifiable {
     }
 }
 
-/// The albums of one row of the grid, after the Recordings box on the first row of the top shelf.
+/// The albums or the presets of one row of the grid, after the Recordings box on the first row.
 struct SongsSleeveRowItems: Identifiable {
     var albums: [Album]
     var box: RecordingsBox?
-    var id: String { box != nil ? "recordings-box" : albums.first?.id ?? "" }
+    var presets: [SongPreset] = []
+    var id: String { box != nil ? "recordings-box" : albums.first?.id ?? presets.first?.id ?? "" }
 
     /// The id that the list scrolls to, for the row whose first album has this id.
     static func scrollID(_ id: String) -> String { "sleeve-row." + id }

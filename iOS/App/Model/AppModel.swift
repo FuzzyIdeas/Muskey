@@ -75,6 +75,10 @@ final class AppSettings {
     var copiedLinks: Bool { didSet { save("copiedLinks", copiedLinks) } }
     /// Analyze writes the key, the tempo and ReplayGain into the tags of the iPhone's own files that lack them.
     var saveAnalysisTags: Bool { didSet { save("saveAnalysisTags", saveAnalysisTags) } }
+    /// Songs that come to the library are measured without asking, on a device whose library no Mac measures.
+    var analyzeNewSongs: Bool { didSet { save("analyzeNewSongs", analyzeNewSongs) } }
+    /// The download of the song analysis model was declined, so Analyze in a list of songs doesn't ask again.
+    var soundModelDeclined: Bool { didSet { save("soundModelDeclined", soundModelDeclined) } }
     /// A finger that rubs from side to side on the record or the albums plays a random album or playlist.
     var scratchToShuffle: Bool { didSet { save("scratchToShuffle", scratchToShuffle) } }
     /// Songs play at the same loudness: down to a common level, or up to it as far as their peaks allow.
@@ -133,6 +137,8 @@ final class AppSettings {
         dashboardLiveActivity = defaults.object(forKey: "dashboardLiveActivity") as? Bool ?? true
         copiedLinks = defaults.object(forKey: "copiedLinks") as? Bool ?? false
         saveAnalysisTags = defaults.object(forKey: "saveAnalysisTags") as? Bool ?? true
+        analyzeNewSongs = defaults.object(forKey: "analyzeNewSongs") as? Bool ?? true
+        soundModelDeclined = defaults.bool(forKey: "soundModelDeclined")
         scratchToShuffle = defaults.object(forKey: "scratchToShuffle") as? Bool ?? true
         loudnessNormalization = defaults.object(forKey: "loudnessNormalization") as? Bool ?? true
         songFade = defaults.object(forKey: "songFade") as? Bool ?? true
@@ -266,6 +272,10 @@ final class Library {
     @ObservationIgnored var shelfMarked: (@MainActor () -> Void)?
     /// Songs whose tags were written somewhere else, as a sync or a Mac's listing brings them (`retags`).
     @ObservationIgnored var retagged: (@MainActor ([(old: Song, new: Song)]) -> Void)?
+    /// The Muskey folder was listed, for the measures in the files' tags.
+    @ObservationIgnored var folderScanned: (@MainActor () -> Void)?
+    /// The lists were made again.
+    @ObservationIgnored var regrouped: (@MainActor () -> Void)?
     /// Albums whose covers are picked from another song now, by id.
     @ObservationIgnored var coversPicked: (@MainActor (Set<String>) -> Void)?
     /// The Synced folder in the listing of each Mac that this device syncs with, by the Mac's id.
@@ -369,6 +379,7 @@ final class Library {
         }
         // The genres of new artists, for the Smart order's albums like the music played lately.
         guard !transient else { return }
+        regrouped?()
         let names = artists.flatMap(\.albums).filter { !$0.untagged }.map(\.artist)
         Task { @MainActor in
             // Artists that came with a picture give their Singles and Live songs without cover art a cover.
@@ -606,6 +617,7 @@ final class Library {
         if scanned != previous { Task.detached(priority: .utility) { Self.saveIndex(scanned) } }
         libraryLog.info("Library: \(self.localSongs.count) songs in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(read) files read")
         DownloadSender.shared.sendSoon()
+        folderScanned?()
     }
 
     /// The songs that are the same audio at the same place with another content hash: a Mac or another device wrote
@@ -635,41 +647,39 @@ final class Library {
         var size: Int64
         var modified: Double
         var song: Song
+        /// How the song sounds, as Analyze keeps it in the file's tags. It stays out of `song`, since it is long.
+        var sound: String?
     }
 
-    /// The fourth index. The first one was written before the track and disc numbers of M4A files were read, so every
+    /// The measure in the tags of the iPhone's file at `path`, inside the Muskey folder.
+    func fileSound(_ path: String) -> String? { index?[path]?.sound }
+
+    /// The fifth index. The first one was written before the track and disc numbers of M4A files were read, so every
     /// song in it has track 0 and its albums are in the order of their titles. The second one was written before the
-    /// links that songs were downloaded from were read, and the third one before the album artist was read.
-    private nonisolated static var indexURL: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-index-4.json")
+    /// links that songs were downloaded from were read, the third one before the album artist was read, and the fourth
+    /// one before how the songs sound was read.
+    private nonisolated static var indexURL: URL { cache("library-index-5.json") }
+    /// The older ones, the newest first.
+    private nonisolated static var olderIndexURLs: [URL] {
+        ["library-index-4.json", "library-index-3.json", "library-index-2.json", "library-index.json"].map(cache)
     }
 
-    private nonisolated static var thirdIndexURL: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-index-3.json")
-    }
-
-    private nonisolated static var secondIndexURL: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-index-2.json")
-    }
-
-    private nonisolated static var firstIndexURL: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library-index.json")
+    private nonisolated static func cache(_ name: String) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(name)
     }
 
     private nonisolated static func loadIndex() -> [String: ScannedFile] {
         let decode = { (url: URL) in (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: ScannedFile].self, from: $0) } }
         if let index = decode(indexURL) { return index }
         // The songs of an older index show at once, and with no date that matches, every file is read again.
-        guard var index = decode(thirdIndexURL) ?? decode(secondIndexURL) ?? decode(firstIndexURL) else { return [:] }
+        guard var index = olderIndexURLs.lazy.compactMap(decode).first else { return [:] }
         for rel in index.keys { index[rel]?.modified = -1 }
         return index
     }
 
     private nonisolated static func saveIndex(_ index: [String: ScannedFile]) {
         try? JSONEncoder().encode(index).write(to: indexURL, options: .atomic)
-        try? FileManager.default.removeItem(at: thirdIndexURL)
-        try? FileManager.default.removeItem(at: secondIndexURL)
-        try? FileManager.default.removeItem(at: firstIndexURL)
+        for url in olderIndexURLs { try? FileManager.default.removeItem(at: url) }
     }
 
     /// The songs in the order of their paths, so the list doesn't change order between scans.
@@ -709,8 +719,8 @@ final class Library {
             func add() {
                 guard let item = next.next() else { return }
                 group.addTask {
-                    let song = await readTags(item.file, id: "local:" + item.rel, source: .local(path: item.rel))
-                    return (item.rel, ScannedFile(size: item.size, modified: item.modified, song: song))
+                    let (song, sound) = await readFile(item.file, id: "local:" + item.rel, source: .local(path: item.rel))
+                    return (item.rel, ScannedFile(size: item.size, modified: item.modified, song: song, sound: sound))
                 }
             }
             for _ in 0 ..< 4 { add() }
@@ -724,6 +734,10 @@ final class Library {
     }
 
     nonisolated static func readTags(_ file: URL, id: String, source: SongSource) async -> Song {
+        await readFile(file, id: id, source: source).song
+    }
+
+    private nonisolated static func readFile(_ file: URL, id: String, source: SongSource) async -> (song: Song, sound: String?) {
         let asset = AVURLAsset(url: file)
         var title = file.deletingPathExtension().lastPathComponent
         var artist = "", album = ""
@@ -788,7 +802,7 @@ final class Library {
         let duration = (try? await asset.load(.duration)).map(CMTimeGetSeconds) ?? 0
         let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0 ?? 0) } ?? 0
         let folderName = file.deletingLastPathComponent().lastPathComponent
-        return Song(id: id, source: source, title: title,
+        let song = Song(id: id, source: source, title: title,
                     artist: artist.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : artist,
                     album: album.isEmpty ? (folderName == "Documents" ? "iPhone" : folderName) : album,
                     trackNumber: track, discNumber: disc, duration: duration.isFinite ? duration : 0, size: size,
@@ -797,6 +811,7 @@ final class Library {
                     albumCover: covers.album ? true : nil, shelfCover: covers.shelf ? true : nil, albumPicture: covers.picture, session: session,
                     albumArtist: artist.isEmpty ? nil : albumArtist, lyricsTiming: timing)
             .with(analysis)
+        return (song, analysis.sound?.text)
     }
 }
 
@@ -807,6 +822,10 @@ final class Player {
     private(set) var context: PlaybackContext = .single
     /// The order of a shuffled album, artist or folder (`SmartShuffle`), by song id, or nil when it plays in order.
     private(set) var shuffleOrder: [String]?
+    /// The songs of the preset that plays, by id, in the order that they play.
+    private(set) var presetSongs: [String] = []
+    /// The queue that the next `begin` of a preset takes.
+    private var pendingPreset: [String]?
     /// The order that the next `begin` takes, from `shuffle`.
     private var pendingShuffle: [String]?
     /// Save order writes the shuffled order into the album's songs, or the last write of it failed.
@@ -959,6 +978,8 @@ final class Player {
             shuffleOrder = nil
         }
         if shuffleOrder == nil { orderSave = .idle }
+        if case .preset = context, let songs = pendingPreset { presetSongs = songs }
+        pendingPreset = nil
         self.song = song
         self.context = context
         if !demo {
@@ -1463,6 +1484,11 @@ final class Player {
 
     // MARK: Order
 
+    /// The queue of a preset, right before its first song plays.
+    func nextPreset(_ songs: [Song]) { pendingPreset = songs.map(\.id) }
+
+    private func shuffleItem(_ song: Song) -> SmartShuffle.Item { model?.shuffleItem(song) ?? song.shuffleItem }
+
     /// Songs of the list that the current song was started from, in the shuffled order while it is shuffled. Songs that
     /// came to the list after the shuffle play after the shuffled ones.
     var contextSongs: [Song] {
@@ -1478,7 +1504,7 @@ final class Player {
     func shuffle(_ songs: [Song], context: PlaybackContext) async {
         if song != nil, context == shuffleTarget, reshuffle() { return }
         let playable = songs.filter(canPlay)
-        let order = SmartShuffle.order(playable.map(\.shuffleItem), recent: library.recentIDs)
+        let order = SmartShuffle.order(playable.map(shuffleItem), recent: library.recentIDs)
         guard let first = order.first.flatMap({ id in playable.first { $0.id == id } }) else { return }
         pendingShuffle = order
         await play(first, context: context)
@@ -1493,7 +1519,7 @@ final class Player {
     var shuffleTarget: PlaybackContext? {
         guard let song else { return nil }
         switch context {
-        case .album, .artist, .folder, .queue: return context
+        case .album, .artist, .folder, .queue, .preset: return context
         case .recents: return nil
         case .search, .single: return library.album(of: song).map { .album(id: $0.id) }
         }
@@ -1515,15 +1541,24 @@ final class Player {
         if target == .queue {
             let ids = library.queueIDs
             let rest = ids.filter { $0 != song.id }
-            let items = rest.compactMap { library.song(id: $0) }.map(\.shuffleItem)
+            let items = rest.compactMap { library.song(id: $0) }.map(shuffleItem)
             let order = SmartShuffle.order(items, recent: library.recentIDs)
             library.queueIDs = (ids.contains(song.id) ? [song.id] : []) + order + rest.filter { !order.contains($0) }
             updateUpcoming(now: true)
             return true
         }
+        // A preset makes a new queue, which starts after the song that plays.
+        if case let .preset(id) = target {
+            guard let model, let preset = model.presets[id] else { return false }
+            let queue = model.newQueue(of: preset).map(\.id).filter { $0 != song.id }
+            guard !queue.isEmpty else { return false }
+            presetSongs = [song.id] + queue
+            updateUpcoming(now: true)
+            return true
+        }
         var songs = songs(of: target).filter { $0.id == song.id || canPlay($0) }
         if !songs.contains(where: { $0.id == song.id }) { songs.insert(song, at: 0) }
-        shuffleOrder = SmartShuffle.order(songs.map(\.shuffleItem), first: song.id, recent: library.recentIDs)
+        shuffleOrder = SmartShuffle.order(songs.map(shuffleItem), first: song.id, recent: library.recentIDs)
         // The song plays on as a song of the list, so Next and Previous follow the new order.
         context = target
         orderSave = .idle
@@ -1592,6 +1627,7 @@ final class Player {
         case .recents: library.recents
         // Sorted by file name, as the songs face lists a folder, so the next song is the next row.
         case let .folder(id): library.visibleSongs.filter { folderID(of: $0) == id }.sorted { Library.pathOrder($0, $1) }
+        case .preset: presetSongs.compactMap { library.song(id: $0) }
         case .queue: library.queue
         case .search, .single: song.map { [$0] } ?? []
         }
@@ -1914,6 +1950,17 @@ final class AppModel {
     @ObservationIgnored var shelvesAgain = false
     /// Analyze in the lists of songs (KeyQueue.swift).
     let keys = KeyQueue()
+    /// How the songs sound, and the presets that pick songs by it (AppModel+Presets.swift).
+    let sounds: SongSounds
+    let presets: PresetStore
+    /// The preset in front in the vinyl cabinet, which a scratch on the songs face plays.
+    @ObservationIgnored var frontPreset: String?
+    /// How far the Mac got with measuring its library, while Settings shows it.
+    var macAnalysis: MacWire.Analyze?
+    @ObservationIgnored var macAnalysisTask: Task<Void, Never>?
+    /// Analyze library waits for the song analysis model.
+    var analysisModelComing = false
+    @ObservationIgnored var autoAnalysis: Task<Void, Never>?
     /// Songs whose key the listen that runs when they play reads now.
     @ObservationIgnored var analysing: Set<String> = []
     /// Songs whose loudness is measured now, or was measured this launch.
@@ -1992,8 +2039,10 @@ final class AppModel {
     init(engine: AudioEngine, mac: MacService?, lyrics: LyricsService?, analyzer: SongAnalyzer?,
          models: ModelStore? = nil, recorder: MicRecorder? = nil, studio: RecordingStudio? = nil, notes: NotesTranscriber? = nil,
          settings: AppSettings? = nil, memory: SongMemoryStore? = nil, voice: MyVoice? = nil, links: PhoneLinkService? = nil,
-         library given: Library? = nil) {
+         library given: Library? = nil, sounds: SongSounds? = nil, presets: PresetStore? = nil) {
         self.settings = settings ?? AppSettings()
+        self.sounds = sounds ?? SongSounds()
+        self.presets = presets ?? PresetStore()
         self.voice = voice ?? MyVoice()
         library = given ?? Library()
         library.hidden = HiddenSet(self.settings.hidden)
@@ -2034,13 +2083,28 @@ final class AppModel {
         self.voice.model = self
         keys.model = self
         keys.readFile = { [weak self] song, url in
-            let facts = await analyzer?.facts(url) ?? SongFacts()
+            // How the song sounds is measured with its key, once the model is here.
+            let listens = SongListener.installed && self?.wantsSound(self?.library.song(id: song.id) ?? song) == true
+            var facts = song.key == nil || !listens ? await analyzer?.facts(url) ?? SongFacts() : SongFacts()
+            if listens, !Task.isCancelled { await self?.listen(to: song, file: url, facts: &facts) }
+            guard !Task.isCancelled else { return (nil, nil) }
             await self?.analysed(song, file: url, facts: facts)
             return (facts.key, facts.bpm)
         }
-        keys.askMac = { [weak mac] song in
+        keys.askMac = { [weak self, weak mac] song in
             guard let mac else { throw MacLink.Failure.noMac }
-            return try await mac.key(of: song)
+            let facts = try await mac.key(of: song)
+            if let sound = facts.sound { self?.sounds.keep(sound, for: song) }
+            return (facts.key, facts.bpm)
+        }
+        keys.wantsSound = { [weak self] song in self?.wantsSound(song) == true }
+        keys.measuresOnMac = { [weak self] song in self?.measuresOnMac(song) == true }
+        self.sounds.model = self
+        self.presets.changedHere = { [weak self] in self?.sharePresets() }
+        library.regrouped = { [weak self] in self?.sounds.refreshSoon() }
+        library.folderScanned = { [weak self] in
+            self?.sounds.refreshSoon()
+            self?.analyzeNewSongs()
         }
         // Chained, so the songs face, which listens to the same Mac, still hears about changes.
         if let mac {
@@ -2361,11 +2425,36 @@ extension AppModel {
             SongAnalysisStore.shared.storeLoudness(loudness, peak: peak, for: library.song(id: song.id) ?? song)
             fillLoudness(song.id, loudness: loudness, peak: peak)
         }
-        guard settings.saveAnalysisTags, song.isLocal else { return }
+        // One device writes how the songs of a synced library sound, the Mac, or a sync would find two versions of the file.
+        let writes = settings.saveAnalysisTags && song.isLocal, writesSound = writes && mac?.syncMac == nil
+        if let sound = facts.sound, !writesSound { sounds.keep(sound, for: library.song(id: song.id) ?? song) }
+        guard writes, facts.key != nil || facts.bpm != nil || facts.loudness != nil || facts.sound != nil else { return }
         let values = AnalysisTags.Values(key: facts.key.flatMap(MusicKey.init).map { AnalysisTags.keyText(($0.tonic, $0.minor)) },
-                                         bpm: facts.bpm, loudness: facts.loudness, peak: facts.peak)
+                                         bpm: facts.bpm, loudness: facts.loudness, peak: facts.peak, sound: writesSound ? facts.sound.flatMap(SongSound.init(text:)) : nil)
         // After the key is kept by the song's current id, which the edit carries to the song read again.
-        Task { @MainActor in _ = await AnalysisTags.write(values, to: file) }
+        Task { @MainActor in
+            let written = await AnalysisTags.write(values, to: file)
+            // A file that takes no tags, such as a WAV: the measure stays here.
+            if !written, writesSound, let sound = facts.sound { sounds.keep(sound, for: library.song(id: song.id) ?? song) }
+        }
+    }
+
+    /// Measures how the song in `file` sounds, for Analyze.
+    private func listen(to song: Song, file: URL, facts: inout SongFacts) async {
+        let task = Task.detached(priority: .utility) { try SongListener.listen(to: file) }
+        do {
+            let found = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            facts.sound = found.sound.text
+            if facts.loudness == nil {
+                facts.loudness = found.sound.loudness
+                facts.peak = found.peak
+            }
+        } catch SongListener.Failure.tooShort, SongListener.Failure.silent, SongListener.Failure.unreadable {
+            sounds.keep("", for: library.song(id: song.id) ?? song)
+        } catch {
+            // iOS gives an app in the background neither the classifier nor the GPU. The next Analyze measures the song.
+            libraryLog.info("Analyze: a song wasn't measured (\(String(describing: error), privacy: .public))")
+        }
     }
 
     /// Measures the loudness of songs on the iPhone whose files have none, once, one after the other in the

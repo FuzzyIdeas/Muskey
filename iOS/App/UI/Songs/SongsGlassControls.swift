@@ -135,16 +135,19 @@ struct SongsFloatingControls: View {
                     .padding(.trailing, -record)
                     .frame(maxWidth: columns ? .infinity : nil, alignment: .leading)
             }
-            // Add a Link goes before Search, or above it when the row wouldn't fit beside the record, as on a small
-            // iPhone while a song plays.
+            // Add a Link and New preset go before Search, or above it when the row wouldn't fit beside the record, as on
+            // an iPhone while a song plays.
             let others = (open ? 2 : 0) + (model.studio != nil ? 1 : 0) + (pinned ? 0 : 1) + (columns ? 1 : 0)
             let beside = model.player.song != nil && !columns ? SongsMiniPlayer.outer + Self.spacing : 0
-            let row = CGFloat(others + 1) * Self.size + CGFloat(others) * Self.spacing
+            let row = CGFloat(others + 2) * Self.size + CGFloat(others + 1) * Self.spacing
             let edges = columns ? 2 * PadSongsLayout.margin : 32
             let fits = width == 0 || edges + beside + row + (inRow && albumControls ? Self.albumControlsWidth : 0) <= width
             if open, !fits {
-                linkButton
-                    .alignmentGuide(.trailing) { $0[.trailing] + CGFloat(others - 1) * (Self.size + Self.spacing) }
+                HStack(spacing: Self.spacing) {
+                    linkButton
+                    presetButton
+                }
+                .alignmentGuide(.trailing) { $0[.trailing] + CGFloat(others - 2) * (Self.size + Self.spacing) }
             }
             HStack(spacing: Self.spacing) {
                 if inRow {
@@ -164,7 +167,10 @@ struct SongsFloatingControls: View {
                         .frame(maxWidth: 560)
                 }
                 if open {
-                    if fits { linkButton }
+                    if fits {
+                        linkButton
+                        presetButton
+                    }
                     searchButton
                     settingsButton
                 }
@@ -201,6 +207,21 @@ struct SongsFloatingControls: View {
         .glassEffectID("link", in: glass)
         .accessibilityLabel("Add a Link")
         .accessibilityIdentifier("songs-add-link")
+    }
+
+    /// New preset, which opens on its screen.
+    private var presetButton: some View {
+        Button {
+            setOpen(false)
+            state.newPreset()
+        } label: {
+            glyph("dial.medium")
+        }
+        .buttonStyle(.plain)
+        .faceGlass(.regular.interactive(), in: .circle)
+        .glassEffectID("preset", in: glass)
+        .accessibilityLabel("New preset")
+        .accessibilityIdentifier("songs-new-preset")
     }
 
     private func setOpen(_ open: Bool) {

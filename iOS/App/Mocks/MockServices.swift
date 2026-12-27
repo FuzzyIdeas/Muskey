@@ -5,6 +5,24 @@ import os
 /// every setting without making sound, so the UI and CarPlay behave as with a real song.
 @MainActor
 enum MockServices {
+    /// A measure made up from a song's title, the same at every launch: one of five kinds of music, from quiet piano to loud
+    /// electronic music.
+    static func sound(of song: Song) -> SongSound? {
+        let hash = StudioRecording.stableHash(song.title + song.artist), kind = Double(hash % 5) / 4
+        func near(_ value: Double, _ spread: Double, _ shift: UInt64) -> Double { value + (Double((hash >> shift) % 100) / 100 - 0.5) * spread }
+        let features = (0 ..< SongSound.size).map { i in Float(sin(Double(i) * (0.7 + kind)) + near(0, 0.6, UInt64(i % 50))) }
+        return SongSound(features: features, confidences: ["piano": kind < 0.3 ? 0.6 : 0.01, "electric_guitar": (0.4 ... 0.6).contains(kind) ? 0.7 : 0.01,
+                                                           "singing": hash % 3 == 0 ? 0.02 : 0.6, "drum_kit": kind * 0.7, "synthesizer": kind > 0.7 ? 0.6 : 0.01],
+                         danceability: near(0.9 + kind * 0.7, 0.3, 8), onsets: near(1 + kind * 4, 1, 16), brightness: near(900 + kind * 2400, 300, 24),
+                         loudness: near(-20 + kind * 13, 2, 32), range: near(6, 4, 40))
+    }
+
+    private static func measure(_ model: AppModel, leavingSome: Bool) {
+        for (i, song) in model.library.allSongs.enumerated() where !leavingSome || i % 5 != 0 {
+            if let sound = sound(of: song) { model.sounds.keep(sound.text, for: song) }
+        }
+    }
+
     static func model(scenario: String?) -> AppModel {
         let defaults = UserDefaults(suiteName: "mock")!
         defaults.removePersistentDomain(forName: "mock")
@@ -14,10 +32,15 @@ enum MockServices {
         // Nor with songs deleted from Voice range detection, so a test that deletes one can't leave it out for the next.
         let voiceFile = FileManager.default.temporaryDirectory.appendingPathComponent("mock-voice.json")
         for file in [voiceFile, MyVoice.removedURL(for: voiceFile)] { try? FileManager.default.removeItem(at: file) }
+        let soundsFolder = FileManager.default.temporaryDirectory.appendingPathComponent("mock-sounds")
+        try? FileManager.default.removeItem(at: soundsFolder)
         let model = AppModel(engine: engine(), mac: MockMac(), lyrics: MockLyrics(), analyzer: nil,
                              models: MockModels(), recorder: MockRecorder(), studio: MockRecordingStudio(), notes: MockNotes(),
                              settings: AppSettings(defaults: defaults),
-                             memory: SongMemoryStore(url: memoryFile), voice: MyVoice(url: voiceFile), links: MockPhoneLinks.make())
+                             memory: SongMemoryStore(url: memoryFile), voice: MyVoice(url: voiceFile), links: MockPhoneLinks.make(),
+                             sounds: SongSounds(folder: soundsFolder), presets: PresetStore(defaults: defaults))
+        // Analyze finds only keys, unless a launch measures the songs.
+        model.settings.soundModelDeclined = true
         (model.player.engine as? MockEngine)?.shownSong = { [weak model] in model?.player.song?.id }
         // Every mock launch starts without the keys that Analyze found in another one.
         SongAnalysisStore.shared.reset()
@@ -70,6 +93,10 @@ enum MockServices {
                 copy.album = "Harbour Mix"
                 return copy
             }
+        }
+        // `--mock-presets` measures the mock songs, so Muskey's presets show. `--mock-presets=unmeasured` leaves out every fifth.
+        if let presets = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--mock-presets") }) {
+            measure(model, leavingSome: presets.hasSuffix("=unmeasured"))
         }
         if ProcessInfo.processInfo.arguments.contains("--synced-folder") { syncedFolder(model) }
         if ProcessInfo.processInfo.arguments.contains("--shelves") { shelves(model) }
@@ -864,9 +891,10 @@ final class MockMac: MacService {
         return status
     }
 
-    func key(of song: Song) async throws -> (key: String?, bpm: Double?) {
+    func key(of song: Song) async throws -> SongFacts {
         try await request()
-        return await MockServices.foundKey(song)
+        let found = await MockServices.foundKey(song)
+        return SongFacts(key: found.key, bpm: found.bpm)
     }
 
     /// Keep or Delete: the mock album ends at its next step.

@@ -1,0 +1,183 @@
+import CarPlay
+import XCTest
+@testable import Muskey
+
+/// The presets on the iPhone: which songs count as measured, the queue of a preset, Shuffle inside it, and the lists that
+/// devices exchange.
+@MainActor
+final class PresetTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUp() async throws {
+        folder = FileManager.default.temporaryDirectory.appending(path: "presets-\(UUID().uuidString)")
+    }
+
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: folder) }
+
+    private func song(_ i: Int) -> Song {
+        Song(id: "local:Artist \(i % 17)/Song \(i).m4a", source: .local(path: "Artist \(i % 17)/Song \(i).m4a"), title: "Song \(i)", artist: "Artist \(i % 17)",
+             album: "Album \(i % 17)", trackNumber: i, discNumber: 1, duration: 200, size: 1_000_000, contentHash: "h\(i)")
+    }
+
+    private func measuredModel(_ count: Int = 120) async -> AppModel {
+        let model = MockServices.model(scenario: "empty")
+        model.library.localSongs = (0 ..< count).map(song)
+        for song in model.library.localSongs { model.sounds.keep(try! XCTUnwrap(MockServices.sound(of: song)).text, for: song) }
+        await model.sounds.refresh()
+        return model
+    }
+
+    func testPresetsShowOnceEnoughSongsAreMeasured() async {
+        let few = await measuredModel(10)
+        XCTAssertTrue(few.shownPresets.isEmpty)
+        let model = await measuredModel()
+        XCTAssertEqual(model.sounds.measured, 120)
+        XCTAssertEqual(model.shownPresets.count, SongPreset.starters.count)
+    }
+
+    func testAPresetPlaysItsQueueAndShuffleMakesANewOne() async throws {
+        let model = await measuredModel()
+        let preset = try XCTUnwrap(model.shownPresets.first)
+        let songs = model.newQueue(of: preset)
+        XCTAssertEqual(songs.count, PresetMixer.length)
+        XCTAssertEqual(Set(songs.map(\.id)).count, songs.count)
+        model.player.nextPreset(songs)
+        await model.player.play(songs[0], context: .preset(id: preset.id))
+        XCTAssertEqual(model.player.contextSongs.map(\.id), songs.map(\.id))
+        XCTAssertEqual(model.playingPreset, preset.id)
+        XCTAssertTrue(model.player.hasNext)
+        // Shuffle keeps the song that plays, and the others are a new queue.
+        XCTAssertTrue(model.player.reshuffle())
+        let next = model.player.contextSongs
+        XCTAssertEqual(next.first?.id, songs[0].id)
+        XCTAssertNotEqual(next.map(\.id), songs.map(\.id))
+        XCTAssertLessThan(Set(next.map(\.id)).intersection(songs.map(\.id)).count, PresetMixer.length)
+        // Another list ends the preset.
+        await model.player.play(songs[1], context: .album(id: songs[1].albumID))
+        XCTAssertNil(model.playingPreset)
+    }
+
+    /// A scratch plays a new queue of the preset that plays, of the one in front in the cabinet, or else a random album.
+    func testAScratchMakesANewQueueOfThePreset() async throws {
+        let model = await measuredModel()
+        let preset = try XCTUnwrap(model.shownPresets.first), other = try XCTUnwrap(model.shownPresets.last)
+        model.face = .songs
+        XCTAssertTrue(model.playPreset(preset.id))
+        try await wait { model.playingPreset == preset.id }
+        let first = model.player.contextSongs.map(\.id)
+        model.playRandomAlbum()
+        try await wait { model.player.contextSongs.map(\.id) != first }
+        XCTAssertEqual(model.playingPreset, preset.id)
+        XCTAssertEqual(model.player.contextSongs.count, PresetMixer.length)
+        model.face = .songs
+        model.frontPreset = other.id
+        model.playRandomAlbum()
+        try await wait { model.playingPreset == other.id }
+        // An album that plays with no preset in front leaves the scratch to the albums.
+        model.frontPreset = nil
+        await model.player.play(model.library.localSongs[0], context: .album(id: model.library.localSongs[0].albumID))
+        model.face = .songs
+        model.playRandomAlbum()
+        try await wait { model.player.song?.id != model.library.localSongs[0].id }
+        XCTAssertNil(model.playingPreset)
+    }
+
+    private func wait(_ condition: () -> Bool) async throws {
+        for _ in 0 ..< 200 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(condition())
+    }
+
+    /// CarPlay's Home has a Presets tile after its four others, and a cover on that screen plays its preset.
+    func testCarPlayShowsThePresets() async throws {
+        let model = await measuredModel()
+        let navigation = OffscreenCarPlayNavigation()
+        let controller = CarPlayController(model: model, navigation: navigation)
+        defer { controller.invalidate() }
+        controller.start()
+        let home = try XCTUnwrap(controller.home.sections[0].items.first as? CPListImageRowItem)
+        home.listImageRowHandler?(home, 4) {}
+        let presets = try XCTUnwrap(controller.presetsTemplate)
+        XCTAssertTrue(navigation.topTemplate === presets)
+        let row = try XCTUnwrap(presets.sections[0].items.first as? CPListImageRowItem)
+        row.listImageRowHandler?(row, 0) {}
+        try await wait { model.playingPreset == model.shownPresets.last?.id }
+        XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
+    }
+
+    func testAPresetFromExamplesPicksSongsLikeThem() async throws {
+        let model = await measuredModel(300)
+        let library = try XCTUnwrap(model.sounds.library)
+        let loud = model.library.localSongs.filter { library.place(.energy, of: $0.id)! > 0.9 }.prefix(4)
+        let preset = SongPreset(name: "Loud", examples: loud.compactMap(model.example))
+        XCTAssertEqual(preset.examples.count, 4)
+        model.presets.save(preset)
+        let energies = model.newQueue(of: preset).compactMap { library.place(.energy, of: $0.id) }
+        XCTAssertGreaterThan(energies.reduce(0, +) / Double(energies.count), 0.75)
+        XCTAssertEqual(model.presets.list.shown.last?.name, "Loud")
+    }
+
+    func testHiddenSongsAreLeftOut() async throws {
+        let model = await measuredModel()
+        let hidden = model.library.localSongs[3]
+        model.library.hidden = HiddenSet([HiddenItem(kind: .song, key: hidden.id, name: hidden.title, detail: hidden.artist)])
+        await model.sounds.refresh()
+        XCTAssertNil(model.sounds.library?.index[hidden.id])
+        XCTAssertEqual(model.sounds.measured, 119)
+    }
+
+    func testMeasuresFollowAnEditOfTheTags() async {
+        let model = await measuredModel()
+        let old = model.library.localSongs[0]
+        var new = old
+        new.id = "local:Moved/Song 0.m4a"
+        new.source = .local(path: "Moved/Song 0.m4a")
+        let sound = model.sounds.sound(of: old)
+        model.sounds.rekey(from: old, to: new)
+        XCTAssertEqual(model.sounds.sound(of: new), sound)
+        XCTAssertNil(model.sounds.sound(of: old))
+    }
+
+    func testMeasuresOfAMacAreKeptBetweenLaunches() async {
+        let sounds = SongSounds(folder: folder)
+        let model = MockServices.model(scenario: "empty")
+        sounds.model = model
+        let song = Song(id: "mac:studio:a/b.m4a", source: .mac(macID: "studio", songID: "a/b.m4a"), title: "B", artist: "A", album: "C", trackNumber: 1, discNumber: 1,
+                        duration: 200, size: 5, contentHash: nil)
+        sounds.take(SongSounds.MacSounds(version: "v1", songs: ["a/b.m4a": "measure"]), from: "studio")
+        let again = SongSounds(folder: folder)
+        again.model = model
+        XCTAssertEqual(again.sound(of: song), "measure")
+        XCTAssertEqual(again.version(of: "studio"), "v1")
+        // A song that can't be measured is left alone by the next Analyze.
+        again.keep("", for: self.song(1))
+        XCTAssertTrue(again.failed(self.song(1)))
+        XCTAssertNil(again.sound(of: self.song(1)))
+    }
+
+    /// The example of a preset can be a song that was deleted since, or that this device never had.
+    func testADeviceTakesThePresetsOfAnother() async {
+        let model = await measuredModel()
+        var list = SongPresetList()
+        list.save(SongPreset(name: "From the Mac", examples: [SongPreset.Example(title: "Gone", artist: "Nobody", duration: 100,
+                                                                                 sound: MockServices.sound(of: song(7))!.text)]))
+        list.remove("muskey.sleep")
+        model.presets.take(list)
+        XCTAssertTrue(model.shownPresets.contains { $0.name == "From the Mac" })
+        XCTAssertFalse(model.shownPresets.contains { $0.id == "muskey.sleep" })
+        XCTAssertEqual(model.newQueue(of: model.shownPresets.last!).count, PresetMixer.length)
+    }
+
+    func testAnalyzeMeasuresASongThatHasItsKey() async {
+        let model = MockServices.model(scenario: "empty")
+        var song = song(1)
+        song.key = "Am"
+        model.library.macSongs = []
+        XCTAssertNil(KeyPlanner.source(of: song, facts: .init(file: URL(fileURLWithPath: "/a"))))
+        XCTAssertEqual(KeyPlanner.source(of: song, facts: .init(file: URL(fileURLWithPath: "/a"), wantsSound: true)), .file(URL(fileURLWithPath: "/a")))
+        XCTAssertEqual(KeyPlanner.source(of: song, facts: .init(file: URL(fileURLWithPath: "/a"), wantsSound: true, macMeasures: true)), .mac)
+        XCTAssertNil(KeyPlanner.source(of: song, facts: .init(wantsSound: true)))
+        let progress = KeyPlanner.progress(of: [song], tried: { _ in false }, wantsSound: { _ in true }, open: { _ in true })
+        XCTAssertEqual(progress.done, 0)
+        XCTAssertEqual(progress.total, 1)
+    }
+}

@@ -256,8 +256,8 @@ extension SongsState {
 
 // MARK: Menu
 
-/// The menu of a song row's long press: Edit Song, Select in an album, Take Out of Playlist, Add to Playlist and Move
-/// to Playlist.
+/// The menu of a song row's long press: Edit Song, Select in an album, Take Out of Playlist, Add to Playlist, Move to
+/// Playlist and Add to preset.
 struct SongsSongMenu: View {
     let song: Song
     let context: PlaybackContext
@@ -288,6 +288,7 @@ struct SongsSongMenu: View {
                 Label("Move to Playlist", systemImage: PlaylistSongs.Action.move.icon)
             }
         }
+        if !song.isStream { SongsPresetMenu(song: song, state: state) }
     }
 }
 

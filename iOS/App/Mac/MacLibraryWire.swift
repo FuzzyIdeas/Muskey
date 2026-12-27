@@ -3,6 +3,16 @@ import Foundation
 /// The Mac's listing of its music folders, which the iPhone and the Apple TV both read.
 extension MacWire {
     /// `GET /api/library`: the songs of the Mac's music folders with their tags.
+    /// `GET /api/analyze`: how far the Mac got with measuring how its songs sound.
+    struct Analyze: Codable, Equatable, Sendable {
+        var installed: Bool
+        /// The download size of the model.
+        var modelSize: Int?
+        var running: Bool
+        var done: Int
+        var total: Int
+    }
+
     struct Library: Codable, Sendable {
         var mac: String
         var id: String

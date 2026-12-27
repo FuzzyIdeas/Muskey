@@ -92,6 +92,22 @@ struct LoudnessMeter {
         return Self.lufs(gated.reduce(0, +) / Double(gated.count))
     }
 
+    /// The loudness range in LU, as EBU Tech 3342 measures it: between the quietest tenth and the loudest twentieth of
+    /// the windows of 3 seconds, without silence and without the windows 20 LU under the mean.
+    var range: Double {
+        // A block of 400 ms every 100 ms, so 27 of them span 3 seconds.
+        let span = 27
+        guard blocks.count >= span else { return 0 }
+        var windows: [Double] = []
+        for start in stride(from: 0, through: blocks.count - span, by: 10) { windows.append(blocks[start ..< start + span].reduce(0, +) / Double(span)) }
+        let absolute = windows.filter { Self.lufs($0) > -70 }
+        guard !absolute.isEmpty else { return 0 }
+        let relative = Self.lufs(absolute.reduce(0, +) / Double(absolute.count)) - 20
+        let levels = absolute.map(Self.lufs).filter { $0 > relative }.sorted()
+        guard levels.count > 1 else { return 0 }
+        return levels[Int((Double(levels.count - 1) * 0.95).rounded())] - levels[Int((Double(levels.count - 1) * 0.1).rounded())]
+    }
+
     private static func lufs(_ power: Double) -> Double { -0.691 + 10 * log10(max(power, 1e-20)) }
 
     /// The two stages of the K-weighting filter at any rate: the high shelf for the head, then the high pass, from the

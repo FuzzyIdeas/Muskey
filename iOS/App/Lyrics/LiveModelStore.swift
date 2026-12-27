@@ -13,6 +13,7 @@ extension ModelKind {
         case .lyricsTiming: .aligner
         case .winds: .winds
         case .notes: .dettato
+        case .sound: .songSound
         }
     }
 
@@ -24,6 +25,7 @@ extension ModelKind {
         case .winds: "BSRoformerWinds-388.mlmodelc"
         case .lyricsTiming: "Aligner"
         case .notes: "Dettato"
+        case .sound: "SongSound"
         }
     }
 
@@ -33,6 +35,7 @@ extension ModelKind {
         case .instruments, .winds: ["coremldata.bin"]
         case .lyricsTiming: ["Aligner.mlmodelc/coremldata.bin", "labels.json"]
         case .notes: (1 ... 4).map { "Part\($0).mlmodelc/coremldata.bin" } + ["gru.bin"]
+        case .sound: ["SongSound.mlmodelc/coremldata.bin"]
         }
     }
 }
@@ -135,6 +138,7 @@ final class LiveModelStore: NSObject, ModelStore {
         switch model {
         case .lyricsTiming: AlignerModel.unload()
         case .notes: Dettato.unload()
+        case .sound: SongListener.unload()
         case .instruments, .winds: break
         }
         try? FileManager.default.removeItem(at: Self.location(of: model))
@@ -217,6 +221,10 @@ final class LiveModelStore: NSObject, ModelStore {
             for name in ["gru.bin", "config.json"] {
                 try FileManager.default.moveItem(at: unpacked.appending(path: "Dettato/\(name)"), to: ready.appending(path: name))
             }
+            result = ready
+        case .sound:
+            _ = try await compile(unpacked.appending(path: "SongSound/SongSound.mlpackage"), into: ready.appending(path: "SongSound.mlmodelc"))
+            try? FileManager.default.moveItem(at: unpacked.appending(path: "SongSound/NOTICE.txt"), to: ready.appending(path: "NOTICE.txt"))
             result = ready
         }
         try place(result, at: location(of: model))

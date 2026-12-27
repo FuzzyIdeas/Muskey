@@ -5,8 +5,8 @@ import SwiftUI
 /// folders of songs without tags last. Smart and Random show one Albums section in the order of the last draw. The
 /// first heading picks the order, as in CarPlay. A tap on a sleeve plays the album, and a long press opens its songs
 /// under its row, which the list then scrolls to the top so they start on screen. The Album view setting can show the
-/// vinyl cabinet in place of the grid, in any order. The top shelf comes first: the Recordings box while there are
-/// recordings, and the albums put on the shelf, newest first. The hidden albums come last, under Hidden, newest first.
+/// vinyl cabinet in place of the grid, in any order. The Recordings box and the presets come first, then the albums put
+/// on the top shelf, newest first. The hidden albums come last, under Hidden, newest first.
 struct SongsAlbumGrid: View {
     let state: SongsState
     /// The width of a row of the list, which the first row measures.
@@ -17,7 +17,7 @@ struct SongsAlbumGrid: View {
         let layout = SongsSleeveLayout(width: width)
         let groups = Self.groups(state: state, model: model)
         // The album order stays on the albums' first heading, under the top shelf and never on Hidden.
-        let first = groups.first { !$0.shelf && !$0.hidden }?.id
+        let first = groups.first { !$0.shelf && !$0.hidden && $0.presets.isEmpty }?.id
         ForEach(groups) { group in
             let rows = group.rows(of: layout.columns)
             let open = rows.firstIndex { row in row.albums.contains { $0.id == state.expandedAlbumID } }
@@ -49,7 +49,7 @@ struct SongsAlbumGrid: View {
     /// other orders, and the hidden albums last.
     @MainActor static func groups(state: SongsState, model: AppModel) -> [SongsAlbumGroup] {
         let (shelf, albums, hidden) = state.shelvedAlbums()
-        return SongsAlbumGroup.sections(shelf: shelf, albums: albums, hidden: hidden, box: RecordingsBox(model.studio?.recordings ?? []),
+        return SongsAlbumGroup.sections(shelf: shelf, albums: albums, hidden: hidden, box: RecordingsBox(model.studio?.recordings ?? []), presets: model.shownPresets,
                                         alphabetical: model.settings.songsAlbums == .alphabetical)
     }
 
@@ -96,6 +96,9 @@ private struct SongsSleeveRow: View {
         HStack(alignment: .top, spacing: SongsSleeveLayout.gutter) {
             if let box = row.box {
                 SongsRecordingsTile(box: box, layout: layout)
+            }
+            ForEach(row.presets) { preset in
+                SongsPresetTile(preset: preset, layout: layout, state: state)
             }
             ForEach(row.albums) { album in
                 SongsSleeveTile(album: album, rowID: row.id, layout: layout, state: state)
@@ -338,8 +341,8 @@ struct SongsAlbumActions: View {
             if analyzeInMore {
                 Button {
                     Haptics.tap()
-                    model.keys.analyze(album.songs)
-                } label: { Label("Analyze Keys", systemImage: "waveform") }
+                    model.analyze(album.songs)
+                } label: { Label("Analyze songs", systemImage: "waveform") }
             }
             SongsPlaylistSyncToggle(album: album, state: state)
             Divider()
@@ -609,7 +612,8 @@ struct AlbumViewSwitch: View {
 /// page, which closes the sheet.
 struct SongsAlbumSheet: View {
     let album: Album
-    let state: SongsState
+    @Bindable var state: SongsState
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         List {
@@ -634,6 +638,9 @@ struct SongsAlbumSheet: View {
         .animation(.snappy(duration: 0.25), value: state.albumSelecting)
         .overlay(alignment: .bottom) { SongsToastView(state: state) }
         .onDisappear { if state.albumSelecting == album.id { state.stopSelecting() } }
+        .sheet(item: $state.presetDraft) { draft in
+            PresetScreen(draft: draft, state: state).environment(model).environment(\.covers, model).testAnimationsOff()
+        }
         .songsDeleteDialogs(state: state)
         .songsTagEditor(state: state)
         .presentationDetents([.medium, .large])

@@ -333,8 +333,8 @@ struct SleeveFlowSpine: Equatable {
 /// for each sleeve that passes the front, and the side of the front sleeve that its title floats on. Kept by the songs
 /// face, so the flow stays where it was while search results show or the page turns.
 ///
-/// Positions and indexes count albums from the first one, also when the Recordings box stands before it: the box is at
-/// -1, and the motion, which counts sleeves from the first one, is shifted by `lead`. The albums of the top shelf come
+/// Positions and indexes count albums from the first one, also when the Recordings box and the presets stand before it:
+/// those count back from -1, and the motion, which counts sleeves from the first one, is shifted by `lead`. The albums of the top shelf come
 /// first, and the flow starts on the album after them, at `start`.
 @MainActor @Observable
 final class SleeveFlowModel {
@@ -354,10 +354,10 @@ final class SleeveFlowModel {
     @ObservationIgnored private var ticked = 0
     static let fastSpeed = 14.0
     static let slowSpeed = 7.0
-    /// The album in front, which VoiceOver reads when it changes, or -1 for the Recordings box.
+    /// The album in front, which VoiceOver reads when it changes, or a place under 0 for the Recordings box or a preset.
     private(set) var front = 0
-    /// Sleeves before the first album: 1 while the Recordings box stands there, 0 otherwise. Observed, so the flow
-    /// draws the box as soon as it is there.
+    /// Sleeves before the first album: the Recordings box while there are recordings, and the presets. Observed, so the
+    /// flow draws them as soon as they are there.
     private(set) var lead = 0
     /// The albums of the top shelf, which stand behind the soft stop with the Recordings box.
     private(set) var shelf = 0
@@ -405,7 +405,7 @@ final class SleeveFlowModel {
         sync(tick: false)
     }
 
-    /// The Recordings box comes before the first album, or goes, or the top shelf holds another number of albums. The
+    /// The Recordings box or a preset comes before the first album, or goes, or the top shelf holds another number of albums. The
     /// flow stays on the sleeve that it stood on, or on the first album when that was the box, so a launch that lists
     /// the recordings late still starts on the first album. The bottom shelf comes after every album, so its length
     /// moves no album.
@@ -645,6 +645,16 @@ private final class SleeveFlowTicker: NSObject {
     }
 }
 
+/// A sleeve that stands before the first album: the Recordings box, or a preset. The last one is at -1.
+struct SleeveFlowOpener: Equatable, Identifiable {
+    let id: String
+    /// Its picture, once it is drawn.
+    let image: UIImage?
+
+    /// Another picture of the same sleeve is another sleeve for the layers that show it.
+    var key: String { "\(id)|\(image.map { ObjectIdentifier($0).hashValue } ?? 0)" }
+}
+
 /// The sleeves that SwiftUI draws over the ones of Core Animation (SleeveFlowStacks): a cover that turns over to its
 /// back, and in a row the sleeves near the front, between which the record stands. The rest of the time this view
 /// draws nothing and reads nothing on the frames of a riffle.
@@ -659,8 +669,8 @@ struct SleeveFlowStage: View {
     let waitingID: String?
     /// The album whose cover turns over to its back, which `SleeveFlowBack` draws.
     let flippedID: String?
-    /// The picture of the Recordings box, which stands before the first album while it is there.
-    let boxImage: UIImage?
+    /// The Recordings box and the presets, which stand before the first album while they are there.
+    let openers: [SleeveFlowOpener]
     /// The sleeves nearer than this to the front, which Core Animation leaves out.
     let near: Double
     /// What moves with the music over the record of the album that plays, for a record of that size.
@@ -676,8 +686,8 @@ struct SleeveFlowStage: View {
         if SleeveFlowMeter.enabled { SleeveFlowMeter.drawn = 0 }
         let pos = flow.pos
         let (first, lo, hi) = shownRange(layout)
-        let nearby = Set(((first <= -1 ? [-1] : []) + (lo <= hi ? Array(lo ... hi) : [])).filter {
-            abs(Double($0) - pos) < near || $0 >= 0 && albums[$0].id == flippedID
+        let nearby = Set((openerPlaces(first) + (lo <= hi ? Array(lo ... hi) : [])).filter {
+            abs(Double($0) - pos) < near || $0 >= 0 && albums[$0].id == flippedID || $0 < 0 && flippedID == RecordingsBox.flipID
         })
         return sleeves(layout: layout, only: nearby, record: layout.showsRecord)
             .offset(x: layout.front.minX, y: layout.front.minY)
@@ -686,7 +696,13 @@ struct SleeveFlowStage: View {
         .accessibilityHidden(true)
     }
 
-    /// The first place before the albums that the stage draws, where the Recordings box stands at -1, and the albums.
+    /// The places of the sleeves before the albums from `first` on.
+    private func openerPlaces(_ first: Int) -> [Int] {
+        let from = max(first, -openers.count)
+        return from < 0 ? Array(from ... -1) : []
+    }
+
+    /// The first place that the stage draws, which is under 0 for the sleeves before the albums, and the albums.
     private func shownRange(_ layout: SleeveFlowLayout) -> (first: Int, lo: Int, hi: Int) {
         let pos = flow.pos
         let shown = layout.shownStacks(layout.geometry)
@@ -695,7 +711,7 @@ struct SleeveFlowStage: View {
     }
 
     /// The sleeves, laid out on the front sleeve's square: all of them, or `only` those, by their place, where the
-    /// Recordings box is -1. The record beside the front sleeve shows with `record`.
+    /// sleeves before the albums are under 0. The record beside the front sleeve shows with `record`.
     private func sleeves(layout: SleeveFlowLayout, only: Set<Int>? = nil, record: Bool = false) -> some View {
         let pos = flow.pos
         let count = albums.count
@@ -705,21 +721,22 @@ struct SleeveFlowStage: View {
         let drawn: [(album: Album, d: Double)] = lo <= hi
             ? (lo ... hi).compactMap { i in only?.contains(i) ?? true ? (albums[i], Double(i) - pos) : nil }
             : []
-        let box = boxImage.flatMap { image in first <= -1 && only?.contains(-1) ?? true ? image : nil }
+        let before: [(opener: SleeveFlowOpener, d: Double)] = openerPlaces(first).filter { only?.contains($0) ?? true && Double($0) <= pos + layout.shownStacks(geometry).after }
+            .map { (openers[openers.count + $0], Double($0) - pos) }
         if SleeveFlowMeter.enabled { SleeveFlowMeter.drawn += drawn.count }
         // Read only while a cover turns, so a riffle doesn't redraw for it.
         let turn = flippedID == nil ? 0 : flow.turn
         let radians = turn * .pi / 180
         let stacks = layout.revealedStacks
         return ZStack {
-            // The box at -1, as a sleeve of its own without a record, a sheen or wear. Only the Apple TV turns it over, to
-            // the recordings on its back, as a cover turns.
-            if let box {
-                let placement = geometry.place(-1 - pos)
-                let turned = flippedID == RecordingsBox.flipID
+            // The box and the presets, as sleeves without a record, a sheen or wear. Only the Apple TV turns the box over,
+            // to the recordings on its back, as a cover turns.
+            ForEach(before, id: \.opener.id) { opener, d in
+                let placement = geometry.place(d)
+                let turned = opener.id == RecordingsBox.flipID && flippedID == opener.id
                 let face = !turned ? 1 : reduceMotion ? (1 + cos(radians)) / 2 : cos(radians) >= 0 ? 1.0 : 0
                 let shade = turned && !reduceMotion ? abs(sin(radians)) * 0.35 : 0
-                SleeveFlowBoxFace(image: box, side: side, radius: layout.radius)
+                SleeveFlowBoxFace(image: opener.image, side: side, radius: layout.radius)
                     .equatable()
                     .overlay { RoundedRectangle(cornerRadius: layout.radius, style: .continuous).fill(.black.opacity(placement.shade + shade)) }
                     .projectionEffect(ProjectionTransform(turned && !reduceMotion
@@ -753,7 +770,7 @@ struct SleeveFlowStage: View {
                     .opacity(placement.opacity * face * stack)
                     .zIndex(placement.zIndex)
             }
-            // None while the Recordings box is in front, which holds no record. With the front sleeve, never blurred.
+            // None while the box or a preset is in front, which hold no record. With the front sleeve, never blurred.
             if record, layout.showsRecord, lo <= hi, pos.rounded() >= 0 {
                 let front = min(max(Int(pos.rounded()), 0), count - 1)
                 let placement = geometry.place(Double(front) - pos)
@@ -1135,7 +1152,7 @@ struct SleeveFlowShadow: View {
 
 /// The box among the cabinet's sleeves, with the same soft shadow under it, drawn from its picture.
 struct SleeveFlowBoxFace: View, Equatable {
-    let image: UIImage
+    let image: UIImage?
     let side: CGFloat
     let radius: CGFloat
     var shadow = true
@@ -1150,8 +1167,9 @@ struct SleeveFlowBoxFace: View, Equatable {
             if shadow {
                 SleeveFlowShadow(width: side, height: side, corner: radius, blur: side * 0.035, y: side * 0.025)
             }
-            Image(uiImage: image)
-                .resizable()
+            Group {
+                if let image { Image(uiImage: image).resizable() } else { Color(red: 0.2, green: 0.19, blue: 0.21) }
+            }
                 .frame(width: side, height: side)
                 .clipShape(shape)
                 .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }

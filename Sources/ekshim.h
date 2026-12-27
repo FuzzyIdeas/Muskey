@@ -34,6 +34,16 @@ int ek_onsets(const float *samples, unsigned int count, float *onsets, int capac
 // lasts from `ticks[i]` to `ticks[i + 1]`. Returns how many it wrote, at most `capacity`.
 int ek_chords(const float *samples, unsigned int count, const float *ticks, int nticks, int *roots, int *minors, float *strengths, int capacity);
 
+typedef struct {
+    float danceability;  // 0 to about 3
+    float onsetRate;     // attacks a second
+    float centroid;      // mean spectral centroid in Hz of the frames that aren't silent
+    int found;           // 0 when Essentia failed
+} EKSound;
+
+// How a song of mono samples at 44.1 kHz moves and how bright it is.
+EKSound ek_sound(const float *samples, unsigned int count);
+
 #ifdef __cplusplus
 }
 #endif

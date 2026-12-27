@@ -1,0 +1,406 @@
+import SwiftUI
+
+/// New preset and Edit preset: the preset's name, the songs that it was made from, what they have in common, and the songs of
+/// the library that sound the closest to them, each of which can join them. The ranges and the closest songs change with
+/// every song added or removed.
+struct PresetScreen: View {
+    let state: SongsState
+    let isNew: Bool
+    @State private var preset: SongPreset
+    /// Songs picked before they were measured.
+    @State private var waiting: [Song] = []
+    @State private var found = Found()
+    @State private var deleting = false
+    @FocusState private var naming: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    private struct Found: Equatable {
+        struct Row: Equatable {
+            let trait: SongTrait
+            let range: SongPreset.Range
+        }
+
+        var common: [Row] = []
+        var closest: [String] = []
+    }
+
+    init(draft: PresetDraft, state: SongsState) {
+        self.state = state
+        isNew = draft.isNew
+        _preset = State(initialValue: draft.preset)
+        _waiting = State(initialValue: draft.adding.map { [$0] } ?? [])
+    }
+
+    private var name: String { preset.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSave: Bool { !name.isEmpty && (!preset.examples.isEmpty || !preset.ranges.isEmpty) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                heading
+                songs
+                if model.sounds.ready {
+                    if !found.common.isEmpty { common }
+                    if !found.closest.isEmpty { closest }
+                } else {
+                    analyze
+                }
+                if !isNew { delete }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.background)
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(isNew ? "New preset" : "Edit preset")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .disabled(!canSave)
+                        .accessibilityIdentifier("preset-save")
+                }
+            }
+        }
+        .tint(Theme.honeyText)
+        .onAppear {
+            measureWaiting()
+            refresh()
+        }
+        .onChange(of: preset.examples) { refresh() }
+        .onChange(of: model.sounds.library?.count) {
+            measureWaiting(asks: false)
+            refresh()
+        }
+        .accessibilityIdentifier("preset-screen")
+    }
+
+    private func save() {
+        var saved = preset
+        saved.name = name
+        model.presets.save(saved)
+        Haptics.tap()
+        dismiss()
+    }
+
+    // MARK: Sections
+
+    private var heading: some View {
+        Section {
+            HStack(spacing: 14) {
+                PresetCoverView(preset: preset, side: 72, radius: 10)
+                TextField("Name", text: $preset.name)
+                    .font(Theme.font(20, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .focused($naming)
+                    .submitLabel(.done)
+                    .accessibilityIdentifier("preset-name")
+            }
+            .padding(.vertical, 6)
+            .listRowBackground(Theme.card)
+        }
+    }
+
+    private var songs: some View {
+        Section {
+            ForEach(Array(preset.examples.enumerated()), id: \.offset) { index, example in
+                PresetSongRow(song: song(of: example), title: example.title, artist: example.artist) {
+                    Button {
+                        Haptics.tap()
+                        withAnimation { _ = preset.examples.remove(at: index) }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(Theme.muted.opacity(0.7))
+                            .frame(width: 36, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove \(example.title)")
+                }
+                .swipeActions(edge: .trailing) {
+                    Button("Remove", role: .destructive) { withAnimation { _ = preset.examples.remove(at: index) } }
+                        .tint(SongsTints.remove)
+                }
+            }
+            ForEach(waiting) { song in
+                PresetSongRow(song: song, title: song.title, artist: song.artist) {
+                    if model.keys.isQueued(song.id) || model.analysisModelComing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Not analyzed")
+                            .font(Theme.font(13, .medium))
+                            .foregroundStyle(Theme.muted.opacity(0.7))
+                    }
+                }
+                .swipeActions(edge: .trailing) {
+                    Button("Remove", role: .destructive) { waiting.removeAll { $0.id == song.id } }
+                        .tint(SongsTints.remove)
+                }
+            }
+            NavigationLink {
+                PresetSongPicker(picked: preset.examples) { add($0) }
+            } label: {
+                Label("Add songs", systemImage: "plus")
+                    .font(Theme.font(16, .medium))
+                    .foregroundStyle(Theme.honeyText)
+            }
+            .listRowBackground(Theme.card)
+            .accessibilityIdentifier("preset-add-songs")
+        } header: {
+            SongsHeader("Songs")
+        } footer: {
+            if preset.ranges.isEmpty, preset.examples.count + waiting.count < 3 {
+                Text("3 to 5 songs work best")
+                    .font(Theme.font(13, .medium))
+                    .foregroundStyle(Theme.muted.opacity(0.8))
+            }
+        }
+    }
+
+    private var common: some View {
+        Section {
+            VStack(spacing: 12) {
+                ForEach(found.common, id: \.trait) { row in PresetTraitBar(trait: row.trait, range: row.range) }
+            }
+            .padding(.vertical, 8)
+            .listRowBackground(Theme.card)
+        } header: {
+            SongsHeader("In common")
+        }
+    }
+
+    private var closest: some View {
+        Section {
+            ForEach(found.closest.compactMap { model.library.song(id: $0) }) { song in
+                PresetSongRow(song: song, title: song.title, artist: song.artist) {
+                    Button { add(song) } label: {
+                        Image(systemName: "plus.circle")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(Theme.honeyText)
+                            .frame(width: 36, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Add \(song.title) to preset")
+                }
+            }
+        } header: {
+            SongsHeader("Closest songs")
+        }
+    }
+
+    /// Takes the place of what the songs have in common until the library is measured.
+    private var analyze: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                AnalyzeLibraryRow()
+                Text("Presets compare how songs sound")
+                    .font(Theme.font(13, .medium))
+                    .foregroundStyle(Theme.muted.opacity(0.8))
+            }
+            .padding(.vertical, 4)
+            .listRowBackground(Theme.card)
+        }
+    }
+
+    private var delete: some View {
+        Section {
+            Button(role: .destructive) { deleting = true } label: {
+                Text("Delete preset")
+                    .frame(maxWidth: .infinity)
+                    .foregroundStyle(Theme.failedText)
+            }
+            .listRowBackground(Theme.card)
+            .confirmationDialog("Delete \(quotedName(preset.name))?", isPresented: $deleting, titleVisibility: .visible) {
+                Button("Delete preset", role: .destructive) {
+                    state.deletePreset(preset.id)
+                    dismiss()
+                }
+            }
+            .accessibilityIdentifier("preset-delete")
+        }
+    }
+
+    // MARK: Songs
+
+    private func add(_ song: Song) {
+        guard let example = model.example(song) else {
+            if !waiting.contains(where: { $0.id == song.id }) { waiting.append(song) }
+            return measureWaiting()
+        }
+        guard !preset.examples.contains(where: { $0.sound == example.sound }) else { return }
+        Haptics.tap()
+        withAnimation { preset.examples.append(example) }
+        // The first song names a preset that has no name yet, so that it can be saved at once.
+        if name.isEmpty, isNew { preset.name = "Like \(quotedName(song.title))" }
+    }
+
+    /// Adds the songs that were measured meanwhile, and measures the others.
+    private func measureWaiting(asks: Bool = true) {
+        let measured = waiting.filter { model.example($0) != nil }
+        waiting.removeAll { song in measured.contains { $0.id == song.id } }
+        for song in measured { add(song) }
+        if asks, !waiting.isEmpty { model.analyze(waiting, asksAgain: true) }
+    }
+
+    /// The song of the library that an example is, for its cover.
+    private func song(of example: SongPreset.Example) -> Song? {
+        model.library.artists.first { $0.name == example.artist }?.albums.lazy.flatMap(\.songs).first { $0.title == example.title }
+            ?? model.library.artists.lazy.flatMap(\.albums).flatMap(\.songs).first { $0.title == example.title && $0.artist == example.artist }
+    }
+
+    private func refresh() {
+        guard let library = model.sounds.library, model.sounds.ready, !preset.examples.isEmpty || !preset.ranges.isEmpty else { return found = Found() }
+        var new = Found()
+        new.common = PresetMixer.telling(preset, in: library).map { Found.Row(trait: $0.trait, range: $0.range) }
+        let own = Set(preset.examples.map(\.sound))
+        new.closest = PresetMixer.matches(preset, in: library).lazy.filter { id in
+            guard let song = model.library.song(id: id) else { return false }
+            return model.sounds.sound(of: song).map { !own.contains($0) } ?? false
+        }.prefix(12).map { $0 }
+        withAnimation(.easeOut(duration: 0.25)) { found = new }
+    }
+}
+
+/// A song of the preset screen, with a control on the right.
+private struct PresetSongRow<Trailing: View>: View {
+    let song: Song?
+    let title: String
+    let artist: String
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SongsCover(song: song, size: 40, radius: 9)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: title)
+                    .font(Theme.font(16, .medium))
+                    .foregroundStyle(Theme.ink)
+                Text(verbatim: artist)
+                    .font(Theme.font(14, .medium))
+                    .foregroundStyle(Theme.muted.opacity(0.8))
+            }
+            .lineLimit(1)
+            Spacer(minLength: 8)
+            trailing
+        }
+        .listRowBackground(Theme.card)
+    }
+}
+
+/// Where the songs of a preset stand in a trait: a bar as wide as the library, with their range on it.
+private struct PresetTraitBar: View {
+    let trait: SongTrait
+    let range: SongPreset.Range
+
+    var body: some View {
+        let from = max(range.middle - range.spread, 0), to = min(range.middle + range.spread, 1)
+        HStack(spacing: 14) {
+            Text(verbatim: trait.name)
+                .font(Theme.font(15, .medium))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .frame(width: 128, alignment: .leading)
+            GeometryReader { room in
+                Capsule().fill(Theme.fill)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(Theme.honeyBar)
+                            .frame(width: max(room.size.width * (to - from), 8))
+                            .offset(x: room.size.width * from)
+                    }
+            }
+            .frame(height: 8)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(trait.name)
+        .accessibilityValue(range.middle < 0.34 ? "Low" : range.middle > 0.66 ? "High" : "Medium")
+    }
+}
+
+/// Add songs: the library's songs with a search bar, where each tap adds one.
+private struct PresetSongPicker: View {
+    let picked: [SongPreset.Example]
+    let add: (Song) -> Void
+    @State private var query = ""
+    @State private var added: Set<String> = []
+    @Environment(AppModel.self) private var model
+
+    private var songs: [Song] {
+        let found = query.trimmingCharacters(in: .whitespaces).isEmpty ? model.library.recents : model.library.search(query)
+        var seen = Set<String>()
+        return found.filter { !$0.isStream && seen.insert($0.id).inserted }.prefix(200).map { $0 }
+    }
+
+    var body: some View {
+        List {
+            ForEach(songs) { song in
+                let sound = model.sounds.sound(of: song)
+                let on = added.contains(song.id) || sound.map { sound in picked.contains { $0.sound == sound } } == true
+                Button {
+                    guard !on else { return }
+                    added.insert(song.id)
+                    add(song)
+                } label: {
+                    PresetSongRow(song: song, title: song.title, artist: song.artist) {
+                        if on {
+                            Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.honeyText)
+                        } else if sound == nil {
+                            Text("Not analyzed").font(Theme.font(13, .medium)).foregroundStyle(Theme.muted.opacity(0.7))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(SongsPressStyle())
+                .listRowBackground(Theme.card)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("preset-pick.\(song.title)")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.background)
+        .navigationTitle("Add songs")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs")
+        .autocorrectionDisabled()
+    }
+}
+
+/// Analyze library: how many songs are measured, and the button that measures the rest, on the Mac or on this device.
+struct AnalyzeLibraryRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let running = model.analyzingLibrary
+        let mac = model.macAnalysis
+        // The Mac counts its own library, which holds the songs that sync with it.
+        let done = mac?.running == true ? mac?.done ?? 0 : model.sounds.measured
+        let total = mac?.running == true ? mac?.total ?? 0 : model.sounds.total
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Analyze library")
+                    .foregroundStyle(Theme.ink)
+                if total > 0 {
+                    Text(verbatim: "\(spacedCount(done)) of \(spacedCount(total)) songs")
+                        .font(Theme.font(13, .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.muted.opacity(0.8))
+                }
+            }
+            Spacer(minLength: 8)
+            if running { ProgressView().controlSize(.small) }
+            if running || total == 0 || done < total {
+                Button(running ? "Stop" : "Analyze") {
+                    Haptics.tap()
+                    if running { model.stopAnalyzingLibrary() } else { model.analyzeLibrary() }
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .tint(Theme.honeyText)
+                .accessibilityIdentifier("analyze-library")
+            }
+        }
+        .task { await model.checkMacAnalysis() }
+    }
+}

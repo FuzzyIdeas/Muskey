@@ -203,6 +203,7 @@ $(BUNDLE): $(APP_BIN) $(DEV_FLAGS) Web/* Info.plist Muskey.entitlements \
 	cp $(BUILD)/obj/Assets.car $(BUILD)/obj/muskey.icns $@/Contents/Resources/
 	ditto Web $@/Contents/Resources/Web
 	cp muskey.icon/Assets/icon.png $@/Contents/Resources/Web/app-icon.png
+	cp Sources/SongSoundHeads.bin $@/Contents/Resources/
 	ditto $(SPARKLE)/Sparkle.framework $(SPARKLE_FRAMEWORK)
 	# The XPC services are only for sandboxed apps.
 	rm -rf $(SPARKLE_FRAMEWORK)/XPCServices $(SPARKLE_FRAMEWORK)/Versions/B/XPCServices
@@ -368,7 +369,7 @@ download-dsym:
 	done; \
 	echo "Downloaded dSYMs for $(VERSION) to $$out"
 
-.PHONY: all install clean setversion build appcast upload release sentry record-dsyms download-dsym stems-model winds-model dettato-model aligner-model trash-test sync-test folders-test appstore-test
+.PHONY: all install clean setversion build appcast upload release sentry record-dsyms download-dsym stems-model winds-model dettato-model aligner-model traits-model trash-test sync-test folders-test appstore-test
 
 # The Core ML models behind the stems. Each prints the size and the SHA-256 of its zip, which go into ModelDownload.
 # stems-model: BS-Roformer-SW, from its checkpoint and YAML config.
@@ -411,6 +412,15 @@ $(ALIGNER_VENV)/bin/python:
 aligner-model: $(ALIGNER_VENV)/bin/python
 	@test -n "$(AUDIO)" || (echo "usage: make aligner-model AUDIO=vocals-16k.wav" && exit 1)
 	$(ALIGNER_VENV)/bin/python Scripts/aligner-model/convert.py "$(abspath $(AUDIO))" $(BUILD)/aligner-model
+
+# traits-model: the network that hears what a song sounds like, for the presets and the smart shuffle. CKPT is the
+# model.safetensors of pupum2dV2_25hz_small in spellbrush/PupuJEPA. Upload the zip as SongSound-<commit>.zip.
+TRAITS_VENV := $(BUILD)/traits-venv
+$(TRAITS_VENV)/bin/python:
+	$(MODEL_PYTHON) -m venv $(TRAITS_VENV) && $(TRAITS_VENV)/bin/pip install -q torch==2.7.1 coremltools==9.0 numpy==2.1.3 safetensors
+traits-model: $(TRAITS_VENV)/bin/python
+	@test -n "$(CKPT)" || (echo "usage: make traits-model CKPT=model.safetensors" && exit 1)
+	$(TRAITS_VENV)/bin/python Scripts/traits-model/convert.py "$(abspath $(CKPT))" $(BUILD)/traits-model
 
 # Checks the moves to the Trash that the iPhone app asks for, on folders made in a temporary folder.
 trash-test:

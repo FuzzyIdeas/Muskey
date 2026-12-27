@@ -125,6 +125,20 @@ targets:
         group: Mac
       - path: ../Sources/SmartShuffle.swift
         group: Mac
+      # How the songs sound, as Analyze measures it, and the presets that pick songs by it, the same as on the Mac.
+      - path: ../Sources/SongSound.swift
+        group: Mac
+      - path: ../Sources/SongListener.swift
+        group: Mac
+      - path: ../Sources/SongTraits.swift
+        group: Mac
+      - path: ../Sources/SongPresets.swift
+        group: Mac
+      - path: ../Sources/PresetCover.swift
+        group: Mac
+      - path: ../Sources/SongSoundHeads.bin
+        group: Mac
+        buildPhase: resources
       # The length of an album or a playlist in hours and days, the same as on the Mac.
       - path: ../Sources/ListLength.swift
         group: Mac
@@ -423,6 +437,19 @@ targets:
         group: Mac
       - path: ../Sources/SmartShuffle.swift
         group: Mac
+      # The presets, which pick songs of the paired Mac's library by how they sound.
+      - path: ../Sources/SongSound.swift
+        group: Mac
+      - path: ../Sources/SongTraits.swift
+        group: Mac
+      - path: ../Sources/SongPresets.swift
+        group: Mac
+      - path: ../Sources/PresetCover.swift
+        group: Mac
+      - path: ../Sources/SongSoundHeads.bin
+        group: Mac
+        buildPhase: resources
+      - path: App/UI/Songs/PresetPictures.swift
       - path: ../Sources/AlbumShelves.swift
         group: Mac
       - path: ../Sources/SourceLinks.swift

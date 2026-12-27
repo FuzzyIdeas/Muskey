@@ -335,7 +335,12 @@ enum TagEditSelfTest {
 
         // MARK: What Analyze saves
 
-        let found = AnalysisTags.Values(key: "F#m", bpm: 87.6, loudness: -9.5, peak: 0.97)
+        let sound = SongSound(features: (0 ..< SongSound.size).map { sinf(Float($0)) * 0.4 }, confidences: ["electric_guitar": 0.52, "singing": 0.01],
+                              danceability: 1.234, onsets: 4.5, brightness: 1830, loudness: -9.5, range: 6.2)
+        report.check(sound != nil && SongSound(text: sound?.text) == sound && abs((sound?.confidence("electric_guitar") ?? 0) - 0.52) < 0.02
+            && (sound?.text.count ?? 0) < 1200 && SongSound(text: sound?.text.replacingOccurrences(of: "\"version\":1,", with: "\"version\":0,")) == nil,
+            "analysis: the measures of a song's sound read back from their text")
+        let found = AnalysisTags.Values(key: "F#m", bpm: 87.6, loudness: -9.5, peak: 0.97, sound: sound)
         let analysed = outside.appending(path: "analysed.m4a")
         try makeSong(analysed, format: kAudioFormatMPEG4AAC)
         for file in [mp3, analysed] {
@@ -346,7 +351,8 @@ enum TagEditSelfTest {
                          "analysis: key, tempo and ReplayGain read back from an \(kind) (\(read.key ?? "-"), \(read.bpm ?? 0), \(read.trackGain ?? "-"))")
             let items = (try? await AVURLAsset(url: file).load(.metadata)) ?? []
             let values = await AnalysisTags.read(items)
-            report.check(values.key == "F#m" && values.bpm == 88 && values.loudness.map { abs($0 + 9.5) < 0.01 } == true && values.peak == 0.97,
+            report.check(values.key == "F#m" && values.bpm == 88 && values.loudness.map { abs($0 + 9.5) < 0.01 } == true && values.peak == 0.97
+                            && values.sound == sound,
                          "analysis: the libraries read them from an \(kind)")
             report.check(!(await AnalysisTags.write(AnalysisTags.Values(key: "Am", bpm: 120, loudness: -12), to: file)),
                          "analysis: values already in an \(kind) stay")

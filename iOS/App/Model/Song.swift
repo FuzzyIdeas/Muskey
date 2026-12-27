@@ -193,14 +193,16 @@ enum PlaybackContext: Hashable, Codable, Sendable {
     case artist(name: String)
     case recents
     case folder(id: String)
+    /// A queue of songs that match a preset (`SongPreset`).
+    case preset(id: String)
     case queue
     case search
     case single
 
-    /// An album, an artist or a folder, which clears the Queue when it starts playing.
+    /// An album, an artist, a folder or a preset, which clears the Queue when it starts playing.
     var startsAfresh: Bool {
         switch self {
-        case .album, .artist, .folder: true
+        case .album, .artist, .folder, .preset: true
         case .recents, .queue, .search, .single: false
         }
     }

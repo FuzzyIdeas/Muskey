@@ -252,6 +252,7 @@ struct PadCentreFace: View {
             case .artist: "Artist"
             case .folder: "Folder"
             case .recents: "Recents"
+            case .preset: "Preset"
             default: "Album"
             }
         case .queue: "Queue"

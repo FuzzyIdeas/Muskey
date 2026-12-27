@@ -9,6 +9,8 @@ import Foundation
 /// - when the songs have tempos, big jumps between slow and fast songs are avoided. The tempos are the ones that people
 ///   tap along to, which Analyze saves (`PerceivedTempo`), so a ballad that a beat tracker counts at 120 BPM stays
 ///   with the other slow songs at 60
+/// - when Analyze measured the songs (`SongSound`), each one tends to follow a song that sounds like it and has about
+///   as much energy, so the shuffle moves from one mood to the next in steps
 ///
 /// Each next song is drawn at random from all the songs left, weighed by how well it follows the one before, so a good
 /// neighbour is likely but never certain.
@@ -20,6 +22,9 @@ enum SmartShuffle {
         /// Pitch class from C, and the mode.
         var key: (tonic: Int, minor: Bool)?
         var bpm: Double?
+        /// How the song sounds (`SoundLibrary.direction`), and its place in energy, 0 to 1.
+        var direction: [Float]?
+        var energy: Double?
     }
 
     /// How strongly each rule weighs. A weight multiplies the chance of a song by `exp(-penalty)`.
@@ -30,6 +35,10 @@ enum SmartShuffle {
         static let keyStep = 0.9
         /// For each doubling of the tempo between two songs.
         static let tempoOctave = 4.0
+        /// For two songs that sound nothing alike, less the more alike they sound.
+        static let sound = 3.2
+        /// For a jump from the calmest song of the library to the loudest.
+        static let energy = 3.5
         /// A song played lately starts this far behind, less the older its play.
         static let recent = 3.0
         /// The weight of chance against the rules: higher makes the order more random.
@@ -41,6 +50,7 @@ enum SmartShuffle {
         guard items.count > 1 else { return items.map(\.id) }
         let useKeys = items.allSatisfy { $0.key != nil }
         let useTempo = items.filter { ($0.bpm ?? 0) > 0 }.count * 2 >= items.count
+        let useSound = items.filter { $0.direction != nil }.count * 2 >= items.count
         let lately = Dictionary(recent.prefix(items.count * 2).enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         // A play counts less the further back it is in the list of plays.
         func recency(_ item: Item) -> Double {
@@ -69,6 +79,10 @@ enum SmartShuffle {
                 if !previous.album.isEmpty, same(item.album, previous.album) { penalty += Weights.sameAlbum }
                 if useKeys, let from = previous.key, let to = item.key { penalty += Weights.keyStep * Double(max(0, camelotDistance(from, to) - 1)) }
                 if useTempo, let from = previous.bpm, let to = item.bpm, from > 0, to > 0 { penalty += Weights.tempoOctave * tempoGap(from, to) }
+                if useSound {
+                    if let from = previous.direction, let to = item.direction { penalty += Weights.sound * (1 - likeness(from, to)) }
+                    if let from = previous.energy, let to = item.energy { penalty += Weights.energy * abs(from - to) }
+                }
                 return -penalty
             }
             result.append(left.remove(at: pick(scores, using: &random)))
@@ -95,6 +109,12 @@ enum SmartShuffle {
 
     private static func same(_ a: String, _ b: String) -> Bool {
         a.compare(b, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+    }
+
+    /// How alike two songs sound, from 0 for not at all to 1 for the same.
+    static func likeness(_ a: [Float], _ b: [Float]) -> Double {
+        guard a.count == b.count else { return 0 }
+        return min(max(Double(zip(a, b).reduce(0) { $0 + $1.0 * $1.1 }), 0), 1)
     }
 
     // MARK: Keys and tempos
@@ -174,6 +194,27 @@ enum SmartShuffle {
                String(format: "smart shuffle    tempo gap %.2f octave a step, %.2f in a plain shuffle", smart.tempo / steps, plain.tempo / steps))
         report(smart.artist < plain.artist * 0.5,
                String(format: "smart shuffle    same artist %.1f%% of steps, %.1f%% in a plain shuffle", smart.artist / steps * 100, plain.artist / steps * 100))
+
+        // The same songs in four groups that sound alike, at an energy for each group.
+        let grouped = items.enumerated().map { i, item in
+            var item = item
+            item.key = nil
+            item.bpm = nil
+            item.direction = (0 ..< 4).map { $0 == i % 4 ? 1 : 0 }
+            item.energy = Double(i % 4) / 4
+            return item
+        }
+        let groups = Dictionary(uniqueKeysWithValues: grouped.map { ($0.id, $0.direction!) })
+        var together = (smart: 0, plain: 0)
+        for _ in 0 ..< runs {
+            for (ids, plain) in [(order(grouped, using: &random), false), (grouped.map(\.id).shuffled(using: &random), true)] {
+                let same = zip(ids, ids.dropFirst()).filter { groups[$0] == groups[$1] }.count
+                if plain { together.plain += same } else { together.smart += same }
+            }
+        }
+        report(Double(together.smart) > Double(together.plain) * 1.8,
+               String(format: "smart shuffle    a song that sounds alike follows in %.0f%% of steps, %.0f%% in a plain shuffle",
+                      Double(together.smart) / steps * 100, Double(together.plain) / steps * 100))
 
         // The five songs played last open a shuffle less often than the others.
         let recent = ["s0", "s1", "s2", "s3", "s4"]

@@ -198,6 +198,7 @@ extension AppModel {
             }
         case let .artist(name): queue.title = name
         case .queue: queue.title = String(localized: "Queue")
+        case let .preset(id): queue.title = presets[id]?.name ?? ""
         default: break
         }
         return queue

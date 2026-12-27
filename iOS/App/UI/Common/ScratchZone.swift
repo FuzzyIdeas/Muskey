@@ -100,28 +100,51 @@ struct RandomPick {
     let id: Int
     let song: Song
     let context: PlaybackContext
+    /// The new queue of the preset that the scratch plays.
+    var queue: [Song]?
     /// The player face plays the song, once the record that showed flew off.
     let flies: Bool
 }
 
 extension AppModel {
-    /// Plays a random album or playlist from its start, on the output that songs play on now. Hidden albums, recordings
+    /// Plays a new queue of the preset that plays, or of the one in front in the vinyl cabinet. Without one, it plays a
+    /// random album or playlist from its start, on the output that songs play on now. Hidden albums, recordings
     /// and albums whose songs all wait for a Mac that doesn't answer are left out, and so is the album that plays.
     /// Nothing happens while the microphone records.
     func playRandomAlbum() {
         guard studio?.state != .recording, studio?.state != .preRoll else { return }
+        if let id = (face == .songs ? frontPreset : nil) ?? playingPreset, let preset = presets[id], preset.removed != true {
+            let songs = newQueue(of: preset)
+            if let first = songs.first { return play(first, .preset(id: id), queue: songs) }
+        }
         let current = player.song.map(library.albumID(of:))
         var random = SystemRandomNumberGenerator()
         guard let (album, first) = Self.randomAlbum(of: library.artists.flatMap(\.albums), besides: current, playable: canPlay, using: &random) else {
             return Haptics.warning()
         }
+        play(first, .album(id: album.id))
+    }
+
+    /// The preset whose queue plays.
+    var playingPreset: String? {
+        if case let .preset(id) = player.context, player.song != nil { return id }
+        return nil
+    }
+
+    private func play(_ song: Song, _ context: PlaybackContext, queue: [Song]? = nil) {
         Haptics.flip()
         // The record that shows flies off as for Next, and the player face plays the song once it is gone.
         let flies = face == .player && player.song != nil && discFace == .record
         face = .player
         discFace = .record
-        randomPick = RandomPick(id: (randomPick?.id ?? 0) + 1, song: first, context: .album(id: album.id), flies: flies)
-        if !flies { Task { @MainActor in await player.play(first, context: .album(id: album.id)) } }
+        let pick = RandomPick(id: (randomPick?.id ?? 0) + 1, song: song, context: context, queue: queue, flies: flies)
+        randomPick = pick
+        if !flies { Task { @MainActor in await play(pick) } }
+    }
+
+    func play(_ pick: RandomPick) async {
+        if let queue = pick.queue { player.nextPreset(queue) }
+        await player.play(pick.song, context: pick.context)
     }
 
     /// A random album with a song that can play, and the first such song of it.

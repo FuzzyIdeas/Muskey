@@ -2328,8 +2328,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let items = album.songs.map { song -> SmartShuffle.Item in
                     let name = song.keyName ?? [song.title, album.artist, album.title]
                     let key = self.knownKey(for: name)?.key
-                    return SmartShuffle.Item(id: song.url.path, artist: album.artist, album: album.title,
-                                             key: key.map { ($0.pitchClass, $0.minor) }, bpm: self.keyCache.bpm(for: name))
+                    let sound = LibraryPresets.shared.item(song.url.path)
+                    return SmartShuffle.Item(id: song.url.path, artist: song.artist ?? album.artist, album: album.title,
+                                             key: key.map { ($0.pitchClass, $0.minor) }, bpm: self.keyCache.bpm(for: name) ?? sound?.bpm,
+                                             direction: sound?.direction, energy: sound?.energy)
                 }
                 log("albums: shuffling an album of \(album.songs.count) songs")
                 open(SmartShuffle.order(items, recent: recent).map { URL(fileURLWithPath: $0) }, follows: false)
@@ -4096,6 +4098,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let path = Self.stringOption("--transcribe") { return TranscribeTest.run(path) }
         if TestFlags.has("--dettato-download") { return ModelDownload.dettato.downloadForTesting() }
         if let path = Self.stringOption("--dettato-install") { return ModelDownload.dettato.installForTesting(path) }
+        if TestFlags.has("--sound-download") { return ModelDownload.songSound.downloadForTesting() }
+        if let path = Self.stringOption("--sound-install") { return ModelDownload.songSound.installForTesting(path) }
+        if let folder = TestFlags.value("--analyze-folder"), TestFlags.value("--library-tags") != nil { PresetsSelfTest.analyze(folder) }
+        if TestFlags.has("--print-presets") { return MainActor.assumeIsolated { PresetsSelfTest.printLibrary() } }
         if let path = Self.stringOption("--splice-dump") {
             exit(SlowStream.searchDump(path, old: Self.option("--splice-old", 3), move: Self.option("--splice-move", 0)))
         }
@@ -5092,6 +5098,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: Presets
+
+    /// How the songs of the library sound: Analyze measures them, and the presets and the smart shuffle read it.
+    @MainActor private func startAnalyzer() {
+        let analyzer = LibraryAnalyzer.shared
+        analyzer.newSongs = prefs.analyzeNewSongs
+        analyzer.known = { songs in await MainActor.run { WebRemote.shared.known(songs) } }
+        analyzer.onMeasured = { LibraryPresets.shared.refresh() }
+        analyzer.start()
+        LibraryPresets.shared.refresh()
+    }
+
+    /// The preset whose songs Muskey Player plays, with the files of its queue.
+    private var playingPreset: (id: String, files: Set<String>)?
+
+    /// Plays a new queue of songs that match the preset. Gives a reason when it can't.
+    @MainActor @discardableResult
+    func playPreset(_ id: String) -> String? {
+        let presets = LibraryPresets.shared
+        guard let preset = presets.list[id] else { return "That preset was deleted" }
+        guard model.mic == nil, model.saving == nil else { return "Muskey is recording" }
+        let songs = presets.queue(of: preset, recent: RecentSongs.load().map(\.url.path))
+        guard !songs.isEmpty else { return presets.library == nil ? "Analyze the library first" : "No songs match" }
+        log("presets: playing \(songs.count) songs of a preset")
+        open(songs.map { URL(fileURLWithPath: $0) }, follows: false)
+        playingPreset = (id, Set(songs))
+        return nil
+    }
+
+    /// The preset that plays now: nil once another list was opened.
+    @MainActor var presetNow: String? {
+        guard let playingPreset, let file = filePlayer.current?.path, playingPreset.files.contains(file), playsInFilePlayer else { return nil }
+        return playingPreset.id
+    }
+
     // MARK: Command line
 
     /// The `muskey` tool reaches the app through `CLIService`, which plays its songs here.
@@ -5114,6 +5155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebRemote.shared.songShown = { [weak self] in self?.remoteSongShown() }
         WebRemote.shared.loop = { [weak self] in self?.remoteLoop($0) }
         WebRemote.shared.shuffle = { [weak self] in self?.remoteShuffle() }
+        WebRemote.shared.playPreset = { [weak self] id in self?.playPreset(id) ?? "Muskey is closing" }
         WebRemote.shared.mic = { [weak self] in self?.remoteMic($0) }
         WebRemote.shared.volume = { [weak self] stem, volume in self?.setStemVolume(stem, (volume * 100).rounded() / 100) }
         WebRemote.shared.phoneStems = { [weak self] in self?.fadeForPhone = true }
@@ -5123,6 +5165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebRemote.shared.fileWaveform = { [weak self] in await self?.remoteFileWaveform() }
         WebRemote.shared.waveLanes = { [weak self] in self?.remoteLanes($0) ?? [] }
         WebRemote.shared.known = { [weak self] songs in songs.map { self?.knownSong($0) } }
+        startAnalyzer()
         WebRemote.shared.storeMelody = { [weak self] song, low, high, key in
             guard let self, prefs.rememberKeys else { return }
             log("library: \(keyCache.storeMelody(low: low, high: high, for: song, key: key))")
@@ -7088,6 +7131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let ids = Dictionary(queue.map { (path($0.url), $0.id.uuidString) }, uniquingKeysWith: { a, _ in a })
         let recent = RecentSongs.load().compactMap { ids[path($0.url)] }
         let songs = Dictionary((album?.songs ?? []).map { (path($0.url), $0) }, uniquingKeysWith: { a, _ in a })
+        // Shuffle of a preset makes a new queue of it, as playing it again does.
+        if album == nil, let preset = MainActor.assumeIsolated({ presetNow }) { return MainActor.assumeIsolated { playPreset(preset) } == nil }
         let items = queue.map { item -> SmartShuffle.Item in
             let key: DetectedKey?, bpm: Double?, artist: String, from: String
             if let album, let song = songs[path(item.url)] {
@@ -7098,7 +7143,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 (key, bpm) = (item.key ?? knownKey(for: name)?.key, item.bpm ?? keyCache.bpm(for: name))
                 (artist, from) = (item.artist ?? "", item.album ?? "")
             }
-            return SmartShuffle.Item(id: item.id.uuidString, artist: artist, album: from, key: key.map { ($0.pitchClass, $0.minor) }, bpm: bpm)
+            let sound = MainActor.assumeIsolated { LibraryPresets.shared.item(path(item.url)) }
+            return SmartShuffle.Item(id: item.id.uuidString, artist: artist, album: from, key: key.map { ($0.pitchClass, $0.minor) }, bpm: bpm ?? sound?.bpm,
+                                     direction: sound?.direction, energy: sound?.energy)
         }
         let order = SmartShuffle.order(items, first: current.uuidString, recent: recent).compactMap(UUID.init(uuidString:))
         filePlayer.reorder(order)

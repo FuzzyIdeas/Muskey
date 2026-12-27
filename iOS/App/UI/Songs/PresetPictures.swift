@@ -1,0 +1,91 @@
+import SwiftUI
+import UIKit
+
+/// The drawn covers of the presets, kept while the app runs. A cover that isn't drawn yet is drawn off the main thread, and
+/// the views that asked for it show it once it is.
+@MainActor @Observable
+final class PresetPictures {
+    static let shared = PresetPictures()
+
+    private var pictures: [String: UIImage] = [:]
+    @ObservationIgnored private var drawing: Set<String> = []
+
+    /// The cover `pixels` wide, with the name printed on it when `named`.
+    func picture(of preset: SongPreset, named: Bool, pixels: Int) -> UIImage? {
+        let look = Self.look(of: preset)
+        let key = "\(look.key)|\(named ? preset.name : "")|\(pixels)"
+        if let picture = pictures[key] { return picture }
+        guard drawing.insert(key).inserted else { return nil }
+        let name = named ? preset.name : nil
+        Task {
+            let drawn = await Task.detached(priority: .userInitiated) { PresetCover.draw(look, name: name, pixels: pixels).map { UIImage(cgImage: $0) } }.value
+            drawing.remove(key)
+            // Covers of presets that changed since, and of other sizes.
+            if pictures.count > 60 { pictures = [:] }
+            pictures[key] = drawn
+        }
+        return nil
+    }
+
+    /// Reading the measures of the examples takes a moment, which every frame of a riffle would wait for.
+    @ObservationIgnored private static var looks: [String: (changed: Double, songs: Int, look: PresetCover.Look)] = [:]
+
+    private static func look(of preset: SongPreset) -> PresetCover.Look {
+        if let known = looks[preset.id], known.changed == preset.changed, known.songs == preset.examples.count { return known.look }
+        let look = PresetCover.Look(preset)
+        looks[preset.id] = (preset.changed, preset.examples.count, look)
+        return look
+    }
+}
+
+/// A preset's cover at a size in points.
+struct PresetCoverView: View {
+    let preset: SongPreset
+    let side: CGFloat
+    var radius: CGFloat = 10
+    var named = false
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        ZStack {
+            if let picture = PresetPictures.shared.picture(of: preset, named: named, pixels: Int(side * scale)) {
+                Image(uiImage: picture).resizable()
+            } else {
+                Theme.fill
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75) }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A preset in the grid: its cover as one sleeve with its name under it. The iPhone's, the iPad's and the Apple TV's grids
+/// show it.
+struct PresetTileFace: View {
+    let preset: SongPreset
+    let layout: SongsSleeveLayout
+    var playing = false
+    var titleFont = Theme.font(13, .semibold)
+    var textGap: CGFloat = 6
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            PresetCoverView(preset: preset, side: layout.sleeve, radius: SongsSleeve.radius)
+                .background {
+                    SleeveFlowShadow(width: layout.sleeve, height: layout.sleeve, corner: SongsSleeve.radius,
+                                     blur: layout.sleeve * 0.035, y: layout.sleeve * 0.025)
+                }
+                .padding(.bottom, textGap)
+            Text(verbatim: preset.name)
+                .font(titleFont)
+                .foregroundStyle(playing ? Theme.honeyText : Theme.ink)
+                .lineLimit(2)
+                .frame(width: layout.sleeve, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: layout.tile, alignment: .topLeading)
+    }
+}

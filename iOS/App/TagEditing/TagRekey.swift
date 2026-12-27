@@ -13,7 +13,7 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "tags")
 ///   (album ids), when every song of the album moved to the new album
 /// - Hidden songs (id and hash) and hidden albums
 /// - the key shifts of each song (`SongMemoryStore`) and the melody ranges of Voice range detection (memory key)
-/// - the keys and tempos that Analyze found (id and size)
+/// - the keys and tempos that Analyze found, and how the song sounds (id and size)
 /// - lyrics, which are kept by title, artist, album and length
 /// - the stems that the iPhone separated, renamed to the new memory key, and the stems copied from a Mac
 /// - the copies of Mac songs (`MacCache`, by song id)
@@ -40,11 +40,12 @@ enum TagRekey {
         var player: Player?
         var artwork: ArtworkStore?
         var accurate: AccurateStems?
+        var sounds: SongSounds?
 
         static func of(_ model: AppModel) -> Stores {
             Stores(library: model.library, settings: model.settings, memory: model.player.memory, voice: model.voice, analysis: .shared,
                    lyrics: (model.lyricsService as? LiveLyricsService)?.cache, stems: StemsCacheFile.folder, macCache: (model.mac as? MacLink)?.cache,
-                   player: model.player, artwork: model.artwork, accurate: model.accurate)
+                   player: model.player, artwork: model.artwork, accurate: model.accurate, sounds: model.sounds)
         }
     }
 
@@ -143,6 +144,7 @@ enum TagRekey {
             }
             stores.accurate?.retagged(from: old, to: new)
             stores.analysis?.rekey(from: old, to: new)
+            stores.sounds?.rekey(from: old, to: new)
             let oldLyrics = LyricsCache.key(LiveLyricsService.query(old)), newLyrics = LyricsCache.key(LiveLyricsService.query(new))
             stores.lyrics?.move(oldLyrics, to: newLyrics)
             if !old.isLocal { stores.macCache?.rekey(from: old.id, to: new.id, hash: new.contentHash) }

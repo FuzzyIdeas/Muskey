@@ -34,12 +34,12 @@ struct SongsAnalyzeButton: View {
             .buttonStyle(.plain)
             .fixedSize()
             .accessibilityLabel("Stop analysis")
-            .accessibilityValue("\(progress.done) of \(progress.total) keys")
+            .accessibilityValue("\(progress.done) of \(progress.total) songs")
             .accessibilityIdentifier("analyze-progress")
         } else if offersStart, keys.canAnalyze(songs) {
             Button {
                 Haptics.tap()
-                keys.analyze(songs)
+                model.analyze(songs)
             } label: {
                 Text("Analyze")
                     .font(Theme.font(12, .semibold))
@@ -51,7 +51,7 @@ struct SongsAnalyzeButton: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
-            .accessibilityLabel("Analyze keys")
+            .accessibilityLabel("Analyze songs")
             .accessibilityIdentifier("analyze")
         }
     }

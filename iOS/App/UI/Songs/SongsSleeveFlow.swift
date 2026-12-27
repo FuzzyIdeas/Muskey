@@ -103,7 +103,7 @@ private struct FullScreenFlow: ViewModifier {
 /// sheet. In landscape the sleeves stand in a row, with the title under the front cover.
 ///
 /// The top shelf stands one swipe back from the first album, behind a soft stop: the albums put on it, newest nearest,
-/// and the Recordings box before them while there are recordings, which a tap opens. The flow still starts on the first
+/// then the presets, which a tap plays, and the Recordings box before them while there are recordings, which a tap opens. The flow still starts on the first
 /// album, so the shelf is there to reach but never in the way. The hidden albums stand on the bottom shelf, one swipe
 /// on from the last album, behind a soft stop as well.
 struct SongsSleeveFlow: View {
@@ -156,6 +156,24 @@ struct SongsSleeveFlow: View {
         return RecordingsBox(model.studio?.recordings ?? [])
     }
 
+    /// The presets between the box and the top shelf, the newest nearest to the shelf.
+    private var presets: [SongPreset] { rail == nil && pick == nil ? model.shownPresets : [] }
+
+    /// The preset at a place before the albums, or nil at the Recordings box.
+    private func preset(at place: Int, presets: [SongPreset]) -> SongPreset? {
+        let slot = place + presets.count
+        return presets.indices.contains(slot) ? presets[slot] : nil
+    }
+
+    /// The sleeves before the first album, once the flow has room for them.
+    private func openers(box: RecordingsBox?, boxImage: UIImage?, presets: [SongPreset], side: CGFloat) -> [SleeveFlowOpener] {
+        guard flow.lead > 0, flow.lead == presets.count + (box == nil ? 0 : 1) else { return [] }
+        // Smaller than the screen's pixels: the drawing is soft lines, and a dozen of them stay in memory.
+        let pixels = min(Int(side * displayScale), 720)
+        return (box == nil ? [] : [SleeveFlowOpener(id: RecordingsBox.flipID, image: boxImage)])
+            + presets.map { SleeveFlowOpener(id: $0.id, image: PresetPictures.shared.picture(of: $0, named: true, pixels: pixels)) }
+    }
+
     /// The rail stands on the album or playlist that plays: its place among the albums. Nil on the songs face, whose riffle
     /// stays where it was left, and for a song that no album lists.
     private var railFront: Int? {
@@ -204,12 +222,14 @@ struct SongsSleeveFlow: View {
         let layout = SleeveFlowLayout(size: shown, vertical: vertical, insets: insets, rail: rail != nil, column: column,
                                       bleed: bleed, foot: foot, riffle: riffle, screen: screen)
         let box = box
-        let lead = box == nil ? 0 : 1
+        let presets = presets
+        let lead = presets.count + (box == nil ? 0 : 1)
         let boxKey = box.map { RecordingsBoxPicture.key($0, side: layout.side, scale: displayScale) }
-        // Only once the flow has room for the box before the first album, and its picture is drawn.
-        let boxImage = flow.lead > 0 && boxPicture?.key == boxKey ? boxPicture?.image : nil
-        let boxInFront = flow.lead > 0 && flow.front < 0
-        let front = boxInFront ? nil : albums.indices.contains(flow.front) ? albums[flow.front] : albums.first
+        let openers = openers(box: box, boxImage: boxPicture?.key == boxKey ? boxPicture?.image : nil, presets: presets, side: layout.side)
+        let before = flow.lead > 0 && flow.front < 0
+        let presetInFront = before ? preset(at: flow.front, presets: presets) : nil
+        let boxInFront = before && presetInFront == nil
+        let front = before ? nil : albums.indices.contains(flow.front) ? albums[flow.front] : albums.first
         let waitingID = front.flatMap { waiting($0) ? $0.id : nil }
         let flippedID = flow.flippedID
         let flipped = flippedID.flatMap { id in albums.firstIndex { $0.id == id } }
@@ -228,7 +248,7 @@ struct SongsSleeveFlow: View {
                     let focus: SleeveFlowFocus.Kind? = column ? .column : edgeBlur && rail == nil ? edgeBands(layout) : nil
                     if !SleeveFlowMeter.bare {
                         SleeveFlowStacks(albums: albums, flow: flow, layout: layout, near: near, expandedID: state.expandedAlbumID,
-                                         waitingID: waitingID, flippedID: turned, boxImage: boxImage, focus: focus, artwork: model.artwork)
+                                         waitingID: waitingID, flippedID: turned, openers: openers, focus: focus, artwork: model.artwork)
                             .frame(width: layout.size.width, height: layout.size.height)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
@@ -236,7 +256,7 @@ struct SongsSleeveFlow: View {
                     if near > 0 || turned != nil {
                         SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: state.expandedAlbumID,
                                         playingID: model.player.song.map(model.library.albumID(of:)), spinning: model.player.isPlaying,
-                                        waitingID: waitingID, flippedID: turned, boxImage: boxImage, near: near)
+                                        waitingID: waitingID, flippedID: turned, openers: openers, near: near)
                             .transaction { $0.animation = nil }
                     }
                     // The page's colour behind the status bar and the buttons, over the blurred ends of the stacks.
@@ -276,8 +296,9 @@ struct SongsSleeveFlow: View {
                     layers.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
-            .modifier(SleeveFlowVoiceOver(front: front, value: boxInFront ? box?.voiceValue ?? "" : front.map(value) ?? "", flow: flow, state: state,
-                                          rowID: Self.rowID, box: boxInFront, openRecordings: openRecordings, pick: pick))
+            .modifier(SleeveFlowVoiceOver(front: front, value: presetInFront.map { "\($0.name), Preset" } ?? (boxInFront ? box?.voiceValue ?? "" : front.map(value) ?? ""),
+                                          flow: flow, state: state, rowID: Self.rowID, box: boxInFront, preset: presetInFront,
+                                          openRecordings: openRecordings, pick: pick))
             .accessibilityIdentifier(rail == nil ? "sleeve-flow" : "rail-flow")
             // Outside the flow's one VoiceOver element, so the back's songs can be reached one by one.
             if let flipped {
@@ -330,6 +351,13 @@ struct SongsSleeveFlow: View {
             }
         }
         .onChange(of: vertical, initial: true) { _, vertical in flow.vertical = vertical }
+        // A scratch over the preset in front plays it.
+        .onChange(of: presetInFront?.id, initial: true) { _, id in
+            if rail == nil, pick == nil { model.frontPreset = id }
+        }
+        .onDisappear {
+            if rail == nil, pick == nil { model.frontPreset = nil }
+        }
         .onChange(of: albums.count) { _, count in flow.setCount(count) }
         // The first recording made or the last one deleted, or the studio's list read late at launch.
         .onChange(of: lead) { _, lead in flow.setLead(lead, shelf: shelf, hidden: hidden, count: albums.count) }
@@ -424,7 +452,7 @@ struct SongsSleeveFlow: View {
             let empty = y > flow.backHeading + 1 + flow.backSongsEnd
             return !flow.backReady || y < flow.backHeading || empty ? .backHeading : .back
         }
-        // The Recordings box has no back, so a drag across it riffles.
+        // The Recordings box and the presets have no back, so a drag across them riffles.
         return flow.front >= 0 && abs(flow.pos - Double(flow.front)) < 0.3 ? .front : .outside
     }
 
@@ -451,8 +479,8 @@ struct SongsSleeveFlow: View {
             : "\(album.title), \(Self.subtitle(album)), \(place)"
     }
 
-    /// The sleeve under a point of the flow, the nearest to the eye where several overlap: an album's index, or -1 for
-    /// the Recordings box.
+    /// The sleeve under a point of the flow, the nearest to the eye where several overlap: an album's index, or a place
+    /// under 0 for the Recordings box or a preset.
     private func sleeve(at point: CGPoint, layout: SleeveFlowLayout) -> Int? {
         let count = albums.count
         guard count > 0 else { return nil }
@@ -493,7 +521,8 @@ struct SongsSleeveFlow: View {
         flow.settle()
         guard abs(flow.pos - Double(index)) < 0.12 else { return }
         if let pick { return pick(albums[index]) }
-        if index < 0 { openRecordings() } else { state.playAlbum(albums[index], row: Self.rowID) }
+        if index >= 0 { return state.playAlbum(albums[index], row: Self.rowID) }
+        if let preset = preset(at: index, presets: presets) { state.playPreset(preset) } else { openRecordings() }
     }
 
     /// The recording screen turned over to its list of recordings. The box never starts a recording.
@@ -506,8 +535,12 @@ struct SongsSleeveFlow: View {
         if flow.flippedID != nil, layout.placed(flow).front.contains(point) { return }
         flow.settle()
         guard pick == nil else { return }
-        // The Recordings box has no songs to open.
-        guard !state.searching || rail != nil, let index = sleeve(at: point, layout: layout), index == flow.front, index >= 0 else { return }
+        guard !state.searching || rail != nil, let index = sleeve(at: point, layout: layout), index == flow.front else { return }
+        // A preset opens its screen, and the Recordings box has no songs to open.
+        guard index >= 0 else {
+            if let preset = preset(at: index, presets: presets) { state.editPreset(preset) }
+            return
+        }
         // The rail opens the album's songs on the songs face.
         if rail != nil {
             state.closeSearch()
@@ -530,6 +563,7 @@ private struct SleeveFlowVoiceOver: ViewModifier {
     let rowID: String
     /// The Recordings box is in front.
     let box: Bool
+    var preset: SongPreset?
     let openRecordings: () -> Void
     var pick: ((Album) -> Void)?
 
@@ -549,10 +583,14 @@ private struct SleeveFlowVoiceOver: ViewModifier {
                 @unknown default: break
                 }
             }
-            .accessibilityAction { if box { openRecordings() } else { play() } }
+            .accessibilityAction { if let preset { state.playPreset(preset) } else if box { openRecordings() } else { play() } }
             .accessibilityActions {
                 if pick != nil {
                     Button("Use cover") { play() }
+                } else if let preset {
+                    Button("Play") { state.playPreset(preset) }
+                    Button("Edit preset") { state.editPreset(preset) }
+                    Button("Delete preset") { state.deletePreset(preset.id) }
                 } else if box {
                     Button("Recordings") { openRecordings() }
                 } else {

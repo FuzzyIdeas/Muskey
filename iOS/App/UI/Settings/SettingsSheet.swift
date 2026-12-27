@@ -116,6 +116,14 @@ struct SettingsSheet: View {
                         .listRowBackground(Theme.card)
                         .accessibilityIdentifier("toggle.loudness")
                         .onChange(of: settings.loudnessNormalization) { model.player.refreshLevel() }
+                    AnalyzeLibraryRow()
+                        .listRowBackground(Theme.card)
+                    // The Mac that the library syncs with measures its new songs.
+                    if model.mac?.syncMac == nil {
+                        Toggle("Analyze new songs", isOn: $settings.analyzeNewSongs)
+                            .listRowBackground(Theme.card)
+                            .accessibilityIdentifier("toggle.analyze-new")
+                    }
                     Toggle("Save analysis in tags", isOn: $settings.saveAnalysisTags)
                         .listRowBackground(Theme.card)
                         .accessibilityIdentifier("toggle.analysis-tags")

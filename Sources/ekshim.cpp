@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <map>
+#include <mutex>
 #include <memory>
 #include <string>
 #include <vector>
@@ -17,6 +18,9 @@ static const std::map<std::string, int> pitchClasses = {
     {"Gb", 6}, {"G", 7}, {"G#", 8}, {"Ab", 8}, {"A", 9}, {"A#", 10}, {"Bb", 10}, {"B", 11},
 };
 
+// Essentia's factory isn't made for two callers at once: Analyze can measure a song while the song that plays is listened to.
+static std::mutex essentiaLock;
+
 static void initEssentia() {
     if (essentia::isInitialized()) return;
     essentia::infoLevelActive = false;
@@ -25,6 +29,7 @@ static void initEssentia() {
 }
 
 EKResult ek_key(const float *samples, unsigned int count, double rate, const char *profile) {
+    std::lock_guard<std::mutex> guard(essentiaLock);
     EKResult result = {-1, 0, 0};
     initEssentia();
 
@@ -52,6 +57,7 @@ EKResult ek_key(const float *samples, unsigned int count, double rate, const cha
 }
 
 EKTempo ek_tempo(const float *samples, unsigned int count, const char *method) {
+    std::lock_guard<std::mutex> guard(essentiaLock);
     EKTempo result = {0, 0};
     initEssentia();
 
@@ -84,6 +90,7 @@ EKTempo ek_tempo(const float *samples, unsigned int count, const char *method) {
 }
 
 int ek_beats(const float *samples, unsigned int count, float *ticks, int capacity, float *bpm) {
+    std::lock_guard<std::mutex> guard(essentiaLock);
     initEssentia();
     *bpm = 0;
     std::vector<Real> audio(samples, samples + count), found, estimates, intervals;
@@ -110,6 +117,7 @@ int ek_beats(const float *samples, unsigned int count, float *ticks, int capacit
 }
 
 int ek_onsets(const float *samples, unsigned int count, float *onsets, int capacity) {
+    std::lock_guard<std::mutex> guard(essentiaLock);
     initEssentia();
     std::vector<Real> audio(samples, samples + count), found;
     Real rate = 0;
@@ -130,7 +138,59 @@ int ek_onsets(const float *samples, unsigned int count, float *onsets, int capac
     return n;
 }
 
+EKSound ek_sound(const float *samples, unsigned int count) {
+    std::lock_guard<std::mutex> guard(essentiaLock);
+    EKSound result = {0, 0, 0, 0};
+    initEssentia();
+    const size_t frameSize = 2048, step = 8192;
+    std::vector<Real> audio(samples, samples + count), dfa, onsets, frame, windowed, spectrum;
+    Real danceability = 0, rate = 0, centroid = 0;
+    try {
+        std::unique_ptr<Algorithm> dance(AlgorithmFactory::create("Danceability"));
+        dance->input("signal").set(audio);
+        dance->output("danceability").set(danceability);
+        dance->output("dfa").set(dfa);
+        dance->compute();
+        std::unique_ptr<Algorithm> detector(AlgorithmFactory::create("OnsetRate"));
+        detector->input("signal").set(audio);
+        detector->output("onsets").set(onsets);
+        detector->output("onsetRate").set(rate);
+        detector->compute();
+        std::unique_ptr<Algorithm> window(AlgorithmFactory::create("Windowing", "type", std::string("hann")));
+        std::unique_ptr<Algorithm> fft(AlgorithmFactory::create("Spectrum"));
+        std::unique_ptr<Algorithm> middle(AlgorithmFactory::create("Centroid", "range", 22050.0));
+        window->input("frame").set(frame);
+        window->output("frame").set(windowed);
+        fft->input("frame").set(windowed);
+        fft->output("spectrum").set(spectrum);
+        middle->input("array").set(spectrum);
+        middle->output("centroid").set(centroid);
+        double sum = 0;
+        int frames = 0;
+        for (size_t i = 0; i + frameSize < audio.size(); i += step) {
+            frame.assign(audio.begin() + i, audio.begin() + i + frameSize);
+            double energy = 0;
+            for (Real x : frame) energy += x * x;
+            if (energy < 1e-4) continue;
+            window->compute();
+            fft->compute();
+            middle->compute();
+            sum += centroid;
+            frames++;
+        }
+        if (frames) result.centroid = (float)(sum / frames);
+    } catch (const std::exception &) {
+        return result;
+    }
+    if (!std::isfinite(danceability) || !std::isfinite(rate) || !std::isfinite(result.centroid)) return result;
+    result.danceability = danceability;
+    result.onsetRate = rate;
+    result.found = 1;
+    return result;
+}
+
 int ek_chords(const float *samples, unsigned int count, const float *ticks, int nticks, int *roots, int *minors, float *strengths, int capacity) {
+    std::lock_guard<std::mutex> guard(essentiaLock);
     initEssentia();
     const int frameSize = 8192, hop = 2048;
     const Real rate = 44100;

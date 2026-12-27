@@ -13,6 +13,7 @@ final class CarPlayController: NSObject {
 
     private(set) var home: CPListTemplate!
     private(set) var albumsTemplate: CPListTemplate?
+    private(set) var presetsTemplate: CPListTemplate?
     /// Albums in the order of the last Smart or Random draw, by id, kept until the next draw.
     private var drawnAlbums: [String] = []
     /// The page of A–Z that the grids show.
@@ -82,7 +83,7 @@ final class CarPlayController: NSObject {
         let library = model.library, settings = model.settings, player = model.player
         watchers = [
             // A Mac that stops or starts answering dims or brings back its songs that have no copy on the iPhone.
-            ChangeWatcher({ [weak self] in _ = library.localSongs; _ = library.macSongs; _ = library.hidden; _ = library.shelfMarks; _ = settings.carPlayColumns; _ = library.recentIDs; _ = library.queueIDs; _ = self?.model.macStatuses }) { [weak self] in self?.scheduleRefresh() },
+            ChangeWatcher({ [weak self] in _ = library.localSongs; _ = library.macSongs; _ = library.hidden; _ = library.shelfMarks; _ = settings.carPlayColumns; _ = self?.model.shownPresets; _ = library.recentIDs; _ = library.queueIDs; _ = self?.model.macStatuses }) { [weak self] in self?.scheduleRefresh() },
             ChangeWatcher({ _ = settings.lyricsScreen }) { [weak self] in self?.lyricsSettingChanged() },
             ChangeWatcher({ [weak self] in _ = self?.model.lyrics }) { [weak self] in self?.lyricsChanged() },
             ChangeWatcher({ _ = player.repeatSong; _ = player.volumes; _ = player.stemsState; _ = player.separationProgress; _ = player.isShuffled; _ = player.canShuffle }) { [weak self] in self?.playerChanged() },
@@ -193,11 +194,11 @@ final class CarPlayController: NSObject {
 
     // MARK: Home
 
-    /// Home is one grid: Recents, Queue, Artists and Albums, then the top shelf, then as many albums as a car screen
+    /// Home is one grid: Recents, Queue, Artists, Albums and Presets, then the top shelf, then as many albums as a car screen
     /// lists, in the order that the bar's left button picks. A cover here plays its album, since that is what a drive needs most; the
     /// Albums tile opens the same covers for picking a song.
     func homeSections() -> [CPListSection] {
-        gridSections([.recents, .queue, .artists, .albums] + gridAlbums().map { .album($0) }) { [weak self] tile in
+        gridSections([.recents, .queue, .artists, .albums] + (model.shownPresets.isEmpty ? [] : [.presets]) + gridAlbums().map { .album($0) }) { [weak self] tile in
             self?.open(tile)
         }
     }
@@ -209,10 +210,15 @@ final class CarPlayController: NSObject {
         }
     }
 
+    /// The Presets screen, the newest first: a tap plays a new queue of the preset.
+    func presetsSections() -> [CPListSection] {
+        gridSections(model.shownPresets.reversed().map { .preset($0) }) { [weak self] tile in self?.open(tile) }
+    }
+
     // MARK: Album order
 
-    /// How many covers a grid holds: as many rows as CarPlay lists, less the four tiles at the start of Home.
-    var albumsPerGrid: Int { max(1, Int(CPListTemplate.maximumItemCount) * tilesPerRow - 4) }
+    /// How many covers a grid holds: as many rows as CarPlay lists, less the tiles at the start of Home.
+    var albumsPerGrid: Int { max(1, Int(CPListTemplate.maximumItemCount) * tilesPerRow - (model.shownPresets.isEmpty ? 4 : 5)) }
 
     /// The tiles of one image row: the most that CarPlay takes and that fill whole lines on this car's screen. A row
     /// always starts on a new line, so any other number leaves empty places at the end of every row.
@@ -322,8 +328,9 @@ final class CarPlayController: NSObject {
     }
 
     enum HomeTile {
-        case recents, queue, artists, albums
+        case recents, queue, artists, albums, presets
         case album(Album)
+        case preset(SongPreset)
     }
 
     private func homeElement(_ tile: HomeTile) -> CPListImageRowItemImageGridElement {
@@ -343,6 +350,14 @@ final class CarPlayController: NSObject {
         case .albums:
             return CPListImageRowItemImageGridElement(image: CarPlayArt.tile(symbol: "square.stack", size: size, scale: scale),
                                                       imageShape: .roundedRectangle, title: "Albums", accessorySymbolName: nil)
+        case .presets:
+            return CPListImageRowItemImageGridElement(image: CarPlayArt.tile(symbol: "dial.medium", size: size, scale: scale),
+                                                      imageShape: .roundedRectangle, title: "Presets", accessorySymbolName: nil)
+        case let .preset(preset):
+            let pixels = Int(min(size.width, size.height) * scale)
+            let cover = PresetCover.draw(PresetCover.Look(preset), name: nil, pixels: pixels).map { UIImage(cgImage: $0, scale: scale, orientation: .up) }
+            return CPListImageRowItemImageGridElement(image: cover ?? CarPlayArt.tile(symbol: "dial.medium", size: size, scale: scale),
+                                                      imageShape: .roundedRectangle, title: preset.name, accessorySymbolName: nil)
         case let .album(album):
             let element = albumElement(album)
             element.accessibilityLabel = "\(album.title), \(album.artist)"
@@ -356,8 +371,16 @@ final class CarPlayController: NSObject {
         case .queue: showQueue()
         case .artists: showArtists()
         case .albums: showAlbums()
+        case .presets: showPresets()
         case let .album(album): playAlbum(album)
+        case let .preset(preset): playPreset(preset)
         }
+    }
+
+    /// Plays a new queue of a preset. The preset that plays only shows Now Playing.
+    func playPreset(_ preset: SongPreset) {
+        guard model.playingPreset == preset.id || model.playPreset(preset.id) else { return }
+        showNowPlaying()
     }
 
     /// Plays an album from its first song that can play. An album that already plays only shows Now Playing, as on the
@@ -401,6 +424,12 @@ final class CarPlayController: NSObject {
         let template = CPListTemplate(title: "Albums", sections: albumsSections())
         setGridButtons(template)
         albumsTemplate = template
+        push(template)
+    }
+
+    func showPresets() {
+        let template = CPListTemplate(title: "Presets", sections: presetsSections())
+        presetsTemplate = template
         push(template)
     }
 
@@ -703,6 +732,7 @@ final class CarPlayController: NSObject {
         setGridButtons(home)
         albumsTemplate?.updateSections(albumsSections())
         setGridButtons(albumsTemplate)
+        presetsTemplate?.updateSections(presetsSections())
         artistsTemplate?.updateSections([artistsSection()])
         if artistsTemplate != nil { markPlaying() }
         if let template = albumTemplate, let id = album?.id {
@@ -720,6 +750,7 @@ final class CarPlayController: NSObject {
         let open = navigation.templates
         func isOpen(_ t: CPTemplate?) -> Bool { t.map { t in open.contains { $0 === t } } ?? false }
         if !isOpen(albumsTemplate) { albumsTemplate = nil }
+        if !isOpen(presetsTemplate) { presetsTemplate = nil }
         if !isOpen(artistsTemplate) { artistsTemplate = nil }
         if !isOpen(albumTemplate) { albumTemplate = nil; album = nil }
         if !isOpen(recentsTemplate) { recentsTemplate = nil }

@@ -69,6 +69,16 @@ final class ModelDownload: NSObject, ObservableObject {
         }, install: { zip in try ModelDownload.installAligner(from: zip) }
     )
 
+    /// The model that hears what a song sounds like, for the presets and the smart shuffle.
+    static let songSound = ModelDownload(
+        name: "song analysis model",
+        hosted: .songSound,
+        installed: { SongListener.installed }, remove: {
+            SongListener.unload()
+            try? FileManager.default.removeItem(at: SongListener.folder)
+        }, install: { zip in try ModelDownload.installSongSound(from: zip) }
+    )
+
     /// DeFormer-S, which separates twelve instruments once for a song, many times slower than the live stems.
     static let accurate = ModelDownload(
         name: "accurate separation model",
@@ -282,6 +292,24 @@ final class ModelDownload: NSObject, ObservableObject {
             try FileManager.default.moveItem(at: unpacked.appending(path: file), to: ready.appending(path: file))
         }
         try place(ready, at: Dettato.folder)
+    }
+
+    /// Unzips the song analysis model, compiles it for this Mac and puts it where it loads from.
+    nonisolated static func installSongSound(from zip: URL) throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "muskey-sound-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["-x", "-k", zip.path, folder.path]
+        try ditto.run()
+        ditto.waitUntilExit()
+        guard ditto.terminationStatus == 0 else { throw StemError.unpack }
+        let unpacked = folder.appending(path: "SongSound"), ready = folder.appending(path: "Ready")
+        try FileManager.default.createDirectory(at: ready, withIntermediateDirectories: true)
+        let compiled = try MLModel.compileModel(at: unpacked.appending(path: "SongSound.mlpackage"))
+        try FileManager.default.moveItem(at: compiled, to: ready.appending(path: "SongSound.mlmodelc"))
+        try FileManager.default.moveItem(at: unpacked.appending(path: "NOTICE.txt"), to: ready.appending(path: "NOTICE.txt"))
+        try place(ready, at: SongListener.folder)
     }
 
     /// Unzips the lyrics timing model, compiles it for this Mac and puts it with its list of characters where it loads from.

@@ -19,7 +19,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "WebRemote")
     }
 
     struct Item: Encodable, Equatable {
-        /// `album`, `playlist`, `save` or `model`.
+        /// `album`, `playlist`, `save`, `analyze` or `model`.
         let kind: String
         /// The same while the operation lasts: `album:<job>` for an add and the songs of a playlist, `save`, and
         /// `model:<name>`. `POST /api/work` names it.
@@ -39,7 +39,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "WebRemote")
     }
 
     static func answer() -> Answer {
-        let items = albums() + [save()].compactMap(\.self) + models()
+        let items = albums() + [save(), analyze()].compactMap(\.self) + models()
         // Failures first, since they wait for a person, as on the iPhone.
         return Answer(accurate: WebRemote.accurateStatus().job, items: items.filter { $0.state == "failed" } + items.filter { $0.state != "failed" })
     }
@@ -89,12 +89,21 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "WebRemote")
         return Item(kind: "save", id: "save", title: saving.name, line: line, progress: saving.progress, actions: ["stop"], symbol: "square.and.arrow.down")
     }
 
+    /// Analyze over the whole library.
+    private static func analyze() -> Item? {
+        let analyzer = LibraryAnalyzer.shared
+        guard analyzer.running, let progress = analyzer.progress, progress.total > 0 else { return nil }
+        return Item(kind: "analyze", id: "analyze", title: "Library", line: "Analyzing · \(progress.done) of \(progress.total)",
+                    progress: Double(progress.done) / Double(progress.total), actions: ["stop"], symbol: "waveform")
+    }
+
     /// The models that Muskey downloads on the Mac, named as the iPhone app names its own.
     private static let downloads: [(id: String, title: String, model: () -> ModelDownload)] = [
         ("stems", "Instrument separation model", { .stems }),
         ("winds", "Wind instruments model", { .winds }),
         ("dettato", "Note transcription model", { .dettato }),
         ("aligner", "Lyrics timing model", { .aligner }),
+        ("sound", "Song analysis model", { .songSound }),
         ("whisper", "Whisper model", { .whisper }),
         ("accurate", "Accurate separation model", { .accurate }),
     ]
@@ -126,6 +135,10 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "WebRemote")
         let parts = id.split(separator: ":", maxSplits: 1).map(String.init)
         let rest = parts.count == 2 ? parts[1] : ""
         switch parts.first {
+        case "analyze":
+            guard action == "stop", LibraryAnalyzer.shared.running else { return false }
+            LibraryAnalyzer.shared.stop()
+            return true
         case "album":
             guard let album = ActiveDownloads.shared.albums.first(where: { $0.id == rest }) else { return false }
             switch action {

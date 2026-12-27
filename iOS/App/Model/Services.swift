@@ -142,6 +142,8 @@ struct SongFacts: Sendable, Equatable {
     /// Integrated loudness in LUFS and the sample peak.
     var loudness: Double?
     var peak: Double?
+    /// How the song sounds (`SongSound.text`).
+    var sound: String?
 }
 
 /// One timed lyrics line.
@@ -391,11 +393,22 @@ protocol MacService: AnyObject {
     /// Sends the top shelf and the hidden albums to the current Mac, which keeps the newer change of each album, and
     /// gives the Mac's lists after them. Throws for a Mac that doesn't answer or is too old to share them.
     func exchangeShelves(_ marks: ShelfMarks) async throws -> ShelfMarks
+    /// Sends the presets to the current Mac, and takes back the list that both have after it.
+    func exchangePresets(_ list: SongPresetList) async throws -> SongPresetList
+    /// How the current Mac's songs sound, by their paths there. Throws when nothing changed since `version`, or for a Mac too
+    /// old to know.
+    func sounds(since version: String?) async throws -> SongSounds.MacSounds
+    /// The Mac has the song analysis model. Nil from a Mac that doesn't answer or that can't measure songs.
+    func soundModel(of mac: MacInfo) -> Bool?
+    /// The current Mac answers, and measures how this song sounds when it is asked for its key.
+    func measures(_ song: Song) -> Bool
+    /// Analyze over the library of a Mac: `start`, `stop`, or nil to ask how far it got.
+    func analyzeLibrary(_ action: String?, on mac: MacInfo) async throws -> MacWire.Analyze
     /// Has the Mac write the timing of the lyrics into the tags of one of its songs. Throws for a Mac that doesn't
     /// answer or is too old to keep it.
     func keep(_ timing: LyricsTiming, of song: Song) async throws
     /// Analyze: the key and tempo that the Mac knows for one of its songs, or that a short listen on the Mac finds now.
-    func key(of song: Song) async throws -> (key: String?, bpm: Double?)
+    func key(of song: Song) async throws -> SongFacts
     /// Where songs that play on the Mac are heard.
     var output: MacOutput { get set }
     /// Sends a change to the Mac while a song streams from it.
@@ -447,6 +460,11 @@ extension MacService {
     func instrumentsMac() -> MacInfo? { nil }
 
     func exchangeShelves(_ marks: ShelfMarks) async throws -> ShelfMarks { throw MacLink.Failure.noMac }
+    func exchangePresets(_ list: SongPresetList) async throws -> SongPresetList { throw MacLink.Failure.noMac }
+    func sounds(since version: String?) async throws -> SongSounds.MacSounds { throw MacLink.Failure.noMac }
+    func soundModel(of mac: MacInfo) -> Bool? { nil }
+    func measures(_ song: Song) -> Bool { false }
+    func analyzeLibrary(_ action: String?, on mac: MacInfo) async throws -> MacWire.Analyze { throw MacLink.Failure.noMac }
     func keep(_ timing: LyricsTiming, of song: Song) async throws { throw MacLink.Failure.noMac }
 
     func instruments(_ file: URL, window: Double, on mac: MacInfo, progress: @escaping @MainActor (Double) -> Void) async throws -> [[Float]] {
@@ -463,7 +481,7 @@ extension MacService {
 
 /// The downloadable Core ML models.
 enum ModelKind: String, CaseIterable, Codable, Sendable, Identifiable {
-    case instruments, lyricsTiming, winds, notes
+    case instruments, lyricsTiming, winds, notes, sound
     var id: String { rawValue }
     var name: String {
         switch self {
@@ -471,6 +489,7 @@ enum ModelKind: String, CaseIterable, Codable, Sendable, Identifiable {
         case .lyricsTiming: "Lyrics timing"
         case .winds: "Wind instruments"
         case .notes: "Note transcription"
+        case .sound: "Song analysis"
         }
     }
 
@@ -481,6 +500,7 @@ enum ModelKind: String, CaseIterable, Codable, Sendable, Identifiable {
         case .lyricsTiming: 289_322_828
         case .winds: 82_776_494
         case .notes: 33_437_377
+        case .sound: 25_781_845
         }
     }
 }

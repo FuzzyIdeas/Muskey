@@ -33,14 +33,14 @@ struct TVFlow: View {
         let flippedID = flow.flippedID
         let flipped = flippedID == RecordingsBox.flipID ? (recordings == nil ? nil : -1) : flippedID.flatMap { id in albums.firstIndex { $0.id == id } }
         let turned = flipped == nil ? nil : flippedID
-        let box = flow.lead > 0 ? boxImage : nil
+        let openers = flow.lead > 0 ? [SleeveFlowOpener(id: RecordingsBox.flipID, image: boxImage)] : []
         ZStack(alignment: .topLeading) {
             SleeveFlowStacks(albums: albums, flow: flow, layout: layout, near: SleeveFlowStage.rowNear, expandedID: nil, waitingID: nil,
-                             flippedID: turned, boxImage: box, focus: .bands(start: Self.edgeBand, end: Self.edgeBand), artwork: artwork)
+                             flippedID: turned, openers: openers, focus: .bands(start: Self.edgeBand, end: Self.edgeBand), artwork: artwork)
                 .frame(width: layout.size.width, height: layout.size.height)
                 .allowsHitTesting(false)
             SleeveFlowStage(albums: albums, flow: flow, layout: layout, expandedID: nil, playingID: playingID, spinning: spinning,
-                            waitingID: nil, flippedID: turned, boxImage: box, near: SleeveFlowStage.rowNear,
+                            waitingID: nil, flippedID: turned, openers: openers, near: SleeveFlowStage.rowNear,
                             pulse: reduceMotion ? nil : { AnyView(TVGroovePulse(size: $0, paused: flow.fast)) })
                 .transaction { $0.animation = nil }
             SleeveFlowCaption(albums: albums, flow: flow, layout: layout, waitingID: nil)

@@ -4,7 +4,7 @@ import Foundation
 /// What Analyze finds in a song, kept in its file's tags so that a tagged song never has to be analysed again, on the
 /// Mac, on the iPhone or in another app: the key (TKEY in an MP3, the `initialkey` freeform atom in an M4A, the names
 /// that DJ apps use), the tempo (TBPM, `tmpo`) and ReplayGain 2.0's track gain and peak, from which the loudness is
-/// worked out again. Analyze only fills the fields that a file lacks, so values that another app wrote stay.
+/// worked out again. How the song sounds (`SongSound`) goes in a tag of Muskey's. Analyze only fills the fields that a file lacks, so values that another app wrote stay.
 enum AnalysisTags {
     struct Values: Equatable, Sendable {
         /// As tags write a key: `F#m`, `Bb`.
@@ -14,8 +14,9 @@ enum AnalysisTags {
         var loudness: Double?
         /// Sample peak, 1 at full scale.
         var peak: Double?
+        var sound: SongSound?
 
-        var isEmpty: Bool { key == nil && bpm == nil && loudness == nil }
+        var isEmpty: Bool { key == nil && bpm == nil && loudness == nil && sound == nil }
     }
 
     // MARK: Reading
@@ -27,6 +28,10 @@ enum AnalysisTags {
         for item in items {
             guard let id = item.identifier?.rawValue else { continue }
             let lower = id.lowercased()
+            if id == "itlk/" + TagEdit.soundKey {
+                values.sound = SongSound(text: try? await item.load(.stringValue)) ?? values.sound
+                continue
+            }
             switch lower {
             case "id3/tkey", "itlk/" + TagEdit.initialKeyKey.lowercased(), "vorb/initialkey", "vorb/key":
                 if values.key == nil, let text = try? await item.load(.stringValue), let key = parseKey(text) { values.key = keyText(key) }
@@ -37,8 +42,10 @@ enum AnalysisTags {
             case "itlk/" + TagEdit.trackPeakKey.lowercased(), "vorb/" + TagEdit.trackPeakName:
                 if let text = try? await item.load(.stringValue) { values.peak = ReplayGain.parsePeak(text) ?? values.peak }
             case "id3/txxx":
-                let name = await TagEdit.userTextName(item)?.lowercased()
+                let written = await TagEdit.userTextName(item)
+                let name = written?.lowercased()
                 guard let text = try? await item.load(.stringValue) else { continue }
+                if written == TagEdit.soundKey { values.sound = SongSound(text: text) ?? values.sound }
                 if name == TagEdit.trackGainName { gain = ReplayGain.parseGain(text) ?? gain }
                 if name == TagEdit.trackPeakName { values.peak = ReplayGain.parsePeak(text) ?? values.peak }
             default: break
@@ -108,6 +115,8 @@ enum AnalysisTags {
             change.trackGain = ReplayGain.gainText(ReplayGain.gain(forLoudness: loudness))
             if tags.trackPeak == nil, let peak = values.peak, peak > 0 { change.trackPeak = ReplayGain.peakText(peak) }
         }
+        // Measures of an older version are replaced.
+        if let sound = values.sound, SongSound(text: tags.sound) == nil { change.sound = sound.text }
         return change.isEmpty ? nil : change
     }
 

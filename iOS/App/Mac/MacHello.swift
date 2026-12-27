@@ -51,5 +51,7 @@ enum MacWire {
         /// The Mac gives the level of each instrument in each window of a file of windows (`api/instruments`), and has
         /// the models for it. Nil from a Mac that can't.
         var instruments: Bool?
+        /// The Mac has the model that measures how songs sound. Nil from a Mac that can't measure them.
+        var soundModel: Bool?
     }
 }

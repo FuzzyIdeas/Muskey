@@ -32,6 +32,11 @@ struct HostedModel: Sendable {
     static let aligner = HostedModel(url: URL(string: "https://files.lowtechguys.com/muskey/models/Aligner-omniASR-CTC-300M-v2.zip")!,
                                      sha256: "0afa9dee4aeaed4359ae7234cd9033dd7794d3d07aaad8e84c0455538b308394", size: 289_322_828)
 
+    /// PupuJEPA Small's teacher encoder, which hears what a song sounds like for the presets and the smart shuffle, as a
+    /// zipped Core ML package. `make traits-model` converts it from spellbrush/PupuJEPA at the commit in the file name.
+    static let songSound = HostedModel(url: URL(string: "https://files.lowtechguys.com/muskey/models/SongSound-c0f9345.zip")!,
+                                       sha256: "d07158c9ffad1e6e5f5dbbe31554253feb5711a931e7fa83cdc9c02ffc907e2a", size: 25_781_845)
+
     /// DeFormer-S, the model of the accurate separation on the Mac, as a zipped Core ML package of the network alone,
     /// without its STFT. Its code and weights are under CC BY-NC 4.0.
     static let accurate = HostedModel(url: URL(string: "https://files.lowtechguys.com/muskey/models/DeFormerS.mlpackage.zip")!,

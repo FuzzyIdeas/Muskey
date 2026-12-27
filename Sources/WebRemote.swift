@@ -51,6 +51,8 @@ struct WebNotes: Encodable {
     /// A long press on the phone's record: what Muskey Player plays is shuffled from the song that plays, which plays
     /// on. Answers why nothing was shuffled, or nil.
     var shuffle: () -> String? = { nil }
+    /// Plays a preset by its id, and gives the reason when it can't.
+    var playPreset: ((String) -> String?)?
     /// Sets an instrument's volume, from 0 to 1.5, as a scroll over its circle does in the HUD.
     var volume: (Stem, Double) -> Void = { _, _ in }
     /// The phone changes the instruments, before the change itself: the steps back of their stems fade.
@@ -998,8 +1000,45 @@ struct WebNotes: Encodable {
                 return .text("No song", status: 400)
             }
             guard let path = await shared.file(of: song) else { return .text("No such song", status: 404) }
-            let found = await WebLibrary.shared.key(of: path) { songs in await MainActor.run { shared.known(songs) } }
-            return json(WebKey(key: found.key, bpm: found.bpm))
+            let known: @Sendable ([[String?]]) async -> [KnownSong?] = { songs in await MainActor.run { shared.known(songs) } }
+            // How the song sounds is measured with it, in one write of its tags, once the model is here.
+            if SongListener.installed { _ = await WebLibrary.shared.measure(URL(fileURLWithPath: path), known: known) }
+            let found = await WebLibrary.shared.key(of: path, known: known)
+            return json(WebKey(key: found.key, bpm: found.bpm, sound: await WebLibrary.shared.sound(of: path)))
+        case "api/sounds" where reads && parts.count == 2:
+            // How the songs of the folders sound, for the presets of a device that doesn't have the files itself.
+            return json(await WebLibrary.shared.sounds(await shared.folderIndex(), since: request.query["version"]))
+        case "api/presets" where reads && parts.count == 2:
+            return json(await MainActor.run { LibraryPresets.shared.list })
+        case "api/presets" where request.method == "POST" && parts.count == 2:
+            // A device's presets: the Mac keeps the newer change of each one, and answers with the list after them.
+            guard let body = try? JSONDecoder().decode(SongPresetList.self, from: request.body) else { return .text("Unreadable request", status: 400) }
+            return json(await MainActor.run { LibraryPresets.shared.merge(body) })
+        case "api/presets" where request.method == "POST" && id == "play":
+            // The web remote plays a preset on the Mac.
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let preset = body["id"] else {
+                return .text("No preset", status: 400)
+            }
+            let refusal = await MainActor.run { () -> String? in shared.playPreset.map { $0(preset) } ?? "Muskey is closing" }
+            if let refusal { return .text(refusal, status: 409) }
+            return json(["ok": true])
+        case "api/presets" where reads && id == "shown":
+            return json(await MainActor.run { LibraryPresets.shared.shown.map { WebPreset($0) } })
+        case "api/presets" where reads && id == "cover":
+            guard let wanted = request.query["id"], let preset = await MainActor.run(body: { LibraryPresets.shared.list[wanted] }),
+                  let image = PresetCover.draw(PresetCover.Look(preset), name: request.query["plain"] == nil ? preset.name : nil, pixels: 600),
+                  let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.88]) else { return .notFound }
+            return WebResponse(status: 200, headers: [("Content-Type", "image/jpeg"), ("Cache-Control", "private, max-age=600")], body: .data(data))
+        case "api/analyze" where reads && parts.count == 2:
+            return json(await MainActor.run { WebAnalyze.now })
+        case "api/analyze" where request.method == "POST" && parts.count == 2:
+            // Analyze library on the iPhone, for the songs of this Mac: the Mac downloads the model first when the iPhone asked
+            // about it.
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let action = body["action"] else {
+                return .text("No action", status: 400)
+            }
+            await MainActor.run { action == "stop" ? LibraryAnalyzer.shared.stop() : LibraryAnalyzer.shared.analyzeWithModel() }
+            return json(await MainActor.run { WebAnalyze.now })
         case "api/work" where reads && parts.count == 2:
             // The long operations of the Mac, for the card on the home view (`WebOperations`).
             return json(await MainActor.run { WebOperations.answer() })
@@ -1565,6 +1604,37 @@ struct WebNotes: Encodable {
     struct WebKey: Encodable {
         let key: String?
         let bpm: Double?
+        /// How the song sounds (`SongSound.text`), once it was measured.
+        var sound: String?
+    }
+
+    /// A preset as the web remote draws it.
+    struct WebPreset: Encodable {
+        let id: String
+        let name: String
+        /// Changes with its cover, for the page's cache of `/api/presets/cover`.
+        let cover: String
+
+        init(_ preset: SongPreset) {
+            id = preset.id
+            name = preset.name
+            cover = PresetCover.Look(preset).key
+        }
+    }
+
+    /// `GET /api/analyze`: how far the Mac got with measuring its library.
+    struct WebAnalyze: Encodable {
+        let installed: Bool
+        let modelSize: Int
+        let running: Bool
+        let done: Int
+        let total: Int
+
+        @MainActor static var now: WebAnalyze {
+            let analyzer = LibraryAnalyzer.shared
+            return WebAnalyze(installed: SongListener.installed, modelSize: HostedModel.songSound.size, running: analyzer.running || analyzer.waitsForModel,
+                              done: analyzer.progress?.done ?? 0, total: analyzer.progress?.total ?? 0)
+        }
     }
 
     /// `GET /api/accurate`: the accurate separation of this Mac, for the iPhone app.

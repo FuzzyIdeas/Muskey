@@ -376,6 +376,9 @@ private struct TrackList {
         case .queue:
             name = "Queue"
             showsArtist = true
+        case let .preset(id):
+            name = AppModel.shared?.presets[id]?.name ?? ""
+            showsArtist = true
         case .recents:
             name = "Recents"
             showsArtist = true

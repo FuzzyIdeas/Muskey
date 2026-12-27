@@ -112,6 +112,11 @@ private struct SongsFaceContent: View {
                 set: { if $0 == nil { state.expandedAlbumID = nil } })
     }
 
+    /// The preset screen, over the face. Over an album's sheet, that sheet shows it.
+    private func presetSheet(_ riffle: Bool) -> Binding<PresetDraft?> {
+        Binding(get: { riffle && state.expandedAlbumID != nil ? nil : state.presetDraft }, set: { if $0 == nil { state.presetDraft = nil } })
+    }
+
     /// The sheet's album. Every album has the same id, so another album of the artist takes the place of the open one in
     /// the sheet, rather than closing it and opening a new one.
     private struct OpenAlbum: Identifiable {
@@ -182,6 +187,9 @@ private struct SongsFaceContent: View {
         }
         .sheet(item: albumSheet(riffle)) { open in
             SongsAlbumSheet(album: open.album, state: state).environment(model).environment(\.covers, model).testAnimationsOff()
+        }
+        .sheet(item: presetSheet(riffle)) { draft in
+            PresetScreen(draft: draft, state: state).environment(model).environment(\.covers, model).testAnimationsOff()
         }
         .songsDeleteDialogs(state: state, active: !(riffle && state.expandedAlbumID != nil))
         .songsTagEditor(state: state, active: !(riffle && state.expandedAlbumID != nil))
@@ -603,6 +611,7 @@ struct SongsTestProbe: View {
             case let .artist(name): "artist:\(name)"
             case .recents: "recents"
             case let .folder(id): "folder:\(id)"
+            case let .preset(id): "preset:\(id)"
             case .queue: "queue"
             case .search: "search"
             case .single: "single"
@@ -610,7 +619,7 @@ struct SongsTestProbe: View {
             let flow = state.albumFlow
             let sleeves = state.showsCabinet ? state.orderedAlbums() : []
             // The Recordings box stands at -1, before the first album.
-            let front = state.showsCabinet && flow.front < 0 ? "Recordings" : sleeves.indices.contains(flow.front) ? sleeves[flow.front].title : ""
+            let front = state.showsCabinet && flow.front < 0 ? model.frontPreset.flatMap { model.presets[$0]?.name } ?? "Recordings" : sleeves.indices.contains(flow.front) ? sleeves[flow.front].title : ""
             let open = state.expandedAlbumID.flatMap { model.library.album(id: $0)?.title } ?? ""
             let album = "|query=\(state.query)|open=\(open)|front=\(front)"
             let text = "song=\(model.player.song?.title ?? "")|context=\(context)|flow=\(flow.vertical ? "column" : "row")|caption=\(flow.vertical ? flow.textSide.rawValue : "below")|swipe=\(state.openSwipes.isEmpty ? "closed" : "open")|queue=\(model.library.queue.map(\.title).joined(separator: ","))|output=\(model.mac?.output.rawValue ?? "")|mac=\(model.mac?.current?.name ?? "")|syncmac=\(model.mac?.syncMac?.name ?? "")|title=\(model.settings.songTitle.rawValue)|limit=\(model.settings.sizeLimitMB)|skip=\(model.settings.skipButtons.rawValue)|lyrics=\(model.settings.lyricsScreen)|live=\(model.settings.dashboardLiveActivity)|local=\(model.library.localSongs.count)|macsongs=\(model.library.macSongs.count)|hidden=\(model.settings.hidden.count)|view=\(model.settings.albumView.rawValue)|motion=\((model.settings.cabinetMotion ?? .standard).rawValue)|playback=\(model.settings.macSongs.rawValue)|setup=\(model.settings.setupShown)|cover=\(flow.backReady ? "back" : flow.flippedID == nil ? "front" : "turning")|shuffled=\(model.player.isShuffled)" + album

@@ -462,6 +462,8 @@ private struct LibraryPane: View {
                 Toggle("Fade between songs", isOn: $prefs.songFade)
                 Toggle("Fade on pause", isOn: $prefs.pauseFade)
                 Toggle("Loudness normalization", isOn: $prefs.loudnessNormalization)
+                AnalyzeLibraryRow()
+                AnalyzeNewSongsRow(prefs: prefs)
                 Toggle("Save analysis in tags", isOn: $prefs.saveAnalysisTags)
             }
             Section("Duplicates") {
@@ -469,6 +471,71 @@ private struct LibraryPane: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// How many songs of the music folders were measured for the presets and the smart shuffle, and the button that measures the
+/// rest. The first run downloads the song analysis model.
+private struct AnalyzeLibraryRow: View {
+    @ObservedObject private var analyzer = LibraryAnalyzer.shared
+    @ObservedObject private var model = ModelDownload.songSound
+    @State private var asking = false
+
+    var body: some View {
+        LabeledContent("Analyze library") {
+            HStack(spacing: 10) {
+                switch model.state {
+                case let .downloading(fraction):
+                    ProgressView(value: fraction).frame(width: 90)
+                case .installing:
+                    ProgressView().controlSize(.small)
+                case .failed:
+                    Text("Download failed").foregroundStyle(.red)
+                case .idle:
+                    if let progress = analyzer.progress {
+                        if analyzer.running { ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1))).frame(width: 90) }
+                        Text("\(JumpRow.spaced(progress.done)) of \(JumpRow.spaced(progress.total)) songs")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if analyzer.running || analyzer.waitsForModel {
+                    Button("Stop") { analyzer.stop() }
+                } else {
+                    Button(model.state == .failed ? "Retry" : "Analyze") {
+                        if model.installed { analyzer.analyzeLibrary() } else { asking = true }
+                    }
+                    .disabled(analyzer.progress.map { $0.done >= $0.total } == true)
+                }
+            }
+        }
+        .task { await analyzer.count() }
+        .alert("Download the song analysis model (26 MB)?", isPresented: $asking) {
+            Button("Download") { analyzer.analyzeWithModel() }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+/// Analyze new songs, with the name of the Mac that does it for a library shared between Macs.
+private struct AnalyzeNewSongsRow: View {
+    @ObservedObject var prefs: Preferences
+    @ObservedObject private var analyzer = LibraryAnalyzer.shared
+
+    var body: some View {
+        Toggle(isOn: $prefs.analyzeNewSongs) {
+            HStack(spacing: 8) {
+                Text("Analyze new songs")
+                if let mac = analyzer.otherMac {
+                    Text(verbatim: mac)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(.quaternary, in: .capsule)
+                }
+            }
+        }
     }
 }
 

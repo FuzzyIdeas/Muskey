@@ -471,6 +471,16 @@ final class Preferences: ObservableObject {
     @Published var saveAnalysisTags: Bool {
         didSet { defaults.set(saveAnalysisTags, forKey: "saveAnalysisTags") }
     }
+
+    /// Settings > Library > Analyze new songs: songs that come to the music folders are measured without asking, once the
+    /// song analysis model is installed (`LibraryAnalyzer`). On by default.
+    @Published var analyzeNewSongs: Bool {
+        didSet {
+            defaults.set(analyzeNewSongs, forKey: "analyzeNewSongs")
+            let on = analyzeNewSongs
+            Task { @MainActor in LibraryAnalyzer.shared.settingChanged(on) }
+        }
+    }
     /// Settings > Library > Loudness normalization: Muskey Player plays every song at most as loud as a common level,
     /// from its ReplayGain tags or a measure of the file. On by default.
     @Published var loudnessNormalization: Bool {
@@ -637,6 +647,7 @@ final class Preferences: ObservableObject {
         addToMusic = defaults.bool(forKey: "addToMusic")
         playDownloads = defaults.object(forKey: "playDownloads") as? Bool ?? true
         saveAnalysisTags = defaults.object(forKey: "saveAnalysisTags") as? Bool ?? true
+        analyzeNewSongs = defaults.object(forKey: "analyzeNewSongs") as? Bool ?? true
         loudnessNormalization = defaults.object(forKey: "loudnessNormalization") as? Bool ?? true
         songFade = defaults.object(forKey: "songFade") as? Bool ?? true
         pauseFade = defaults.object(forKey: "pauseFade") as? Bool ?? true

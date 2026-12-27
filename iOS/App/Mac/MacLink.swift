@@ -636,14 +636,60 @@ final class MacLink: MacService {
         }
     }
 
-    func key(of song: Song) async throws -> (key: String?, bpm: Double?) {
-        guard let entry = await entry(of: song) else { throw Failure.notAMacSong }
+    func key(of song: Song) async throws -> SongFacts {
+        // A synced song of the iPhone is asked for by the Mac's copy of it.
+        let copy = song.isLocal ? current.flatMap { copy(of: song, on: $0.id) } : await entry(of: song)
+        guard let entry = copy else { throw Failure.notAMacSong }
         struct Answer: Decodable {
             let key: String?
             let bpm: Double?
+            let sound: String?
         }
-        let answer: Answer = try await post("/api/key", ["song": entry.id], mac: mac(song.macID))
-        return (answer.key, answer.bpm)
+        let answer: Answer = try await post("/api/key", ["song": entry.id], mac: song.isLocal ? current : mac(song.macID))
+        return SongFacts(key: answer.key, bpm: answer.bpm, sound: answer.sound)
+    }
+
+    /// The Mac's copy of an iPhone song: at the same place in the Synced folder, or the same file anywhere.
+    private func copy(of song: Song, on macID: String) -> MacWire.LibrarySong? {
+        if case let .local(path) = song.source, let root = listings[macID]?.synced, !root.isEmpty,
+           let found = listings[macID]?.songs.first(where: { $0.path == "\(root)/\(path)" }) { return found }
+        return libraryEntry(of: song, on: macID, hash: song.contentHash)
+    }
+
+    // MARK: How songs sound
+
+    func soundModel(of mac: MacInfo) -> Bool? { statuses[mac.id] == .connected ? computes[mac.id]?.soundModel : nil }
+
+    func measures(_ song: Song) -> Bool {
+        guard let mac = song.isLocal ? current : mac(song.macID), soundModel(of: mac) == true else { return false }
+        return !song.isLocal || copy(of: song, on: mac.id) != nil
+    }
+
+    func analyzeLibrary(_ action: String?, on mac: MacInfo) async throws -> MacWire.Analyze {
+        guard let action else { return try await get("/api/analyze", mac: mac) }
+        return try await post("/api/analyze", ["action": action], mac: mac)
+    }
+
+    func sounds(since version: String?) async throws -> SongSounds.MacSounds {
+        guard let mac = current else { throw Failure.noMac }
+        struct Answer: Decodable {
+            let version: String
+            let songs: [String: String]?
+        }
+        let query = version.map { [URLQueryItem(name: "version", value: $0)] } ?? []
+        let (data, _) = try await call("/api/sounds", query: query, mac: mac, timeout: 60)
+        let answer = try JSONDecoder().decode(Answer.self, from: data)
+        guard let songs = answer.songs else { throw Failure.gone }
+        let paths = Dictionary((listings[mac.id]?.songs ?? []).map { ($0.id, $0.path) }, uniquingKeysWith: { first, _ in first })
+        return SongSounds.MacSounds(version: answer.version, songs: Dictionary(songs.compactMap { id, sound in paths[id].map { ($0, sound) } },
+                                                                                uniquingKeysWith: { first, _ in first }))
+    }
+
+    func exchangePresets(_ list: SongPresetList) async throws -> SongPresetList {
+        guard let mac = current else { throw Failure.noMac }
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(list)) as? [String: Any] ?? [:]
+        let (data, _) = try await call("/api/presets", method: "POST", json: body, mac: mac)
+        return try JSONDecoder().decode(SongPresetList.self, from: data)
     }
 
     /// Lists the current Mac's songs in the library, for the songs face and CarPlay.
@@ -659,6 +705,8 @@ final class MacLink: MacService {
         DownloadSender.shared.sendSoon()
         // The top shelf and the hidden albums that the iPad or the TV changed meanwhile.
         await model.syncShelves()
+        // The presets, and how the Mac's songs sound.
+        await model.syncPresets()
     }
 
     /// The Mac reads the tags of new files in the background, and its answer says how many it hasn't read yet.

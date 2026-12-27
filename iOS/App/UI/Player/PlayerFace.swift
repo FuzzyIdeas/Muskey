@@ -77,7 +77,7 @@ struct PlayerFace: View {
         }
         .onChange(of: model.randomPick?.id) {
             guard let pick = model.randomPick, pick.flies else { return }
-            ui.fly(forward: true, of: model) { await model.player.play(pick.song, context: pick.context) }
+            ui.fly(forward: true, of: model) { await model.play(pick) }
         }
         .onChange(of: model.dockOpen, initial: true) {
             withAnimation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.34)) { ui.dock = model.dockOpen ? 1 : 0 }

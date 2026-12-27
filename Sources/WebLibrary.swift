@@ -135,6 +135,11 @@ actor WebLibrary {
         var peak: Double?
         /// How far the lines of the lyrics are moved (`LyricsTiming.text`).
         var lyricsTiming: String?
+        /// How the song sounds (`SongSound.text`), from the file's tags, or from a listen whose findings the file can't
+        /// keep.
+        var sound: String?
+        /// The content whose listen measured nothing, such as a jingle or silence, so it isn't tried again.
+        var soundFailed: String?
         /// What the tags were read for, which `current` raises when a new tag is read: a file read before is read
         /// again in the background, and its old tags serve until then.
         var version: Int?
@@ -161,7 +166,9 @@ actor WebLibrary {
     private var covers: [String: Data] = [:]
 
     private static var file: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey/Library/tags.json")
+        // `--analyze-folder` keeps what it reads out of the app's list.
+        if let test = TestFlags.value("--library-tags") { return URL(fileURLWithPath: test) }
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Muskey/Library/tags.json")
     }
 
     /// The file of the music folders whose tags name a song that another app plays: the same title, the same artist
@@ -195,6 +202,19 @@ actor WebLibrary {
         guard !loaded else { return }
         loaded = true
         if let data = try? Data(contentsOf: Self.file), let decoded = try? JSONDecoder().decode([String: Tags].self, from: data) { tags = decoded }
+    }
+
+    private var saving = false
+
+    /// Writes the list after a while, since Analyze changes it with every song.
+    private func saveSoon() {
+        guard !saving else { return }
+        saving = true
+        Task {
+            try? await Task.sleep(for: .seconds(15))
+            saving = false
+            save()
+        }
     }
 
     private func save() {
@@ -324,6 +344,8 @@ actor WebLibrary {
             kept.melodyLow = old.melodyLow
             kept.melodyHigh = old.melodyHigh
             kept.melodyFrom = old.melodyFrom
+            kept.sound = tags.sound ?? old.sound
+            kept.soundFailed = old.soundFailed
         } else if let old = self.tags[url.path], old.duration > 0, abs(old.duration - tags.duration) < 0.02 {
             // The same audio with tags that another Mac or the iPhone wrote, which a sync brought. What the listens found
             // stays, and what the new tags say about the key and the tempo counts first.
@@ -337,6 +359,7 @@ actor WebLibrary {
             kept.melodyLow = old.melodyLow
             kept.melodyHigh = old.melodyHigh
             kept.melodyFrom = old.melodyFrom
+            kept.sound = tags.sound ?? old.sound
         }
         self.tags[url.path] = kept
         dirty = true
@@ -519,19 +542,19 @@ actor WebLibrary {
     /// The key and tempo of one song, for Analyze on the iPhone and the web remote: the ones that Muskey heard or a
     /// short listen found before, or else a short listen now, ahead of the listens that run in the background.
     func key(of path: String, known: @Sendable ([[String?]]) async -> [KnownSong?]) async -> (key: String?, bpm: Double?) {
+        let found = await finding(of: path, known: known)
+        save(key: found.key, bpm: found.bpm, of: path)
+        return found
+    }
+
+    /// The same without writing it into the file's tags.
+    private func finding(of path: String, known: @Sendable ([[String?]]) async -> [KnownSong?]) async -> (key: String?, bpm: Double?) {
         load()
         let url = URL(fileURLWithPath: path)
         let tag = tags[path]
         let names: [String?] = [tag?.title ?? SongName.title(url.deletingPathExtension().lastPathComponent), tag?.artist, tag?.album]
-        if let heard = await known([names]).first ?? nil, let key = heard.key {
-            let bpm = KnownSong.tempo(heard, analysed: tag?.bpm)
-            save(key: key, bpm: bpm, of: path)
-            return (key, bpm)
-        }
-        if let tag, tag.analysed {
-            save(key: tag.key, bpm: tag.bpm, of: path)
-            return (tag.key, tag.bpm)
-        }
+        if let heard = await known([names]).first ?? nil, let key = heard.key { return (key, KnownSong.tempo(heard, analysed: tag?.bpm)) }
+        if let tag, tag.analysed { return (tag.key, tag.bpm) }
         if let found = listened[path] { return found }
         let found = await QueueItem.analyse(url, duration: (tag?.duration ?? 0) > 0 ? tag?.duration : nil)
         listened[path] = (found.key?.code, found.bpm)
@@ -545,9 +568,121 @@ actor WebLibrary {
             dirty = true
             save()
         }
-        log.info("library: key \(found.key?.code ?? "none", privacy: .public) for a song that the iPhone asked about")
-        save(key: found.key?.code, bpm: found.bpm, of: path)
+        log.info("library: key \(found.key?.code ?? "none", privacy: .public) for a song without one")
         return (found.key?.code, found.bpm)
+    }
+
+    // MARK: How songs sound
+
+    /// The songs of the folders that no listen measured yet, in the order of the folders, and how many there are to measure
+    /// in all. A song shorter than a jingle, or whose listen measured nothing, counts in neither.
+    func unmeasured(_ index: FolderIndex) async -> (left: [URL], total: Int) {
+        load()
+        var left: [URL] = [], total = 0
+        for song in index.songs {
+            let path = song.url.path
+            if tags[path] == nil, let read = await Self.read(song.url) { keep(read, for: song.url) }
+            guard let tag = tags[path], tag.duration >= SongListener.shortest, tag.soundFailed == nil || tag.soundFailed != tag.hash else { continue }
+            total += 1
+            if tag.sound == nil { left.append(song.url) }
+        }
+        return (left, total)
+    }
+
+    /// Listens to a song and keeps how it sounds, with its key, tempo and loudness when they aren't known either: in the
+    /// file's tags in one write, or here when the tags aren't written. False when the listen measured nothing, and nil
+    /// when it should be tried again later.
+    func measure(_ url: URL, known: @Sendable ([[String?]]) async -> [KnownSong?]) async -> Bool? {
+        let path = url.path
+        guard let read = await Self.read(url) else { return nil }
+        // Another device may have measured the song since the list was made.
+        if read.sound != nil {
+            keep(read, for: url)
+            return true
+        }
+        let heard: (sound: SongSound, peak: Double)
+        do {
+            heard = try await Task.detached(priority: .utility) { try SongListener.listen(to: url) }.value
+        } catch {
+            log.notice("library: a song wasn't measured (\(String(describing: error), privacy: .public))")
+            switch error {
+            case SongListener.Failure.tooShort, SongListener.Failure.silent, SongListener.Failure.unreadable:
+                keep(read, for: url)
+                tags[path]?.soundFailed = read.hash
+                dirty = true
+                return false
+            default: return nil
+            }
+        }
+        let found = await finding(of: path, known: known)
+        guard !Task.isCancelled else { return nil }
+        // A file that changed while the listen ran is a new download or another edit: it waits for the next round.
+        guard ContentHash.of(url) == read.hash else { return nil }
+        if Self.savesAnalysis {
+            let values = AnalysisTags.Values(key: found.key.flatMap(AnalysisTags.parseKey).map(AnalysisTags.keyText), bpm: found.bpm,
+                                             loudness: heard.sound.loudness, peak: heard.peak, sound: heard.sound)
+            // The tag editor tells `retagged`, which reads the new tags. They are read here as well, so a song never
+            // counts as unmeasured right after it was measured.
+            if await AnalysisTags.write(values, to: url), let new = await Self.read(url), new.sound != nil {
+                if tags[path]?.hash != new.hash { keep(new, for: url) }
+                return true
+            }
+        }
+        if tags[path]?.hash != read.hash { keep(read, for: url) }
+        tags[path]?.sound = heard.sound.text
+        if read.loudness == nil {
+            tags[path]?.loudness = heard.sound.loudness
+            tags[path]?.peak = heard.peak
+        }
+        dirty = true
+        saveSoon()
+        return true
+    }
+
+    /// What is known of how the songs sound, for the presets and the smart shuffle.
+    struct Measured: Sendable {
+        let path: String
+        let hash: String?
+        let title: String
+        let artist: String
+        let album: String
+        let duration: Double
+        let sound: String
+        let bpm: Double?
+    }
+
+    func measured() -> [Measured] {
+        load()
+        return tags.compactMap { path, tag in
+            guard let sound = tag.sound else { return nil }
+            let url = URL(fileURLWithPath: path), folder = url.deletingLastPathComponent().lastPathComponent
+            return Measured(path: path, hash: tag.hash, title: tag.title ?? SongName.title(url.deletingPathExtension().lastPathComponent),
+                            artist: tag.artist ?? folder, album: tag.album ?? folder, duration: tag.duration, sound: sound, bpm: tag.bpm)
+        }
+    }
+
+    func saveNow() { save() }
+
+    func sound(of path: String) -> String? { tags[path]?.sound }
+
+    /// `GET /api/sounds`.
+    struct Sounds: Encodable, Sendable {
+        /// Changes whenever a song was measured, came or went. A device that has this version gets no songs.
+        let version: String
+        /// The measures by the song's id in the listing.
+        var songs: [String: String]?
+    }
+
+    func sounds(_ index: FolderIndex, since version: String?) -> Sounds {
+        load()
+        var hasher = SHA256(), songs: [String: String] = [:]
+        for song in index.songs {
+            guard let tag = tags[song.url.path], let sound = tag.sound else { continue }
+            songs[song.id] = sound
+            hasher.update(data: Data("\(song.id)\(tag.hash ?? "")\n".utf8))
+        }
+        let current = hasher.finalize().prefix(8).map { String(format: "%02x", $0) }.joined()
+        return Sounds(version: current, songs: current == version ? nil : songs)
     }
 
     /// Settings > Library > Save analysis in tags: what Analyze found goes into the tags of a song of the music folders
@@ -626,6 +761,7 @@ actor WebLibrary {
         }
         tags.loudness = analysis.loudness
         tags.peak = analysis.peak
+        tags.sound = analysis.sound?.text
         tags.version = Tags.current
         for item in metadata {
             guard let identifier = item.identifier else { continue }
@@ -669,6 +805,7 @@ actor WebLibrary {
                 new.melodyLow = old.melodyLow
                 new.melodyHigh = old.melodyHigh
                 new.melodyFrom = old.melodyFrom.map { stems[$0] ?? $0 }
+                new.sound = new.sound ?? old.sound
             }
             tags[change.to.path] = new
             unknownKeys.remove(change.from)
@@ -942,6 +1079,7 @@ extension WebRemote {
         /// The models are on the Mac: the separation, the notes and the lyrics timing.
         let stemsModel: Bool
         let notesModel: Bool
+        let soundModel: Bool
         let lyricsModel: Bool
         /// Whisper and the separation model are on the Mac, so it writes the lyrics of a song that no source has.
         let whisper: Bool
@@ -964,7 +1102,7 @@ extension WebRemote {
                      syncLibrary: WebSync.library,
                      compute: Compute(stems: learned?.speed, runs: learned?.runs ?? 0, busy: StemsSpeed.busy, warm: StemsSpeed.warm,
                                       startup: StemsSpeed.coldStartup, notes: WorkSpeed.learned(.notes), lyrics: WorkSpeed.learned(.lyrics),
-                                      writing: WorkSpeed.learned(.write), stemsModel: StemModel.installed, notesModel: Dettato.installed,
+                                      writing: WorkSpeed.learned(.write), stemsModel: StemModel.installed, notesModel: Dettato.installed, soundModel: SongListener.installed,
                                       lyricsModel: AlignerModel.installed, whisper: PhoneWork.write.installed, working: WorkSpeed.working,
                                       packedStems: true, instruments: PhoneWork.instruments(window: 0).installed),
                      kind: MacKind.current.rawValue)

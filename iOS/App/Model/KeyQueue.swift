@@ -30,15 +30,21 @@ enum KeyPlanner {
         var macAnswers = false
         /// A listen found no key in the song before.
         var tried = false
+        /// How the song sounds wasn't measured yet: the Mac that has the song measures it, or this device from its file.
+        var wantsSound = false
+        var macMeasures = false
     }
 
     /// Where the key of a song comes from: nil when it has one, when a listen found none before, or when neither the
     /// iPhone nor a Mac that answers has the song. Whole albums are never downloaded only to read their keys.
     static func source(of song: Song, facts: Facts) -> AnalyzeSource? {
-        guard song.key == nil, !facts.tried else { return nil }
-        if let copy = facts.copy { return .copy(key: copy.key, bpm: copy.bpm) }
+        let wantsKey = song.key == nil && !facts.tried
+        if wantsKey, let copy = facts.copy { return .copy(key: copy.key, bpm: copy.bpm) }
+        // The Mac's file gets the measure, which a sync brings back here.
+        if facts.wantsSound, facts.macMeasures { return .mac }
+        guard wantsKey || facts.wantsSound else { return nil }
         if let file = facts.file { return .file(file) }
-        if case .mac = song.source, facts.macAnswers { return .mac }
+        if wantsKey, case .mac = song.source, facts.macAnswers { return .mac }
         return nil
     }
 
@@ -59,10 +65,11 @@ enum KeyPlanner {
 
     /// How far Analyze got in a list: the songs that have a key or were tried, of those and the songs that it can
     /// still read. A song that nothing can reach now counts in neither.
-    static func progress(of songs: [Song], tried: (Song) -> Bool, open: (Song) -> Bool) -> (done: Int, total: Int) {
+    static func progress(of songs: [Song], tried: (Song) -> Bool, wantsSound: (Song) -> Bool = { _ in false },
+                         open: (Song) -> Bool) -> (done: Int, total: Int) {
         var done = 0, total = 0
         for song in songs {
-            if song.key != nil || tried(song) {
+            if song.key != nil || tried(song), !wantsSound(song) {
                 done += 1
                 total += 1
             } else if open(song) {
@@ -99,6 +106,11 @@ final class KeyQueue {
     /// Asks the Mac that has the song for its key.
     @ObservationIgnored var askMac: (Song) async throws -> (key: String?, bpm: Double?) = { _ in (nil, nil) }
 
+    /// How the song sounds is still to be measured, and this device or a Mac can.
+    @ObservationIgnored var wantsSound: (Song) -> Bool = { _ in false }
+    /// The Mac that has the song answers, and measures songs.
+    @ObservationIgnored var measuresOnMac: (Song) -> Bool = { _ in false }
+
     // MARK: Lists
 
     /// Where the key of a song would come from now.
@@ -118,7 +130,7 @@ final class KeyQueue {
 
     /// `3 of 12`: the songs of the list that have a key, of those and the ones that Analyze can still read.
     func progress(of songs: [Song]) -> (done: Int, total: Int) {
-        KeyPlanner.progress(of: songs, tried: tried, open: { isQueued($0.id) || source(of: $0) != nil })
+        KeyPlanner.progress(of: songs, tried: tried, wantsSound: measurable, open: { isQueued($0.id) || source(of: $0) != nil })
     }
 
     /// Queues the songs of a list that have no key, with the song that plays first. Copies give their keys at once.
@@ -128,10 +140,13 @@ final class KeyQueue {
         let byID = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var added = 0
         for id in ids where !isQueued(id) {
-            guard let song = byID[id], let source = source(of: song) else { continue }
+            guard var song = byID[id], var source = source(of: song) else { continue }
             if case let .copy(key, bpm) = source {
                 found(song, key: key, bpm: bpm)
-                continue
+                // The copy had its key, and how the song sounds can still be missing.
+                song.key = key
+                guard let next = self.source(of: song) else { continue }
+                source = next
             }
             queued[id] = (song, source)
             waiting.append(id)
@@ -182,7 +197,7 @@ final class KeyQueue {
         // A song that got its key another way, such as from the listen that runs when it plays, needs no reading.
         waiting.removeAll { id in
             let current = model.library.song(id: id)
-            if current?.key != nil || current.map(tried) == true {
+            if let current, current.key != nil || tried(current), !measurable(current) {
                 queued[id] = nil
                 return true
             }
@@ -217,13 +232,14 @@ final class KeyQueue {
         case let .file(url):
             let result = await readFile(song, url)
             guard !Task.isCancelled else { return }
-            // Essentia on the iPhone reads the whole song, and its tempo needs no other octave check.
-            found(song, key: result.key, bpm: result.bpm, wholeSong: true)
+            // Essentia on the iPhone reads the whole song, and its tempo needs no other octave check. A song that was only
+            // measured has its key already.
+            if song.key == nil { found(song, key: result.key, bpm: result.bpm, wholeSong: true) }
         case .mac:
             do {
                 let result = try await askMac(song)
                 guard !Task.isCancelled else { return }
-                found(song, key: result.key, bpm: result.bpm)
+                if song.key == nil { found(song, key: result.key, bpm: result.bpm) }
             } catch {
                 guard !Task.isCancelled else { return }
                 // A Mac that stopped answering, or one too old to listen for a key: its songs wait for another Analyze.
@@ -266,15 +282,24 @@ final class KeyQueue {
 
     // MARK: Facts
 
+    /// Analyze can measure how the song sounds now: a Mac that answers does, or this device has the model and the file.
+    private func measurable(_ song: Song) -> Bool {
+        guard wantsSound(song) else { return false }
+        return measuresOnMac(song) || SongListener.installed && model?.fileOnPhone(of: song) != nil
+    }
+
     private func tried(_ song: Song) -> Bool {
         song.key == nil && SongAnalysisStore.shared.entry(for: song)?.none == true
     }
 
     private func facts(for song: Song) -> KeyPlanner.Facts {
-        guard let model, song.key == nil else { return .init() }
+        guard let model else { return .init() }
+        let current = model.library.song(id: song.id) ?? song
         var facts = KeyPlanner.Facts(tried: tried(song))
-        guard !facts.tried else { return facts }
-        facts.copy = copy(of: song)
+        facts.wantsSound = measurable(current)
+        guard song.key == nil && !facts.tried || facts.wantsSound else { return facts }
+        facts.macMeasures = facts.wantsSound && measuresOnMac(current)
+        if song.key == nil { facts.copy = copy(of: song) }
         switch song.source {
         case let .local(path):
             facts.file = Library.folder.appendingPathComponent(path)
