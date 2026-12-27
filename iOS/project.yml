@@ -136,6 +136,10 @@ targets:
         group: Mac
       - path: ../Sources/PresetCover.swift
         group: Mac
+      - path: ../Sources/PresetArt.swift
+        group: Mac
+      - path: ../Sources/PresetPainter.swift
+        group: Mac
       - path: ../Sources/SongSoundHeads.bin
         group: Mac
         buildPhase: resources
@@ -304,6 +308,7 @@ targets:
           - LinkFetch.swift
           - TitleModel.swift
           - LanguageEndpoint.swift
+          - PresetPainter.swift
           - AlbumBackground.swift
           - LyricsSources.swift
           - DashboardActivity.swift
@@ -445,6 +450,8 @@ targets:
       - path: ../Sources/SongPresets.swift
         group: Mac
       - path: ../Sources/PresetCover.swift
+        group: Mac
+      - path: ../Sources/PresetArt.swift
         group: Mac
       - path: ../Sources/SongSoundHeads.bin
         group: Mac

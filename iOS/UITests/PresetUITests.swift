@@ -1,5 +1,8 @@
 import XCTest
 
+/// `TEST_RUNNER_PRESET_ART=DIR` takes the shots of the presets with the painted covers of a folder.
+private let paintedCovers = ProcessInfo.processInfo.environment["PRESET_ART"].map { ["--preset-art=\($0)"] } ?? []
+
 /// The presets on the songs face: their covers before the first album, the screen that makes one, and Add to preset in a
 /// song's menu.
 final class PresetUITests: SongsFaceTestCase {
@@ -11,7 +14,7 @@ final class PresetUITests: SongsFaceTestCase {
     }
 
     func testPresetsStandBeforeTheFirstAlbumAndPlay() {
-        launch("library", ["--mock-presets", "--albums=60", "--album-view=cabinet"])
+        launch("library", ["--mock-presets", "--albums=60", "--album-view=cabinet"] + paintedCovers)
         let flow = app.descendants(matching: .any)["sleeve-flow"]
         XCTAssertTrue(flow.waitForExistence(timeout: 10))
         for _ in 0 ..< 12 where !((flow.value as? String) ?? "").hasSuffix("Preset") {
@@ -102,6 +105,30 @@ final class PresetPlacesUITests: SongsFaceTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
         shoot("settings-model")
         app.alerts.buttons["Cancel"].firstMatch.tap()
+    }
+
+    /// New cover on the preset's screen paints a picture, which stays with Save and can be removed.
+    func testPaintingAPresetCover() {
+        launch("library", ["--mock-presets", "--albums=60", "--album-view=grid", "--slow-paint"] + paintedCovers)
+        let tile = app.buttons["preset-tile.Contemplative"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        shoot("covers-grid")
+        tile.press(forDuration: 0.8)
+        let paint = app.buttons["preset-new-cover"], remove = app.buttons["preset-remove-cover"]
+        XCTAssertTrue(paint.waitForExistence(timeout: 5))
+        if remove.exists { remove.tap() }
+        shoot("cover-before")
+        paint.tap()
+        XCTAssertTrue(app.buttons["Painting cover"].waitForExistence(timeout: 2))
+        XCTAssertFalse(paint.isEnabled)
+        shoot("cover-painting")
+        XCTAssertTrue(remove.waitForExistence(timeout: 10))
+        usleep(500_000)
+        shoot("cover-painted")
+        app.buttons["preset-save"].tap()
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        tile.press(forDuration: 0.8)
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), "the picture was saved")
     }
 
     func testAddToPresetInTheMenuOfASong() {

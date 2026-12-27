@@ -30,6 +30,8 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
     var changed: Double
     /// Deleted, which the other devices have to learn.
     var removed: Bool?
+    /// The painted picture of its cover. Without one, the cover has the grooves alone.
+    var art: Art?
 
     init(id: String = UUID().uuidString, name: String, examples: [Example] = [], ranges: [SongTrait: Range] = [:], now: Date = Date()) {
         self.id = id
@@ -40,7 +42,7 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
         changed = made
     }
 
-    private enum Key: String, CodingKey { case id, name, examples, ranges, made, changed, removed }
+    private enum Key: String, CodingKey { case id, name, examples, ranges, made, changed, removed, art }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
@@ -53,6 +55,7 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
         made = try values.decodeIfPresent(Double.self, forKey: .made) ?? 0
         changed = try values.decodeIfPresent(Double.self, forKey: .changed) ?? made
         removed = try values.decodeIfPresent(Bool.self, forKey: .removed)
+        art = try? values.decodeIfPresent(Art.self, forKey: .art)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -64,6 +67,7 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
         try values.encode(made, forKey: .made)
         try values.encode(changed, forKey: .changed)
         try values.encodeIfPresent(removed, forKey: .removed)
+        try values.encodeIfPresent(art, forKey: .art)
     }
 
     // MARK: Muskey's presets
@@ -115,6 +119,7 @@ struct SongPresetList: Codable, Equatable, Sendable {
         guard var preset = self[id] else { return }
         preset.removed = true
         preset.examples = []
+        preset.art = nil
         save(preset, now: now)
     }
 

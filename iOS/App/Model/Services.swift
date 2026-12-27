@@ -395,6 +395,11 @@ protocol MacService: AnyObject {
     func exchangeShelves(_ marks: ShelfMarks) async throws -> ShelfMarks
     /// Sends the presets to the current Mac, and takes back the list that both have after it.
     func exchangePresets(_ list: SongPresetList) async throws -> SongPresetList
+    /// The painted covers of the presets: which ones the Mac has, one of them, one sent to it, and one that it paints.
+    func presetArt() async throws -> PresetArt.Listing
+    func presetArt(_ id: String) async throws -> Data
+    func sendPresetArt(_ id: String, _ picture: Data) async throws
+    func paintPreset(_ preset: SongPreset) async throws -> SongPreset.Art
     /// How the current Mac's songs sound, by their paths there. Throws when nothing changed since `version`, or for a Mac too
     /// old to know.
     func sounds(since version: String?) async throws -> SongSounds.MacSounds
@@ -461,6 +466,10 @@ extension MacService {
 
     func exchangeShelves(_ marks: ShelfMarks) async throws -> ShelfMarks { throw MacLink.Failure.noMac }
     func exchangePresets(_ list: SongPresetList) async throws -> SongPresetList { throw MacLink.Failure.noMac }
+    func presetArt() async throws -> PresetArt.Listing { throw MacLink.Failure.noMac }
+    func presetArt(_ id: String) async throws -> Data { throw MacLink.Failure.noMac }
+    func sendPresetArt(_ id: String, _ picture: Data) async throws { throw MacLink.Failure.noMac }
+    func paintPreset(_ preset: SongPreset) async throws -> SongPreset.Art { throw MacLink.Failure.noMac }
     func sounds(since version: String?) async throws -> SongSounds.MacSounds { throw MacLink.Failure.noMac }
     func soundModel(of mac: MacInfo) -> Bool? { nil }
     func measures(_ song: Song) -> Bool { false }

@@ -9,6 +9,8 @@ final class PresetStore {
     @ObservationIgnored var changedHere: (@MainActor () -> Void)?
     /// The songs of the last queue of each preset, which the next one mostly leaves out.
     @ObservationIgnored var lastQueue: [String: [String]] = [:]
+    /// The current Mac has a Gemini key, for New cover on a device without one.
+    var macPaints = false
 
     private static let key = "songPresets"
 
@@ -31,6 +33,13 @@ final class PresetStore {
         changedHere?()
     }
 
+    /// The painted picture of a preset that is saved already.
+    func take(_ art: SongPreset.Art, for id: String) {
+        guard var preset = list[id], preset.removed != true else { return }
+        preset.art = art
+        save(preset)
+    }
+
     func take(_ other: SongPresetList) {
         var merged = list
         guard merged.merge(other), merged != list else { return }
@@ -41,6 +50,12 @@ final class PresetStore {
     private func store() {
         defaults.set(try? JSONEncoder().encode(list), forKey: Self.key)
     }
+}
+
+/// Why the Mac gave no picture, in the words that it shows itself.
+private struct PresetMacFailure: PresetPaintingFailure {
+    let shown: String
+    var logged: String { "the Mac: \(shown)" }
 }
 
 extension AppModel {
@@ -101,6 +116,7 @@ extension AppModel {
     func syncPresets() async {
         guard !library.transient, let mac, let current = mac.current else { return }
         if let answer = try? await mac.exchangePresets(presets.list) { presets.take(answer) }
+        await syncPresetArt()
         if let answer = try? await mac.sounds(since: sounds.version(of: current.id)) { sounds.take(answer, from: current.id) }
     }
 
@@ -108,7 +124,55 @@ extension AppModel {
         guard !library.transient, let mac, mac.current != nil else { return }
         Task { @MainActor in
             if let answer = try? await mac.exchangePresets(presets.list) { presets.take(answer) }
+            await syncPresetArt()
         }
+    }
+
+    // MARK: Painted covers
+
+    /// Sends the pictures that the Mac lacks and fetches the ones that this device lacks. A picture painted with the Mac away
+    /// goes to it with the next exchange.
+    func syncPresetArt() async {
+        // An older Mac has no pictures.
+        guard let mac, let listing = try? await mac.presetArt() else { return presets.macPaints = false }
+        presets.macPaints = listing.paints
+        let used = Set(presets.list.presets.values.compactMap { $0.art?.id }), there = Set(listing.ids)
+        for id in used where there.contains(id) && !PresetArt.has(id) {
+            if let picture = try? await mac.presetArt(id) { PresetArt.keep(picture, expected: id) }
+        }
+        for id in used where !there.contains(id) {
+            if let picture = PresetArt.data(id) { try? await mac.sendPresetArt(id, picture) }
+        }
+        PresetArt.tidy(keeping: presets.list)
+    }
+
+    /// There is a Gemini key, here or on the Mac that answers.
+    var canPaintCovers: Bool {
+        #if !APPSTORE
+            if PresetPainter.ready { return true }
+        #endif
+        return presets.macPaints && mac?.current.map { macAnswers($0.id) } == true
+    }
+
+    /// New cover: paints a picture for the preset, which may be a draft, and gives it to `done`.
+    func paintCover(_ preset: SongPreset, done: @escaping (SongPreset.Art) -> Void) {
+        let mac = mac
+        #if !APPSTORE
+            if PresetPainter.ready {
+                let library = sounds.library
+                return PresetPainting.shared.start(preset.id, { try await PresetPainter.paint(preset, in: library) }, done: done)
+            }
+        #endif
+        PresetPainting.shared.start(preset.id, { @MainActor in
+            guard let mac else { throw PresetMacFailure(shown: "Not reachable") }
+            do {
+                let art = try await mac.paintPreset(preset)
+                guard PresetArt.keep(try await mac.presetArt(art.id), expected: art.id) != nil else { throw PresetMacFailure(shown: "No picture") }
+                return art
+            } catch let MacLink.Failure.mac(reason) {
+                throw PresetMacFailure(shown: reason)
+            }
+        }, done: done)
     }
 }
 

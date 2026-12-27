@@ -49,6 +49,9 @@ import SwiftUI
     func library(analyzed: Bool = true, hidden: Int = 0) -> (hud: HUDModel, presets: LibraryPresets) {
         defaults.removePersistentDomain(forName: suite)
         let hud = HUDModel(), presets = LibraryPresets(defaults: defaults)
+        #if DEBUG
+            if let painted = PresetArt.testList() { _ = presets.merge(painted) }
+        #endif
         // The last album isn't measured, for the rows that say so.
         presets.preview(analyzed ? measured.filter { $0.album != "Moth Light" } : [])
         let model = hud.library
@@ -111,7 +114,14 @@ import SwiftUI
             write(PresetSheetView(model: editor(PresetDraft(), adding: [albums[2].songs[0], albums[15].songs[3]].map(\.url.path), query: "moth")),
                   "preset-editor-waiting", scheme, size: sheet)
             write(PresetSheetView(model: editor(PresetDraft())), "preset-editor-new", scheme, size: sheet)
-            if let sleep = presets.list["muskey.sleep"] { write(PresetSheetView(model: editor(PresetDraft(sleep))), "preset-editor-sleep", scheme, size: sheet) }
+            if let sleep = presets.list["muskey.sleep"] {
+                write(PresetSheetView(model: editor(PresetDraft(sleep))), "preset-editor-sleep", scheme, size: sheet)
+                PresetPainting.shared.preview(running: [sleep.id])
+                write(PresetSheetView(model: editor(PresetDraft(sleep))), "preset-editor-painting", scheme, size: sheet)
+                PresetPainting.shared.preview(running: [], failures: [sleep.id: "Not reachable"])
+                write(PresetSheetView(model: editor(PresetDraft(sleep))), "preset-editor-failed", scheme, size: sheet)
+                PresetPainting.shared.preview(running: [])
+            }
         }
     }
 }

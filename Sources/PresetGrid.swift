@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import Combine
 import SwiftUI
 
 /// The drawn covers of the presets. A cover is drawn off the main thread, and a preset that changed keeps the cover it had
@@ -16,15 +17,25 @@ import SwiftUI
     private struct Source: Equatable {
         let sounds: [String]
         let ranges: [SongTrait: SongPreset.Range]
+        let art: String?
+        /// A picture that came from another device after its preset draws the cover again.
+        let arrivals: Int
 
         init(_ preset: SongPreset) {
             sounds = preset.examples.map(\.sound)
             ranges = preset.ranges
+            art = preset.art?.id
+            arrivals = art == nil ? 0 : PresetArt.arrivals
         }
     }
 
     @Published private var pictures: [Key: (source: Source, image: NSImage)] = [:]
     private var drawing: [Key: Source] = [:]
+    private var watch: AnyCancellable?
+
+    init() {
+        watch = NotificationCenter.default.publisher(for: PresetArt.arrived).sink { [weak self] _ in self?.objectWillChange.send() }
+    }
 
     func picture(of preset: SongPreset, pixels: Int) -> NSImage? {
         let key = Key(id: preset.id, pixels: pixels), source = Source(preset)
@@ -70,6 +81,14 @@ struct PresetCoverView: View {
             palette.ink.opacity(0.08)
             if let image = pictures.picture(of: preset, pixels: Self.pixels(side)) {
                 Image(nsImage: image).resizable().interpolation(.high)
+            }
+        }
+        .overlay {
+            if PresetPainting.shared.running.contains(preset.id) {
+                ZStack {
+                    Color.black.opacity(0.35)
+                    ProgressView().controlSize(.small).environment(\.colorScheme, .dark)
+                }
             }
         }
         .frame(width: side, height: side)
@@ -166,6 +185,18 @@ struct PresetGrid: View {
         let playing = model.playingPreset == preset.id
         return CabinetTile(on: model.pickedPreset == preset.id, over: over, plays: over, palette: palette) {
             PresetCoverView(preset: preset, side: CabinetGrid.cover, palette: palette)
+                .overlay(alignment: .bottom) {
+                    // Why New cover in the menu gave no picture, until the next click on the preset.
+                    if let failure = PresetPainting.shared.failures[preset.id] {
+                        Text(failure)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .frame(height: 20)
+                            .background(Capsule().fill(.black.opacity(0.6)))
+                            .padding(.bottom, 6)
+                    }
+                }
         } corner: {
             if over {
                 EditPresetButton { model.editPreset(preset) }
@@ -191,6 +222,7 @@ struct PresetGrid: View {
         .accessibilityAddTraits(playing ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { model.play(preset) }
         .accessibilityAction(named: "Edit preset") { model.editPreset(preset) }
+        .accessibilityAction(named: "New cover") { if PresetPainter.ready { presets.paint(preset) } }
         .accessibilityAction(named: "Delete preset") { askToDelete(preset) }
     }
 
@@ -202,6 +234,11 @@ struct PresetGrid: View {
         edit.keyEquivalent = "i"
         edit.keyEquivalentModifierMask = .command
         menu.addItem(edit)
+        if PresetPainter.ready {
+            let paint = TagMenuItem("New cover") { presets.paint(preset) }
+            paint.isEnabled = !PresetPainting.shared.running.contains(preset.id)
+            menu.addItem(paint)
+        }
         menu.addItem(.separator())
         menu.addItem(TagMenuItem("Delete preset") { askToDelete(preset) })
         model.menuShown(true)
@@ -268,6 +305,7 @@ struct AnalyzeCard: View {
 extension AlbumCabinetModel {
     /// A click on a preset, Play in its menu, or Return: a new queue of songs that match, also for the preset that plays.
     func play(_ preset: SongPreset) {
+        PresetPainting.shared.forget(preset.id)
         pickedPreset = preset.id
         playPreset(preset)
     }

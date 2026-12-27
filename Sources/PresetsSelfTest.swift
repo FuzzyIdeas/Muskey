@@ -1,5 +1,8 @@
 import Carbon.HIToolbox
+import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// The checks of the measures, the presets, their queues and their place in the library that need no song (`--selftest`), and
 /// `--print-presets`, which prints a queue of each preset from the library's measured songs.
@@ -63,7 +66,82 @@ enum PresetsSelfTest {
                "presets          two devices end with the same presets")
         report(PresetCover.draw(PresetCover.Look(quiet), name: quiet.name, pixels: 200)?.width == 200 && PresetCover.Look(quiet).energy < 0.4,
                "presets          a cover drawn from the examples")
+        art(quiet, report: report)
         draft(songs, library, example, report: report)
+    }
+
+    /// A square of coarse stripes, as a picture that Gemini could have painted.
+    static func picture(_ tone: Double, side: Int = 512) -> Data? {
+        guard let context = CGContext(data: nil, width: side + 40, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        for i in 0 ..< 16 {
+            context.setFillColor(CGColor(srgbRed: tone, green: Double(i % 4) / 4, blue: 1 - tone, alpha: 1))
+            context.fill(CGRect(x: 0, y: i * side / 16, width: side + 40, height: side / 16))
+        }
+        let data = NSMutableData()
+        guard let image = context.makeImage(), let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+
+    /// The painted covers without Gemini: the files, what it is asked, and what it answers.
+    private static func art(_ quiet: SongPreset, report: (Bool, String) -> Void) {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "muskey-preset-art-\(UUID().uuidString)")
+        PresetArt.testFolder = folder
+        defer {
+            PresetArt.testFolder = nil
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let jpeg = picture(0.8).flatMap(PresetArt.jpeg) ?? Data(), id = PresetArt.keep(jpeg) ?? ""
+        report(PresetArt.has(id) && PresetArt.all == [id] && PresetArt.image(id, pixels: 200)?.width == 200 && PresetArt.keep(jpeg, expected: String(id.reversed())) == nil
+            && PresetArt.keep(picture(0.2) ?? Data()) == nil && PresetArt.url("../../../etc/passwd-------") == nil && PresetArt.url("") == nil,
+            "preset art       a picture is kept as a square JPEG under its hash, and nothing else is")
+
+        var painted = quiet
+        painted.art = SongPreset.Art(id: id, styles: ["linocut", "gouache", "risograph"], ideas: ["A heron asleep on one leg"])
+        var list = SongPresetList()
+        list.save(painted)
+        let read = (try? JSONEncoder().encode(list)).flatMap { try? JSONDecoder().decode(SongPresetList.self, from: $0) }
+        list.remove(painted.id)
+        let bare = PresetCover.Look(quiet), look = PresetCover.Look(painted)
+        report(read?[painted.id]?.art == painted.art && list[painted.id]?.art == nil && look.key != bare.key
+            && PresetCover.draw(look, name: nil, pixels: 64)?.dataProvider?.data != PresetCover.draw(bare, name: nil, pixels: 64)?.dataProvider?.data,
+            "preset art       a preset keeps its picture, which changes its cover, until it is deleted")
+        PresetArt.tidy(keeping: list)
+        let fresh = PresetArt.has(id)
+        PresetArt.tidy(keeping: list, now: Date().addingTimeInterval(40 * 86400))
+        report(fresh && !PresetArt.has(id), "preset art       a picture without a preset is deleted after a month")
+
+        var random = SmartShuffle.Seeded(state: 3)
+        let known = PresetPainter.known(quiet)
+        let techniques = (0 ..< 200).map { _ in PresetPainter.technique(for: bare, known: known, after: painted.art?.styles ?? [], using: &random).id }
+        let loud = PresetPainter.techniques.filter { $0.energy > bare.energy + 0.55 }.map(\.id)
+        report(Set(techniques).isDisjoint(with: painted.art?.styles ?? []) && Set(techniques).count > 3 && !loud.isEmpty && techniques.filter(loud.contains).count < 5,
+               String(format: "preset art       another technique each time (%d), and seldom a loud one for a quiet preset (%d of 200 at energy %.2f)",
+                      Set(techniques).count, techniques.filter(loud.contains).count, bare.energy))
+        let ask = PresetPainter.prompt(name: "Rainy\n“evenings”", feeling: PresetPainter.feeling(bare, known: known, traits: [.vocals: 0.1, .piano: 0.95]),
+                                       technique: PresetPainter.techniques[0], layout: PresetPainter.layouts[0], inks: PresetCover.inks(bare), ideas: painted.art?.ideas ?? [])
+        let names = quiet.examples.flatMap { [$0.title, $0.artist] }.filter { $0.count > 3 }
+        report(ask.contains("a record called “Rainy evenings”") && ask.contains("A heron asleep on one leg") && ask.contains("a piano") && ask.contains("Nobody sings")
+            && ask.contains("Energy: ") && !names.contains(where: ask.contains) && ask.contains(PresetCover.inks(bare).main),
+            "preset art       the request has the name, the sound, the colours and the earlier ideas, and no song")
+        let alike = SongPreset.starters.first { $0.id == "muskey.slow-danceable" }!
+        report(!PresetPainter.feeling(PresetCover.Look(alike), known: PresetPainter.known(alike), traits: [:]).contains { $0.hasPrefix("Mood") },
+               "preset art       a preset of sad and happy songs asks for no mood")
+
+        func answer(_ parts: String, end: String = "STOP") -> Data { Data("{\"candidates\":[{\"content\":{\"parts\":[\(parts)]},\"finishReason\":\"\(end)\"}]}".utf8) }
+        let draft = Data("draft".utf8).base64EncodedString(), final = Data("final".utf8).base64EncodedString()
+        let good = try? PresetPainter.read(answer("""
+        {"text":"I will think about it","thought":true},{"inlineData":{"mimeType":"image/png","data":"\(draft)"},"thought":true},
+        {"text":"**A kite caught in a lamp post.**\\n"},{"inlineData":{"mimeType":"image/png","data":"\(final)"}}
+        """))
+        var refusal = ""
+        do { _ = try PresetPainter.read(answer("", end: "PROHIBITED_CONTENT")) } catch { refusal = (error as? any PresetPaintingFailure)?.logged ?? "" }
+        report(good?.picture == Data("final".utf8) && good?.caption == "A kite caught in a lamp post." && refusal.contains("PROHIBITED_CONTENT"),
+               "preset art       the picture and its caption are read past the drafts, and a refusal says why")
+        func model(_ name: String, _ method: String = "generateContent") -> LanguageEndpoint.GeminiModels.Model { .init(name: "models/" + name, supportedGenerationMethods: [method]) }
+        report(PresetPainter.newest([model("gemini-9-flash"), model("gemini-nano-banana-3"), model("gemini-nano-banana-4"), model("gemini-nano-banana-pro-5"), model("gemini-nano-banana-6", "predict")])
+            == "gemini-nano-banana-4", "preset art       a model that is gone is replaced by the newest one that paints")
     }
 
     /// A preset in its editor: its name, its songs, and the songs that sound the closest to them.

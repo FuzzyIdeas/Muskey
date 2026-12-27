@@ -226,6 +226,7 @@ final class TVLibrary: CoverSupply, CoverSources {
             // Once the ones of the last launch are read, which would take the place of the Mac's.
             let version = await presets.version
             try presets.take(list: await get("/api/presets", mac: mac), of: mac.id)
+            await loadPresetArt(mac)
             let query = version.isEmpty ? [] : [URLQueryItem(name: "version", value: version)]
             // The measures of a large library are megabytes, so this answer gets as long as on the iPhone.
             try await presets.take(measures: await get("/api/sounds", query: query, timeout: 60, mac: mac), of: mac.id)
@@ -233,6 +234,14 @@ final class TVLibrary: CoverSupply, CoverSources {
             // An older Mac.
         } catch {
             log.error("the presets didn't load: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// The painted covers of the presets, which stay in the caches. An older Mac has none.
+    private func loadPresetArt(_ mac: MacInfo) async {
+        for id in Set(presets.list.shown.compactMap { $0.art?.id }) where !PresetArt.has(id) {
+            guard let picture = try? await get("/api/presets/art", query: [URLQueryItem(name: "id", value: id)], timeout: 60, mac: mac) else { continue }
+            PresetArt.keep(picture, expected: id)
         }
     }
 

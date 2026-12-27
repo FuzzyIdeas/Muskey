@@ -375,13 +375,15 @@ struct LanguageEndpoint: Sendable, Equatable {
 
     /// The body of a 200, or the failure of any other answer. The URL of a Gemini model list holds the key, so it is
     /// never logged.
-    private func send(_ request: URLRequest, timeout: TimeInterval) async throws -> Data {
+    private func send(_ request: URLRequest, timeout: TimeInterval) async throws -> Data { try await Self.send(request, timeout: timeout) }
+
+    static func send(_ request: URLRequest, timeout: TimeInterval) async throws -> Data {
         var request = request
         request.timeoutInterval = max(1, timeout)
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await Self.session.data(for: request)
+            (data, response) = try await session.data(for: request)
         } catch let error as URLError {
             switch error.code {
             case .timedOut: throw Failure.timedOut
@@ -391,7 +393,7 @@ struct LanguageEndpoint: Sendable, Equatable {
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status != 200 else { return data }
-        throw Self.failure(status: status, body: data)
+        throw failure(status: status, body: data)
     }
 
     /// The failure of an HTTP answer other than 200. Gemini answers a wrong key with a 400 that says so.
@@ -455,16 +457,19 @@ enum LanguageFeature: CaseIterable, Identifiable {
     case tags
     /// `TitleModel.names`: the names of downloaded videos and of the songs of an added playlist.
     case downloads
+    /// `PresetPainter`: the pictures on the covers of presets, by Gemini only.
+    case covers
 
     var id: Self { self }
 
     /// What the requests carry.
-    static let sent = "Song title · Artist · Video channel"
+    static let sent = "Song title · Artist · Video channel · Preset name"
 
     var name: String {
         switch self {
         case .tags: "Tag cleanup"
         case .downloads: "Download names"
+        case .covers: "Preset covers"
         }
     }
 
@@ -472,6 +477,7 @@ enum LanguageFeature: CaseIterable, Identifiable {
         switch self {
         case .tags: "wand.and.sparkles"
         case .downloads: "arrow.down.circle"
+        case .covers: "paintbrush"
         }
     }
 
@@ -479,6 +485,7 @@ enum LanguageFeature: CaseIterable, Identifiable {
         switch self {
         case .tags: "Clean up titles and artists in the tag editor"
         case .downloads: "Name the artist and the title of downloaded videos"
+        case .covers: "Paint the covers of presets"
         }
     }
 }

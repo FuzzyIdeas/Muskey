@@ -11,6 +11,7 @@ struct PresetScreen: View {
     @State private var waiting: [Song] = []
     @State private var found = Found()
     @State private var deleting = false
+    @State private var saved = false
     @FocusState private var naming: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -63,6 +64,10 @@ struct PresetScreen: View {
             }
         }
         .tint(Theme.honeyText)
+        .onDisappear {
+            if !saved { PresetPainting.shared.cancel(preset.id) }
+            PresetPainting.shared.forget(preset.id)
+        }
         .onAppear {
             measureWaiting()
             refresh()
@@ -79,6 +84,9 @@ struct PresetScreen: View {
         var saved = preset
         saved.name = name
         model.presets.save(saved)
+        // A cover that is still painted goes to the saved preset.
+        self.saved = true
+        PresetPainting.shared.hand(preset.id) { [presets = model.presets, id = preset.id] in presets.take($0, for: id) }
         Haptics.tap()
         dismiss()
     }
@@ -87,17 +95,57 @@ struct PresetScreen: View {
 
     private var heading: some View {
         Section {
-            HStack(spacing: 14) {
-                PresetCoverView(preset: preset, side: 72, radius: 10)
-                TextField("Name", text: $preset.name)
-                    .font(Theme.font(20, .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .focused($naming)
-                    .submitLabel(.done)
-                    .accessibilityIdentifier("preset-name")
+            HStack(spacing: 16) {
+                PresetCoverView(preset: preset, side: model.canPaintCovers ? 116 : 72, radius: model.canPaintCovers ? 14 : 10)
+                VStack(alignment: .leading, spacing: 12) {
+                    TextField("Name", text: $preset.name)
+                        .font(Theme.font(20, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .focused($naming)
+                        .submitLabel(.done)
+                        .accessibilityIdentifier("preset-name")
+                    if model.canPaintCovers { painting }
+                }
             }
             .padding(.vertical, 6)
             .listRowBackground(Theme.card)
+        }
+    }
+
+    /// New cover, and what became of the last one.
+    private var painting: some View {
+        let running = PresetPainting.shared.running.contains(preset.id), failure = PresetPainting.shared.failures[preset.id]
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                SongsCapsuleButton(title: running ? "Painting cover" : "New cover", systemImage: "paintbrush.fill", height: 34) {
+                    Haptics.tap()
+                    var draft = preset
+                    draft.name = name
+                    model.paintCover(draft) { art in withAnimation(.easeOut(duration: 0.3)) { preset.art = art } }
+                }
+                .disabled(running || name.isEmpty)
+                .accessibilityIdentifier("preset-new-cover")
+                if preset.art != nil, !running {
+                    Button {
+                        Haptics.tap()
+                        withAnimation(.easeOut(duration: 0.3)) { preset.art = nil }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(Theme.muted.opacity(0.7))
+                            .frame(width: 40, height: 34)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove painted cover")
+                    .accessibilityIdentifier("preset-remove-cover")
+                }
+            }
+            if let failure {
+                Text(verbatim: failure)
+                    .font(Theme.font(13, .medium))
+                    .foregroundStyle(Theme.failedText)
+            }
         }
     }
 

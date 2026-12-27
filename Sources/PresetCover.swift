@@ -5,7 +5,8 @@ import Foundation
 /// The cover of a preset, drawn the same on every device: the grooves of a record seen from above, bent the way the preset
 /// sounds. A calm one has round and even grooves, an energetic one has high and jagged ones, and more notes a second make
 /// more waves around it. The ground's colour goes from cold for sad music to warm for happy music. The colours are fixed, as
-/// on a printed cover, so it looks the same in light and dark mode.
+/// on a printed cover, so it looks the same in light and dark mode. A preset with a painted picture (`PresetArt`) has it
+/// under the grooves, in the cover's colours.
 enum PresetCover {
     /// What the drawing depends on.
     struct Look: Codable, Equatable, Hashable, Sendable {
@@ -16,6 +17,8 @@ enum PresetCover {
         var acoustic: Double
         /// Tells presets that sound the same apart.
         var seed: UInt32
+        /// The painted picture, once this device has its file.
+        var art: String?
 
         init(_ preset: SongPreset) {
             func share(_ value: Double) -> Double { min(max(value, 0), 1) }
@@ -32,16 +35,43 @@ enum PresetCover {
             var hash: UInt32 = 2_166_136_261
             for byte in preset.id.utf8 { hash = (hash ^ UInt32(byte)) &* 16_777_619 }
             seed = hash
+            art = preset.art.flatMap { PresetArt.has($0.id) ? $0.id : nil }
         }
 
         /// The same for the same picture, for caches.
         var key: String {
-            [energy, happiness, pace, acoustic].map { "\(Int(($0 * 100).rounded()))" }.joined(separator: "-") + "-\(seed)"
+            [energy, happiness, pace, acoustic].map { "\(Int(($0 * 100).rounded()))" }.joined(separator: "-") + "-\(seed)" + (art.map { "-" + $0 } ?? "")
         }
     }
 
-    /// Dark and earthy, from slate blue over plum and rust to ochre.
+    /// The colours of a cover as a painter is told them, such as `#3B2A33`.
+    struct Inks: Equatable, Sendable {
+        var dark: String
+        var main: String
+        var light: String
+        var accent: String
+    }
+
+    static func inks(_ look: Look) -> Inks {
+        let tone = tone(look)
+        func hex(_ color: CGColor) -> String {
+            "#" + (color.components ?? []).prefix(3).map { String(format: "%02X", Int(($0 * 255).rounded())) }.joined()
+        }
+        // Brighter than the ground, since the overlay darkens the picture again. The accent is amber on a cold cover and pale
+        // blue on a warm one.
+        let cold = (0.5 ... 0.96).contains(tone.hue)
+        return Inks(dark: hex(color(tone.hue, tone.saturation, tone.brightness * 0.45)),
+                    main: hex(color(tone.hue, min(tone.saturation * 1.15, 1), min(tone.brightness * 1.45, 1))), light: hex(color(tone.hue, 0.09, 0.95)),
+                    accent: cold ? hex(color(0.095, 0.55, 0.9)) : hex(color(0.54, 0.32, 0.84)))
+    }
+
     private static func ground(_ look: Look) -> (top: CGColor, bottom: CGColor, line: CGColor) {
+        let tone = tone(look)
+        return (color(tone.hue, tone.saturation * 0.92, tone.brightness), color(tone.hue, tone.saturation, tone.brightness * 0.62), color(tone.hue, 0.09, 0.95))
+    }
+
+    /// Dark and earthy, from slate blue over plum and rust to ochre.
+    private static func tone(_ look: Look) -> (hue: Double, saturation: Double, brightness: Double) {
         let stops: [(at: Double, hue: Double, saturation: Double, brightness: Double)] = [
             (0, 212, 0.38, 0.34), (0.25, 262, 0.24, 0.35), (0.45, 336, 0.3, 0.38), (0.65, 16, 0.42, 0.44), (0.85, 34, 0.46, 0.5), (1, 44, 0.46, 0.54),
         ]
@@ -55,7 +85,7 @@ enum PresetCover {
         if turn < -180 { turn += 360 }
         let hue = (low.hue + turn * share + 360).truncatingRemainder(dividingBy: 360) / 360
         let saturation = low.saturation + (high.saturation - low.saturation) * share, brightness = low.brightness + (high.brightness - low.brightness) * share
-        return (color(hue, saturation * 0.92, brightness), color(hue, saturation, brightness * 0.62), color(hue, 0.09, 0.95))
+        return (hue, saturation, brightness)
     }
 
     private static func color(_ hue: Double, _ saturation: Double, _ brightness: Double, _ alpha: Double = 1) -> CGColor {
@@ -65,14 +95,41 @@ enum PresetCover {
         return CGColor(srgbRed: r, green: g, blue: b, alpha: alpha)
     }
 
+    /// How a painted picture shows through: the cover's colour and its shade over it, and the strength of the grooves.
+    struct Blend {
+        var color: CGFloat = 0.2
+        var shade: CGFloat = 0.2
+        /// Light that the grooves add where the picture is light, so they pass behind a dark subject.
+        var lines: Double = 1.2
+        /// What is left of them on the dark parts.
+        var trace: Double = 0.24
+        /// The rings nearer to the middle than this fade out, over the subject.
+        var clear: Double = 0.28
+    }
+
     /// The cover as a square picture. `name` is printed at its foot, for the vinyl cabinet; the grid has the name under it.
-    static func draw(_ look: Look, name: String?, pixels: Int) -> CGImage? {
+    static func draw(_ look: Look, name: String?, pixels: Int, blend: Blend = Blend()) -> CGImage? {
         guard pixels > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         let s = CGFloat(pixels), colors = ground(look)
-        if let gradient = CGGradient(colorsSpace: space, colors: [colors.top, colors.bottom] as CFArray, locations: [0, 1]) {
+        func fill(_ top: CGColor, _ bottom: CGColor, _ mode: CGBlendMode, _ alpha: CGFloat) {
+            guard let gradient = CGGradient(colorsSpace: space, colors: [top, bottom] as CFArray, locations: [0, 1]) else { return }
+            context.saveGState()
+            context.setBlendMode(mode)
+            context.setAlpha(alpha)
             context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: s), end: CGPoint(x: s * 0.3, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            context.restoreGState()
+        }
+        let picture = look.art.flatMap { PresetArt.image($0, pixels: pixels) }
+        if let picture {
+            context.interpolationQuality = .high
+            context.draw(picture, in: CGRect(x: 0, y: 0, width: s, height: s))
+            // The cover's colour over the picture, and then its shade, which the light grooves and the name need.
+            fill(colors.top, colors.bottom, .color, blend.color)
+            fill(colors.top, colors.bottom, .multiply, blend.shade)
+        } else {
+            fill(colors.top, colors.bottom, .normal, 1)
         }
         var random = look.seed
         func next() -> Double {
@@ -84,8 +141,9 @@ enum PresetCover {
         let phases = (0 ..< 4).map { _ in next() * 2 * .pi }
         let height = 0.02 + look.energy * look.energy * 0.13
         let edge = look.energy > 0.55 ? (look.energy - 0.55) / 0.45 : 0
-        // Off the middle, up and to one side, so the name has a quiet corner.
-        let middle = CGPoint(x: s * (0.5 + CGFloat(next() - 0.5) * 0.22), y: s * (name == nil ? 0.5 : 0.58))
+        // Off the middle, up and to one side, so the name has a quiet corner. A picture has its subject there, with or without
+        // the name.
+        let middle = CGPoint(x: s * (0.5 + CGFloat(next() - 0.5) * 0.22), y: s * (name == nil && picture == nil ? 0.5 : 0.58))
         let grooves = 26
         context.setLineJoin(.round)
         for groove in 0 ..< grooves {
@@ -106,14 +164,30 @@ enum PresetCover {
                 if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
             }
             path.closeSubpath()
-            context.addPath(path)
-            context.setStrokeColor(colors.line.copy(alpha: 0.2 + 0.5 * (1 - share) + (groove % 5 == 0 ? 0.12 : 0)) ?? colors.line)
-            context.setLineWidth(s * (groove % 5 == 0 ? 0.0052 : 0.0034))
-            context.strokePath()
+            let strength = 0.2 + 0.5 * (1 - share) + (groove % 5 == 0 ? 0.12 : 0)
+            let width = s * (groove % 5 == 0 ? 0.0052 : 0.0034)
+            func stroke(_ alpha: Double, _ mode: CGBlendMode) {
+                context.setBlendMode(mode)
+                context.setStrokeColor(colors.line.copy(alpha: min(alpha, 1)) ?? colors.line)
+                context.setLineWidth(width)
+                context.addPath(path)
+                context.strokePath()
+            }
+            if picture == nil {
+                stroke(strength, .normal)
+            } else {
+                // As strong at the edge as in the middle, since the picture has its subject in the middle.
+                let even = (0.55 + (groove % 5 == 0 ? 0.2 : 0)) * min(max((radius - blend.clear * 0.4) / max(blend.clear * 0.6, 0.001), 0), 1)
+                stroke(even * blend.lines, .overlay)
+                stroke(even * blend.trace, .normal)
+            }
         }
-        // The label's hole.
-        context.setFillColor(colors.line)
-        context.fillEllipse(in: CGRect(x: middle.x - s * 0.013, y: middle.y - s * 0.013, width: s * 0.026, height: s * 0.026))
+        context.setBlendMode(.normal)
+        // The label's hole, which would sit on the subject of a picture.
+        if picture == nil {
+            context.setFillColor(colors.line)
+            context.fillEllipse(in: CGRect(x: middle.x - s * 0.013, y: middle.y - s * 0.013, width: s * 0.026, height: s * 0.026))
+        }
         if let name { print(name, in: context, side: s, shade: colors.bottom, ink: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.95)) }
         return context.makeImage()
     }

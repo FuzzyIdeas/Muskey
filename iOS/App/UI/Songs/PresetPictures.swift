@@ -9,31 +9,46 @@ final class PresetPictures {
 
     private var pictures: [String: UIImage] = [:]
     @ObservationIgnored private var drawing: Set<String> = []
+    /// The last cover of each preset and size, which stays until a changed one is drawn.
+    @ObservationIgnored private var last: [String: UIImage] = [:]
+    /// The painted pictures that came, which draw the covers that wait for them again.
+    private(set) var arrivals = 0
+
+    private init() {
+        NotificationCenter.default.addObserver(forName: PresetArt.arrived, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { PresetPictures.shared.arrivals += 1 }
+        }
+    }
 
     /// The cover `pixels` wide, with the name printed on it when `named`.
     func picture(of preset: SongPreset, named: Bool, pixels: Int) -> UIImage? {
+        _ = arrivals
         let look = Self.look(of: preset)
-        let key = "\(look.key)|\(named ? preset.name : "")|\(pixels)"
+        let key = "\(look.key)|\(named ? preset.name : "")|\(pixels)", place = "\(preset.id)|\(named)|\(pixels)"
         if let picture = pictures[key] { return picture }
-        guard drawing.insert(key).inserted else { return nil }
+        guard drawing.insert(key).inserted else { return last[place] }
         let name = named ? preset.name : nil
         Task {
             let drawn = await Task.detached(priority: .userInitiated) { PresetCover.draw(look, name: name, pixels: pixels).map { UIImage(cgImage: $0) } }.value
             drawing.remove(key)
             // Covers of presets that changed since, and of other sizes.
-            if pictures.count > 60 { pictures = [:] }
+            if pictures.count > 60 { (pictures, last) = ([:], [:]) }
+            last[place] = drawn
             pictures[key] = drawn
         }
-        return nil
+        return last[place]
     }
 
     /// Reading the measures of the examples takes a moment, which every frame of a riffle would wait for.
-    @ObservationIgnored private static var looks: [String: (changed: Double, songs: Int, look: PresetCover.Look)] = [:]
+    @ObservationIgnored private static var looks: [String: (changed: Double, songs: Int, art: String?, arrivals: Int, look: PresetCover.Look)] = [:]
 
     private static func look(of preset: SongPreset) -> PresetCover.Look {
-        if let known = looks[preset.id], known.changed == preset.changed, known.songs == preset.examples.count { return known.look }
+        let art = preset.art?.id, arrivals = art == nil ? 0 : PresetArt.arrivals
+        if let known = looks[preset.id], known.changed == preset.changed, known.songs == preset.examples.count, known.art == art, known.arrivals == arrivals {
+            return known.look
+        }
         let look = PresetCover.Look(preset)
-        looks[preset.id] = (preset.changed, preset.examples.count, look)
+        looks[preset.id] = (preset.changed, preset.examples.count, art, arrivals, look)
         return look
     }
 }
@@ -65,6 +80,10 @@ struct PresetCoverView: View {
                 Image(uiImage: picture).resizable()
             } else {
                 Theme.fill
+            }
+            if PresetPainting.shared.running.contains(preset.id) {
+                Color.black.opacity(0.35)
+                ProgressView().tint(.white)
             }
         }
         .frame(width: side, height: side)

@@ -77,6 +77,73 @@ final class PresetTests: XCTestCase {
         XCTAssertEqual(item.sound?.places.count, SongTrait.allCases.count)
     }
 
+    // MARK: Painted covers
+
+    private func jpeg(_ tone: CGFloat) throws -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 512, height: 512), format: format).image { context in
+            UIColor(hue: tone, saturation: 0.6, brightness: 0.7, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 512, height: 512))
+        }
+        return try XCTUnwrap(PresetArt.jpeg(XCTUnwrap(image.pngData())))
+    }
+
+    /// The device and its Mac end with the same pictures, whichever of them painted.
+    func testPicturesGoBothWays() async throws {
+        PresetArt.testFolder = folder.appending(path: "art")
+        defer { PresetArt.testFolder = nil }
+        let model = await measuredModel(40), mac = try XCTUnwrap(model.mac as? MockMac)
+        let here = try jpeg(0.1), there = try jpeg(0.6)
+        let sent = try XCTUnwrap(PresetArt.keep(here)), wanted = PresetArt.id(of: there)
+        mac.presetPictures = [wanted: there]
+        var calm = try XCTUnwrap(model.presets["muskey.calm"]), sleep = try XCTUnwrap(model.presets["muskey.sleep"])
+        calm.art = SongPreset.Art(id: sent)
+        sleep.art = SongPreset.Art(id: wanted)
+        XCTAssertNil(PresetCover.Look(sleep).art, "the cover has its grooves alone until the picture is here")
+        model.presets.save(calm)
+        model.presets.save(sleep)
+        await model.syncPresetArt()
+        XCTAssertEqual(mac.presetPictures[sent], here)
+        XCTAssertEqual(PresetArt.data(wanted), there)
+        XCTAssertEqual(PresetCover.Look(sleep).art, wanted)
+    }
+
+    /// New cover without a key here: the Mac paints. A cover that is painted during Save goes to the saved preset, and one
+    /// that fails says why.
+    func testTheMacPaintsForADeviceWithoutAKey() async throws {
+        PresetArt.testFolder = folder.appending(path: "art")
+        defer { PresetArt.testFolder = nil }
+        let model = await measuredModel(40), mac = try XCTUnwrap(model.mac as? MockMac), painting = PresetPainting.shared
+        try XCTSkipIf(LanguageEndpointStore.current() != nil, "this simulator has a key")
+        await model.syncPresetArt()
+        XCTAssertFalse(model.canPaintCovers)
+        mac.paints = try jpeg(0.3)
+        await model.syncPresetArt()
+        XCTAssertTrue(model.canPaintCovers)
+
+        func finished(_ id: String) async throws {
+            for _ in 0 ..< 100 where painting.running.contains(id) { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertFalse(painting.running.contains(id))
+        }
+        let calm = try XCTUnwrap(model.presets["muskey.calm"])
+        var draft: SongPreset.Art?
+        model.paintCover(calm) { draft = $0 }
+        XCTAssertTrue(painting.running.contains(calm.id))
+        painting.hand(calm.id) { model.presets.take($0, for: calm.id) }
+        try await finished(calm.id)
+        XCTAssertNil(draft)
+        XCTAssertEqual(model.presets[calm.id]?.art?.ideas, ["A heron asleep on one leg"])
+        XCTAssertTrue(try PresetArt.has(XCTUnwrap(model.presets[calm.id]?.art?.id)))
+
+        mac.paints = nil
+        model.paintCover(calm) { _ in XCTFail("no picture came") }
+        try await finished(calm.id)
+        XCTAssertEqual(painting.failures[calm.id], "Key refused")
+        painting.forget(calm.id)
+        XCTAssertNil(painting.failures[calm.id])
+    }
+
     /// The songs of a preset lead into each other, and a new queue follows the song that plays.
     func testAPresetQueueLeadsFromSongToSong() async throws {
         let model = await measuredModel()

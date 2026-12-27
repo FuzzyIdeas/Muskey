@@ -313,6 +313,19 @@ final class LibraryPresets: ObservableObject {
         return list
     }
 
+    /// New cover in a preset's menu. The picture goes to the preset as it is by then.
+    func paint(_ preset: SongPreset) {
+        let library = library
+        PresetPainting.shared.start(preset.id, { try await PresetPainter.paint(preset, in: library) }) { [weak self] in self?.take($0, for: preset.id) }
+    }
+
+    /// The painted picture of a preset, or none.
+    func take(_ art: SongPreset.Art?, for id: String) {
+        guard var preset = list[id], preset.removed != true else { return }
+        preset.art = art
+        change { $0.save(preset) }
+    }
+
     // MARK: Songs
 
     private var reading: Task<Void, Never>?
@@ -339,6 +352,10 @@ final class LibraryPresets: ObservableObject {
                 songs = read.songs
                 library = read.library
                 wasRead = true
+                if self === Self.shared {
+                    let list = list
+                    Task.detached(priority: .background) { PresetArt.tidy(keeping: list) }
+                }
             } while again
             reading = nil
         }

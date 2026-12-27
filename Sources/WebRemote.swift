@@ -1031,6 +1031,27 @@ struct WebNotes: Encodable {
                   let image = PresetCover.draw(PresetCover.Look(preset), name: request.query["plain"] == nil ? preset.name : nil, pixels: 600),
                   let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.88]) else { return .notFound }
             return WebResponse(status: 200, headers: [("Content-Type", "image/jpeg"), ("Cache-Control", "private, max-age=600")], body: .data(data))
+        case "api/presets" where reads && id == "art":
+            // The painted picture of a cover by its id, or without one, which pictures this Mac has and whether it can paint.
+            guard let wanted = request.query["id"] else { return json(PresetArt.Listing(ids: PresetArt.all, paints: PresetPainter.ready)) }
+            guard let picture = PresetArt.data(wanted) else { return .notFound }
+            return WebResponse(status: 200, headers: [("Content-Type", "image/jpeg"), ("Cache-Control", "private, max-age=31536000, immutable")], body: .data(picture))
+        case "api/presets" where request.method == "POST" && id == "art":
+            // A picture that another device painted, as Base64 under its id.
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let sent = body["id"],
+                  let picture = body["picture"].flatMap({ Data(base64Encoded: $0) }), PresetArt.keep(picture, expected: sent) != nil else {
+                return .text("Unreadable picture", status: 400)
+            }
+            return json(["ok": true])
+        case "api/presets" where request.method == "POST" && id == "paint":
+            // New cover on a device that has no key itself. The answer names the picture, which the device fetches and saves with
+            // its preset.
+            guard let preset = try? JSONDecoder().decode(SongPreset.self, from: request.body) else { return .text("Unreadable request", status: 400) }
+            do {
+                return json(try await PresetPainter.paint(preset, in: await MainActor.run { LibraryPresets.shared.library }))
+            } catch {
+                return .text((error as? any PresetPaintingFailure)?.shown ?? "No picture", status: 409)
+            }
         case "api/analyze" where reads && parts.count == 2:
             return json(await MainActor.run { WebAnalyze.now })
         case "api/analyze" where request.method == "POST" && parts.count == 2:

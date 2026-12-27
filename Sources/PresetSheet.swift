@@ -97,6 +97,7 @@ struct PresetDraft: Equatable {
     var close: () -> Void = {}
 
     private let start: PresetDraft
+    private var saved = false
     /// The songs that couldn't be measured, which a click tries again.
     private var refused: Set<String> = []
     private var measures: Task<Void, Never>?
@@ -253,6 +254,19 @@ struct PresetDraft: Equatable {
         }
     }
 
+    // MARK: Cover
+
+    /// Gemini paints from the name, so a preset without one waits for it.
+    var canPaint: Bool { !draft.saved.name.isEmpty && !PresetPainting.shared.running.contains(draft.preset.id) }
+
+    func paint() {
+        guard canPaint else { return }
+        let preset = draft.saved, library = presets.library
+        PresetPainting.shared.start(preset.id, { try await PresetPainter.paint(preset, in: library) }) { [weak self] in self?.draft.preset.art = $0 }
+    }
+
+    func removeArt() { draft.preset.art = nil }
+
     var downloading: Bool { ModelDownload.songSound.state != .idle && ModelDownload.songSound.state != .failed }
 
     // MARK: Closing
@@ -260,6 +274,9 @@ struct PresetDraft: Equatable {
     func save() {
         guard draft.canSave else { return }
         presets.change { $0.save(draft.saved) }
+        // A cover that is still painted goes to the saved preset.
+        saved = true
+        PresetPainting.shared.hand(draft.preset.id) { [presets, id = draft.preset.id] in presets.take($0, for: id) }
         log.info("presets: saved a preset of \(self.draft.preset.examples.count) songs")
         close()
     }
@@ -278,6 +295,8 @@ struct PresetDraft: Equatable {
     }
 
     func closed() {
+        if !saved { PresetPainting.shared.cancel(draft.preset.id) }
+        PresetPainting.shared.forget(draft.preset.id)
         measures?.cancel()
         watches = []
     }
@@ -290,7 +309,7 @@ struct PresetDraft: Equatable {
 
     var onShown: (Bool) -> Void = { _ in }
 
-    static let size = CGSize(width: 720, height: 510)
+    static let size = CGSize(width: 720, height: 546)
     static let margin: CGFloat = 20
 
     private var panel: PresetSheetPanel?
@@ -361,7 +380,7 @@ struct PresetSheetView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.renderingPreview) private var renderingPreview
 
-    static let cover: CGFloat = 56
+    static let cover: CGFloat = 92
 
     private var palette: Palette { Palette.of(colorScheme) }
     private var preset: SongPreset { model.draft.preset }
@@ -408,10 +427,23 @@ struct PresetSheetView: View {
             PresetCoverView(preset: preset, side: Self.cover, palette: palette)
                 .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                 .shadow(color: .black.opacity(0.22), radius: 3, y: 1.5)
-            field("Name", text: $model.name, size: 18, weight: .semibold)
+            VStack(alignment: .leading, spacing: 10) {
+                field("Name", text: $model.name, size: 18, weight: .semibold)
+                if PresetPainter.ready || renderingPreview { painting }
+            }
         }
         .padding(.horizontal, 16)
-        .frame(height: 84)
+        .frame(height: 120)
+    }
+
+    /// New cover, and what became of the last one.
+    private var painting: some View {
+        let running = PresetPainting.shared.running.contains(preset.id)
+        return HStack(spacing: 6) {
+            SheetButton(title: running ? "Painting cover" : "New cover", enabled: model.canPaint, palette: palette) { model.paint() }
+            if preset.art != nil, !running { RowButton(symbol: "minus.circle", label: "Remove painted cover", palette: palette) { model.removeArt() } }
+            if let failure = PresetPainting.shared.failures[preset.id] { SheetNotice(text: failure, palette: palette) }
+        }
     }
 
     /// A plain field. A render, which draws no AppKit view, gets the text it would hold.
@@ -653,6 +685,7 @@ private struct RowButton: View {
         .buttonStyle(.plain)
         .focusable(false)
         .onHover { hovering = $0 }
+        .help(label)
         .accessibilityLabel(label)
     }
 }

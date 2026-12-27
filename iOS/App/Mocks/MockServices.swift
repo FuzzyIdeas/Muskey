@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import os
 
 /// Stand-ins for the engine, the Mac and lyrics, for UI tests (`--mock`) and previews. The engine keeps a clock and
@@ -87,6 +88,13 @@ enum MockServices {
         // `--mock-presets` measures the mock songs, so Muskey's presets show. `--mock-presets=unmeasured` leaves out every fifth.
         if let presets = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--mock-presets") }) {
             measure(model, leavingSome: presets.hasSuffix("=unmeasured"))
+            #if DEBUG
+                // The Studio Mac paints a new cover. `--preset-art=DIR` shows painted ones, and New cover gives one of them.
+                PresetArt.testFolder = FileManager.default.temporaryDirectory.appending(path: "preset-art")
+                if let painted = PresetArt.testList() { model.presets.take(painted) }
+                (model.mac as? MockMac)?.paints = PresetArt.all.sorted().first.flatMap(PresetArt.data) ?? MockMac.picture()
+                model.presets.macPaints = true
+            #endif
         }
         if ProcessInfo.processInfo.arguments.contains("--synced-folder") { syncedFolder(model) }
         if ProcessInfo.processInfo.arguments.contains("--shelves") { shelves(model) }
@@ -507,6 +515,40 @@ final class MockMac: MacService {
     var songList: [Song]?
     var nowPlayingSong: Song?
     var cached: Set<String> = []
+    /// The painted covers of the Studio Mac, and what it paints for a device without a key.
+    var presetPictures: [String: Data] = [:]
+    var paints: Data?
+
+    func presetArt() async throws -> PresetArt.Listing { PresetArt.Listing(ids: Array(presetPictures.keys), paints: paints != nil) }
+
+    func presetArt(_ id: String) async throws -> Data {
+        guard let picture = presetPictures[id] else { throw MacLink.Failure.gone }
+        return picture
+    }
+
+    func sendPresetArt(_ id: String, _ picture: Data) async throws { presetPictures[id] = picture }
+
+    /// A moon over a hill, in place of what Gemini paints.
+    static func picture() -> Data? {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 512, height: 512)).image { context in
+            UIColor(red: 0.35, green: 0.3, blue: 0.5, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 512, height: 512))
+            UIColor(red: 0.93, green: 0.85, blue: 0.7, alpha: 1).setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 170, y: 120, width: 170, height: 170))
+            UIColor(red: 0.12, green: 0.1, blue: 0.18, alpha: 1).setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: -120, y: 340, width: 800, height: 500))
+        }
+        return image.pngData().flatMap(PresetArt.jpeg)
+    }
+
+    func paintPreset(_ preset: SongPreset) async throws -> SongPreset.Art {
+        guard let paints else { throw MacLink.Failure.mac("Key refused") }
+        // Long enough to see that it is painted.
+        if ProcessInfo.processInfo.arguments.contains("--slow-paint") { try await Task.sleep(for: .seconds(3)) }
+        let id = PresetArt.id(of: paints)
+        presetPictures[id] = paints
+        return SongPreset.Art(id: id, styles: ["gouache"], ideas: ["A heron asleep on one leg"])
+    }
 
     /// Whether the Studio Mac answers. The app learns it from `statuses`, as from the Mac link's probes: a check, a
     /// request that fails, or `answer(_:)` in a test.

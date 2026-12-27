@@ -709,6 +709,25 @@ final class MacLink: MacService {
         return try JSONDecoder().decode(SongPresetList.self, from: data)
     }
 
+    /// The painted covers that the Mac has.
+    func presetArt() async throws -> PresetArt.Listing {
+        try JSONDecoder().decode(PresetArt.Listing.self, from: await call("/api/presets/art").0)
+    }
+
+    func presetArt(_ id: String) async throws -> Data {
+        try await call("/api/presets/art", query: [URLQueryItem(name: "id", value: id)], timeout: 60).0
+    }
+
+    func sendPresetArt(_ id: String, _ picture: Data) async throws {
+        _ = try await call("/api/presets/art", method: "POST", json: ["id": id, "picture": picture.base64EncodedString()], timeout: 60)
+    }
+
+    /// New cover on a device without a key of its own. The Mac paints, and keeps the picture.
+    func paintPreset(_ preset: SongPreset) async throws -> SongPreset.Art {
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(preset)) as? [String: Any] ?? [:]
+        return try JSONDecoder().decode(SongPreset.Art.self, from: await call("/api/presets/paint", method: "POST", json: body, timeout: 150).0)
+    }
+
     /// Lists the current Mac's songs in the library, for the songs face and CarPlay.
     func refreshSongs() async {
         guard let model = AppModel.shared else { return }
