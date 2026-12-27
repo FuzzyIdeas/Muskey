@@ -17,7 +17,7 @@ enum PlaylistSyncActivity: Equatable {
 /// at launch and when the app comes to the front, at most every 30 minutes, the iPhone asks the Mac for its list, tells
 /// it what changed while it was away, and asks it to sync an album that it hasn't checked for an hour. While no Mac
 /// answers, the iPhone reads the feed of each album itself, and lists the playlist and adds its new songs when the feed
-/// shows one, or when a playlist longer than its feed wasn't listed for 6 hours. The Mac takes in the videos that the
+/// shows one, or when the playlist wasn't listed for 6 hours. The Mac takes in the videos that the
 /// iPhone added the next time it answers.
 @MainActor @Observable
 final class PlaylistSyncs {
@@ -37,8 +37,6 @@ final class PlaylistSyncs {
 
     /// How often the albums are checked.
     static let checkEvery: Double = 30 * 60
-    /// How often a playlist longer than its feed is listed in full.
-    static let listEvery: Double = 6 * 3600
     /// An album that the Mac hasn't checked for this long is synced now, as after the Mac slept.
     static let macStale: Double = 3600
     /// How long the Sync button follows a sync that the Mac runs.
@@ -365,7 +363,7 @@ final class PlaylistSyncs {
 
     #if !APPSTORE
         /// Checks an album on the iPhone: its feed, and the whole playlist when the feed shows a video that the album
-        /// lacks, when a playlist longer than its feed wasn't listed for 6 hours, or with `listing`, as the Sync button
+        /// lacks, when the playlist wasn't listed for 6 hours, or with `listing`, as the Sync button
         /// asks. The new songs download into the album. The pill's text after a listing that worked, nil otherwise.
         private func checkOnIPhone(_ link: String, listing: Bool) async -> String? {
             guard let entry = store.playlist(link), let id = PlaylistFeed.playlistID(of: link), let url = URL(string: link) else { return nil }
@@ -386,9 +384,7 @@ final class PlaylistSyncs {
                         $0.error = nil
                         $0.by = PlaylistSyncStore.iPhone
                     }
-                    let longer = (entry.count ?? Int.max) > PlaylistFeed.limit
-                    let due = Date().timeIntervalSince1970 - (entry.listed ?? 0) >= Self.listEvery
-                    guard !new.isEmpty || longer && due else { return nil }
+                    guard !new.isEmpty || PlaylistFeed.listingDue(listed: entry.listed) else { return nil }
                     log.info("a synced playlist has \(new.count) new videos in its feed, listing it on the iPhone")
                 }
                 try Task.checkCancellation()

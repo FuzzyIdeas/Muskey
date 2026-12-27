@@ -4,7 +4,7 @@ import os
 private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
 
 /// Keeps the albums made from YouTube playlists up to date on the Mac. Every 30 minutes it reads the feed of each
-/// synced playlist, which lists the first 15 videos. When the feed has a video that the album lacks, or when a longer
+/// synced playlist, which lists the first 15 videos. When the feed has a video that the album lacks, or when the
 /// playlist wasn't listed in full for 6 hours, Add Album lists the whole playlist and adds only the songs that the
 /// album lacks, numbered after its last song. The iPhone asks the Mac first, and checks on its own when no Mac answers.
 @MainActor final class PlaylistSyncer {
@@ -16,8 +16,6 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
 
     /// How often the feed of a playlist is read. YouTube caches it for 15 minutes.
     static let feedEvery: Double = 30 * 60
-    /// How often a playlist longer than its feed is listed in full.
-    static let listEvery: Double = 6 * 3600
 
     private var timer: Timer?
     private var checking = false
@@ -132,8 +130,8 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
         }
     }
 
-    /// Reads the playlist's feed, and lists the whole playlist when the feed has a video that the album lacks or a
-    /// longer playlist is due for a full listing.
+    /// Reads the playlist's feed, and lists the whole playlist when the feed has a video that the album lacks or
+    /// is due for a full listing.
     func check(_ link: String) async {
         guard let playlist = playlist(link), !running.contains(link), let id = PlaylistFeed.playlistID(of: link) else { return }
         let known = await knownVideos(of: playlist)
@@ -145,9 +143,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "PlaylistSync")
                 $0.error = nil
                 $0.by = WebRemote.computerName
             }
-            let longer = (playlist.count ?? Int.max) > PlaylistFeed.limit
-            let due = Date().timeIntervalSince1970 - (playlist.listed ?? 0) >= Self.listEvery
-            if !new.isEmpty || (longer && due) {
+            if !new.isEmpty || PlaylistFeed.listingDue(listed: playlist.listed) {
                 log.info("a synced playlist has \(new.count) new videos in its feed, listing it")
                 sync(link, shown: false, notice: true)
             }

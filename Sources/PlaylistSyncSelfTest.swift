@@ -147,6 +147,10 @@ enum PlaylistSyncSelfTest {
         report(await wait(30) { !syncer.isSyncing(link) }, "the first sync ended")
         report(syncer.playlist(link)?.added == 0, "the first sync added nothing: \(String(describing: syncer.playlist(link)?.added))")
         report(Set(syncer.playlist(link)?.videos ?? []) == Set(ids[0 ... 2]), "the album's three videos are known")
+        // A short playlist is listed in full again too, since its feed can end before the playlist does.
+        let listed = syncer.playlist(link)?.listed
+        report(listed != nil && !PlaylistFeed.listingDue(listed: listed), "a playlist that was just listed waits")
+        report(PlaylistFeed.listingDue(listed: listed, now: Date().addingTimeInterval(PlaylistFeed.listEvery + 1)), "a playlist of three songs is listed again after 6 hours")
 
         // Two songs at the end: one that the library has, one new.
         setPlaylist(root, [0, 1, 2, 3, 4])

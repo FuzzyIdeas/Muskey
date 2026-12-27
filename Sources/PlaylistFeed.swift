@@ -2,11 +2,20 @@ import Foundation
 
 /// The RSS feed of a YouTube playlist, which a synced playlist album is checked against. The feed lists the first 15
 /// videos of the playlist in the playlist's order, and YouTube caches it for 15 minutes, so a check is a small
-/// download. A song added at the end of a longer playlist isn't in the feed, so such a playlist is also listed in full
-/// now and then.
+/// download. A song added at the end of a longer playlist isn't in the feed, so every playlist is also listed in full
+/// now and then (`listingDue`).
 enum PlaylistFeed {
     /// How many videos the feed lists at most.
     static let limit = 15
+    /// How often a synced playlist is listed in full, in seconds.
+    static let listEvery: Double = 6 * 3600
+
+    /// The playlist wasn't listed in full for `listEvery`. That holds for a short playlist too: an unavailable video
+    /// takes a place in the feed without being in it, so the number of songs doesn't tell whether the feed reaches the
+    /// playlist's end, where new songs are added.
+    static func listingDue(listed: Double?, now: Date = Date()) -> Bool {
+        now.timeIntervalSince1970 - (listed ?? 0) >= listEvery
+    }
 
     struct Entry: Equatable, Sendable {
         var id: String

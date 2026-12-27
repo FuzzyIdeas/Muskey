@@ -42,6 +42,15 @@ final class PlaylistSyncTests: XCTestCase {
                        "a video that the playlist has twice is downloaded once")
     }
 
+    /// Fifteen songs and an unavailable video before them: a song added at the end has the 17th place, which the feed
+    /// of 15 videos never shows, and only the full listing finds it.
+    func testAPlaylistOfAnyLengthIsListedInFullNowAndThen() {
+        let now = Date()
+        XCTAssertTrue(PlaylistFeed.listingDue(listed: nil, now: now))
+        XCTAssertFalse(PlaylistFeed.listingDue(listed: now.timeIntervalSince1970 - PlaylistFeed.listEvery + 60, now: now))
+        XCTAssertTrue(PlaylistFeed.listingDue(listed: now.timeIntervalSince1970 - PlaylistFeed.listEvery, now: now))
+    }
+
     func testOnlyPlaylistsThatChangeCanBeSynced() {
         XCTAssertEqual(PlaylistFeed.playlistID(of: "https://music.youtube.com/playlist?list=PLexample0000000000"), "PLexample0000000000")
         XCTAssertEqual(PlaylistFeed.playlistID(of: "youtube.com/playlist?list=PLexample0000000000&si=abc"), "PLexample0000000000")
