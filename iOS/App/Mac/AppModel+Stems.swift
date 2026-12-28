@@ -273,7 +273,7 @@ struct ModelRequest: Identifiable {
         case .notes: "Muskey needs this model to transcribe the notes that an instrument plays."
         case .lyricsTiming: "Muskey needs this model to time the lyrics of a song."
         case .winds: "Muskey needs this model to separate the wind instruments of a song."
-        case .sound: "Muskey needs this model to compare how songs sound, for presets and the smart shuffle."
+        case .sound: "Muskey needs this model to compare how songs sound, for blends and the smart shuffle."
         }
     }
     var download: String { "Download" }

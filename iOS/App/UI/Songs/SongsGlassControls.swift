@@ -220,7 +220,7 @@ struct SongsFloatingControls: View {
         .buttonStyle(.plain)
         .faceGlass(.regular.interactive(), in: .circle)
         .glassEffectID("preset", in: glass)
-        .accessibilityLabel("New preset")
+        .accessibilityLabel("New blend")
         .accessibilityIdentifier("songs-new-preset")
     }
 

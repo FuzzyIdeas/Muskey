@@ -17,7 +17,7 @@ final class PresetUITests: SongsFaceTestCase {
         launch("library", ["--mock-presets", "--albums=60", "--album-view=cabinet"] + paintedCovers)
         let flow = app.descendants(matching: .any)["sleeve-flow"]
         XCTAssertTrue(flow.waitForExistence(timeout: 10))
-        for _ in 0 ..< 12 where !((flow.value as? String) ?? "").hasSuffix("Preset") {
+        for _ in 0 ..< 12 where !((flow.value as? String) ?? "").hasSuffix("Blend") {
             if UIDevice.current.userInterfaceIdiom == .pad {
                 // An upright iPad riffles the other way, and a whole swipe there passes every preset.
                 let start = flow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -28,7 +28,7 @@ final class PresetUITests: SongsFaceTestCase {
             usleep(600_000)
         }
         shoot("presets-flow")
-        XCTAssertTrue(((flow.value as? String) ?? "").hasSuffix("Preset"), "\(String(describing: flow.value))")
+        XCTAssertTrue(((flow.value as? String) ?? "").hasSuffix("Blend"), "\(String(describing: flow.value))")
         // The front cover stands in the middle on an iPhone, and near the top once the first covers of an upright iPad show.
         let front = flow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: UIDevice.current.userInterfaceIdiom == .pad ? 0.18 : 0.5))
         front.press(forDuration: 0.8)
@@ -220,12 +220,12 @@ final class PresetPlacesUITests: SongsFaceTestCase {
         let song = app.buttons["search.Paper Lanterns"]
         XCTAssertTrue(song.waitForExistence(timeout: 5))
         song.press(forDuration: 1)
-        let add = app.buttons["Add to preset"]
+        let add = app.buttons["Add to blend"]
         XCTAssertTrue(add.waitForExistence(timeout: 5))
         shoot("song-menu")
         add.tap()
         // An iPad's controls have a New preset button too.
-        let new = app.collectionViews.buttons["New preset"].firstMatch
+        let new = app.collectionViews.buttons["New blend"].firstMatch
         XCTAssertTrue(new.waitForExistence(timeout: 5))
         shoot("song-menu-presets")
         new.tap()

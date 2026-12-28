@@ -20,8 +20,8 @@ struct SongsAlbumGroup: Identifiable {
 
     static let shelfTitle = "Top shelf"
     static let hiddenTitle = "Hidden"
-    static let presetsTitle = "Presets"
-    static let recordingsAndPresetsTitle = "Recordings and presets"
+    static let presetsTitle = "Blends"
+    static let recordingsAndPresetsTitle = "Recordings and blends"
 
     /// The sections of the grid: the presets, with the Recordings box first while there are recordings, then the top shelf's
     /// albums, newest first, then the other albums under letters in A–Z or under one heading in the

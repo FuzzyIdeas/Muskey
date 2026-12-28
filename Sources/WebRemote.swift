@@ -1019,7 +1019,7 @@ struct WebNotes: Encodable {
         case "api/presets" where request.method == "POST" && id == "play":
             // The web remote plays a preset on the Mac.
             guard let body = try? JSONDecoder().decode([String: String].self, from: request.body), let preset = body["id"] else {
-                return .text("No preset", status: 400)
+                return .text("No blend", status: 400)
             }
             let refusal = await MainActor.run { () -> String? in shared.playPreset.map { $0(preset) } ?? "Muskey is closing" }
             if let refusal { return .text(refusal, status: 409) }

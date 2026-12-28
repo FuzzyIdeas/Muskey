@@ -467,14 +467,14 @@ enum LanguageFeature: CaseIterable, Identifiable {
 
     /// What the requests carry.
     static func sent(_ provider: LanguageEndpoint.Provider) -> String {
-        "Song title · Artist · Video channel" + (provider == .gemini ? " · Preset name" : "")
+        "Song title · Artist · Video channel" + (provider == .gemini ? " · Blend name" : "")
     }
 
     var name: String {
         switch self {
         case .tags: "Tag cleanup"
         case .downloads: "Download names"
-        case .covers: "Preset covers"
+        case .covers: "Blend covers"
         }
     }
 
@@ -490,7 +490,7 @@ enum LanguageFeature: CaseIterable, Identifiable {
         switch self {
         case .tags: "Clean up titles and artists in the tag editor"
         case .downloads: "Name the artist and the title of downloaded videos"
-        case .covers: "Paint the covers of presets"
+        case .covers: "Paint the covers of blends"
         }
     }
 }

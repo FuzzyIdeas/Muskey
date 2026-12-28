@@ -442,7 +442,7 @@ struct PresetDraft: Equatable {
                                      styleMask: [.borderless], backing: .buffered, defer: false)
         panel.model = model
         // Only VoiceOver reads it, since the panel has no title bar.
-        panel.title = model.draft.isNew ? "New preset" : "Edit preset"
+        panel.title = model.draft.isNew ? "New blend" : "Edit blend"
         panel.contentView = FirstClickHostingView(rootView: PresetSheetView(model: model))
         model.close = { [weak self] in self?.close() }
         self.panel = panel
@@ -539,7 +539,7 @@ struct PresetSheetView: View {
         .onAppear { searching = true }
         .asksForSongModel($model.asking) { ModelDownload.songSound.start() }
         .alert("Delete \(quotedName(preset.name))?", isPresented: $deleting) {
-            Button("Delete preset", role: .destructive) { model.delete() }
+            Button("Delete blend", role: .destructive) { model.delete() }
             Button("Cancel", role: .cancel) {}
         }
     }
@@ -730,7 +730,7 @@ struct PresetSheetView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            if !model.draft.isNew { SheetButton(title: "Delete preset", deletes: true, palette: palette) { deleting = true } }
+            if !model.draft.isNew { SheetButton(title: "Delete blend", deletes: true, palette: palette) { deleting = true } }
             Spacer(minLength: 0)
             if model.warned { SheetNotice(text: "Unsaved changes", palette: palette) }
             SheetButton(title: "Cancel", key: "esc", palette: palette) { model.close() }

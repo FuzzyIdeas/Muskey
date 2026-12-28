@@ -54,7 +54,7 @@ enum LibraryView: String, CaseIterable, Identifiable {
         case .downloads: "Downloads"
         case .recordings: "Recordings"
         case .hidden: "Hidden"
-        case .presets: "Presets"
+        case .presets: "Blends"
         }
     }
 
@@ -2264,7 +2264,7 @@ struct AlbumCabinetView<Recents: View>: View {
                 titleButton("Keep All") { downloads.keepAll() }
                     .help("Keep every download in the library")
             }
-            if model.view == .presets, presets.ready { titleButton("New preset") { model.newPreset() } }
+            if model.view == .presets, presets.ready { titleButton("New blend") { model.newPreset() } }
             if model.view == .recents, recentsCount > 0 {
                 ClearRecentsButton(count: recentsCount, palette: palette, action: clearRecents)
             }
@@ -2432,7 +2432,7 @@ struct AlbumCabinetView<Recents: View>: View {
         case .hidden:
             return model.hiddenAlbums.isEmpty ? nil : count(model.hiddenAlbums.count, "album", "albums")
         case .presets:
-            return presets.shown.isEmpty ? nil : count(presets.shown.count, "preset", "presets")
+            return presets.shown.isEmpty ? nil : count(presets.shown.count, "blend", "blends")
         case .albums, .artists:
             if model.pending > 0 { return "Reading \(count(model.pending, "song", "songs"))" }
             guard model.status == .ready else { return nil }
@@ -2515,7 +2515,7 @@ struct AlbumCabinetView<Recents: View>: View {
             case .presets:
                 if !presets.shown.isEmpty {
                     hint(["↩"], "play")
-                    hint(["⌘", "I"], "edit preset")
+                    hint(["⌘", "I"], "edit blend")
                 }
             case .downloads:
                 // The keys of a table (arrows, Return, Tab, Escape, copy, paste, undo) get no hints.
@@ -4445,14 +4445,14 @@ struct SongListMenu: Equatable {
         if let presets {
             let picked = songs.filter(album.songs.indices.contains).map { album.songs[$0] }
             Menu {
-                Button { model.newPreset(with: picked) } label: { Label("New preset", systemImage: "plus") }
+                Button { model.newPreset(with: picked) } label: { Label("New blend", systemImage: "plus") }
                 if !presets.isEmpty { Divider() }
                 ForEach(presets) { preset in
                     // The preset as it is at the click, since the menu only follows the names of the presets.
                     Button(preset.name) { model.add(picked, to: model.presets.list[preset.id] ?? preset) }
                 }
             } label: {
-                Label(several ? "Add \(songs.count) songs to preset" : "Add to preset", systemImage: "dial.medium")
+                Label(several ? "Add \(songs.count) songs to blend" : "Add to blend", systemImage: "dial.medium")
             }
         }
         if playlist || !targets.isEmpty || presets != nil { Divider() }

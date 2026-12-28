@@ -117,7 +117,7 @@ struct PresetGrid: View {
     var body: some View {
         Group {
             if presets.ready, presets.newestFirst.isEmpty {
-                Text("No presets")
+                Text("No blends")
                     .font(.system(size: 14, weight: .medium, design: .rounded))
                     .foregroundStyle(palette.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -131,7 +131,7 @@ struct PresetGrid: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .alert("Delete \(quotedName(deleting?.name ?? ""))?", isPresented: $asking, presenting: deleting) { preset in
-            Button("Delete preset", role: .destructive) { model.deletePreset(preset) }
+            Button("Delete blend", role: .destructive) { model.deletePreset(preset) }
             Button("Cancel", role: .cancel) {}
         }
         // The keys over the HUD are let go while the question shows, as they are for a menu.
@@ -148,7 +148,7 @@ struct PresetGrid: View {
             Image(systemName: "dial.medium")
                 .font(.system(size: 30, weight: .regular))
                 .foregroundStyle(palette.muted.opacity(0.6))
-            Text("Presets compare how songs sound")
+            Text("Blends compare how songs sound")
                 .font(.system(size: 14, weight: .medium, design: .rounded))
                 .foregroundStyle(palette.muted)
             AnalyzeCard(palette: palette)
@@ -221,16 +221,16 @@ struct PresetGrid: View {
         .accessibilityLabel(preset.name)
         .accessibilityAddTraits(playing ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { model.play(preset) }
-        .accessibilityAction(named: "Edit preset") { model.editPreset(preset) }
+        .accessibilityAction(named: "Edit blend") { model.editPreset(preset) }
         .accessibilityAction(named: "New cover") { if PresetPainter.ready { presets.paint(preset) } }
-        .accessibilityAction(named: "Delete preset") { askToDelete(preset) }
+        .accessibilityAction(named: "Delete blend") { askToDelete(preset) }
     }
 
     private func menu(_ preset: SongPreset, event: NSEvent, in view: NSView) {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(TagMenuItem("Play") { model.play(preset) })
-        let edit = TagMenuItem("Edit preset") { model.editPreset(preset) }
+        let edit = TagMenuItem("Edit blend") { model.editPreset(preset) }
         edit.keyEquivalent = "i"
         edit.keyEquivalentModifierMask = .command
         menu.addItem(edit)
@@ -240,7 +240,7 @@ struct PresetGrid: View {
             menu.addItem(paint)
         }
         menu.addItem(.separator())
-        menu.addItem(TagMenuItem("Delete preset") { askToDelete(preset) })
+        menu.addItem(TagMenuItem("Delete blend") { askToDelete(preset) })
         model.menuShown(true)
         NSMenu.popUpContextMenu(menu, with: event, for: view)
         model.menuShown(false)
@@ -264,8 +264,8 @@ private struct EditPresetButton: View {
         .buttonStyle(.plain)
         .focusable(false)
         .onHover { hovering = $0 }
-        .help("Edit preset")
-        .accessibilityLabel("Edit preset")
+        .help("Edit blend")
+        .accessibilityLabel("Edit blend")
     }
 }
 
@@ -365,11 +365,11 @@ extension AlbumCabinetModel {
     /// Add to preset in the menu of an album, whose songs all become examples.
     func presetItem(for album: MacAlbum) -> NSMenuItem {
         let menu = NSMenu()
-        menu.addItem(TagMenuItem("New preset") { [weak self] in self?.newPreset(with: album.songs) })
+        menu.addItem(TagMenuItem("New blend") { [weak self] in self?.newPreset(with: album.songs) })
         let shown = presets.newestFirst
         if !shown.isEmpty { menu.addItem(.separator()) }
         for preset in shown { menu.addItem(TagMenuItem(preset.name) { [weak self] in self?.add(album.songs, to: preset) }) }
-        let item = NSMenuItem(title: "Add to preset", action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: "Add to blend", action: nil, keyEquivalent: "")
         item.submenu = menu
         return item
     }

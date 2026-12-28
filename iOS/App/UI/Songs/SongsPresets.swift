@@ -57,13 +57,13 @@ struct SongsPresetMenu: View {
 
     var body: some View {
         Menu {
-            Button { state.newPreset(with: song) } label: { Label("New preset", systemImage: "plus") }
+            Button { state.newPreset(with: song) } label: { Label("New blend", systemImage: "plus") }
             Divider()
             ForEach(model.presets.list.shown.reversed()) { preset in
                 Button { state.add(song, to: preset) } label: { Text(verbatim: preset.name) }
             }
         } label: {
-            Label("Add to preset", systemImage: "dial.medium")
+            Label("Add to blend", systemImage: "dial.medium")
         }
     }
 }
@@ -99,10 +99,10 @@ struct SongsPresetTile: View {
             }
         })
         .accessibilityLabel(preset.name)
-        .accessibilityValue("Preset")
+        .accessibilityValue("Blend")
         .accessibilityAddTraits(playing ? .isSelected : [])
-        .accessibilityAction(named: "Edit preset") { state.editPreset(preset) }
-        .accessibilityAction(named: "Delete preset") { state.deletePreset(preset.id) }
+        .accessibilityAction(named: "Edit blend") { state.editPreset(preset) }
+        .accessibilityAction(named: "Delete blend") { state.deletePreset(preset.id) }
         .accessibilityIdentifier("preset-tile.\(preset.name)")
     }
 }

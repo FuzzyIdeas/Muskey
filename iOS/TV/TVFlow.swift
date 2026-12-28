@@ -66,7 +66,7 @@ struct TVFlow: View {
     private var accessibilityValue: String {
         if flow.front < 0 {
             let slot = flow.front + presets.count
-            if presets.indices.contains(slot) { return "\(presets[slot].name), Preset" }
+            if presets.indices.contains(slot) { return "\(presets[slot].name), Blend" }
             return recordings.map { "Recordings, \($0.artist)" } ?? ""
         }
         return albums.indices.contains(flow.front) ? "\(albums[flow.front].title), \(albums[flow.front].artist)" : ""

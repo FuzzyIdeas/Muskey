@@ -193,7 +193,7 @@ struct TourModelsPage: View {
         case .winds: "For the Winds button: woodwind and brass"
         case .lyricsTiming: "For syncing lyrics to the song"
         case .notes: "For transcribing sheet and tabs"
-        case .sound: "For presets and smart shuffle"
+        case .sound: "For blends and smart shuffle"
         }
     }
 

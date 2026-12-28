@@ -61,7 +61,7 @@ struct PresetScreen: View {
             .scrollContentBackground(.hidden)
             .background(Theme.background)
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(isNew ? "New preset" : "Edit preset")
+            .navigationTitle(isNew ? "New blend" : "Edit blend")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -281,7 +281,7 @@ struct PresetScreen: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Add \(song.title) to preset")
+                    .accessibilityLabel("Add \(song.title) to blend")
                 }
             }
         } header: {
@@ -305,7 +305,7 @@ struct PresetScreen: View {
         Section {
             VStack(alignment: .leading, spacing: 4) {
                 AnalyzeLibraryRow()
-                Text("Presets compare how songs sound")
+                Text("Blends compare how songs sound")
                     .font(Theme.font(13, .medium))
                     .foregroundStyle(Theme.muted.opacity(0.8))
             }
@@ -317,13 +317,13 @@ struct PresetScreen: View {
     private var delete: some View {
         Section {
             Button(role: .destructive) { deleting = true } label: {
-                Text("Delete preset")
+                Text("Delete blend")
                     .frame(maxWidth: .infinity)
                     .foregroundStyle(Theme.failedText)
             }
             .listRowBackground(Theme.card)
             .confirmationDialog("Delete \(quotedName(preset.name))?", isPresented: $deleting, titleVisibility: .visible) {
-                Button("Delete preset", role: .destructive) {
+                Button("Delete blend", role: .destructive) {
                     state.deletePreset(preset.id)
                     dismiss()
                 }

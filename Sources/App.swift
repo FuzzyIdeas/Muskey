@@ -5191,7 +5191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor @discardableResult
     func playPreset(_ id: String, after: String? = nil) -> String? {
         let presets = LibraryPresets.shared
-        guard let preset = presets.list[id], preset.removed != true else { return "That preset was deleted" }
+        guard let preset = presets.list[id], preset.removed != true else { return "That blend was deleted" }
         guard model.mic == nil, model.saving == nil else { return "Muskey is recording" }
         let songs = presets.queue(of: preset, recent: RecentSongs.load().map(\.url.path), after: after, oneKey: keptKey != nil)
         guard !songs.isEmpty else { return presets.library == nil ? "Analyze the library first" : "No songs match" }

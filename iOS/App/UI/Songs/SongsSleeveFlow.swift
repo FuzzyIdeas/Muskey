@@ -288,7 +288,7 @@ struct SongsSleeveFlow: View {
                     layers.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
-            .modifier(SleeveFlowVoiceOver(front: front, value: presetInFront.map { "\($0.name), Preset" } ?? (boxInFront ? box?.voiceValue ?? "" : front.map(value) ?? ""),
+            .modifier(SleeveFlowVoiceOver(front: front, value: presetInFront.map { "\($0.name), Blend" } ?? (boxInFront ? box?.voiceValue ?? "" : front.map(value) ?? ""),
                                           flow: flow, state: state, rowID: Self.rowID, box: boxInFront, preset: presetInFront,
                                           openRecordings: openRecordings, pick: pick))
             .accessibilityIdentifier(rail == nil ? "sleeve-flow" : "rail-flow")
@@ -581,8 +581,8 @@ private struct SleeveFlowVoiceOver: ViewModifier {
                     Button("Use cover") { play() }
                 } else if let preset {
                     Button("Play") { state.playPreset(preset) }
-                    Button("Edit preset") { state.editPreset(preset) }
-                    Button("Delete preset") { state.deletePreset(preset.id) }
+                    Button("Edit blend") { state.editPreset(preset) }
+                    Button("Delete blend") { state.deletePreset(preset.id) }
                 } else if box {
                     Button("Recordings") { openRecordings() }
                 } else {

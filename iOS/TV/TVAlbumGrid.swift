@@ -66,7 +66,7 @@ struct TVAlbumGrid<Controls: View>: View {
                                         .focused(tile, equals: preset.id)
                                         .onPlayPauseCommand { playPreset(preset) }
                                         .accessibilityLabel(preset.name)
-                                        .accessibilityValue("Preset")
+                                        .accessibilityValue("Blend")
                                         .accessibilityAddTraits(playing ? .isSelected : [])
                                     }
                                     ForEach(row.albums) { album in
