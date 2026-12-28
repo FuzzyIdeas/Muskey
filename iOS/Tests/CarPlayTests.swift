@@ -179,8 +179,9 @@ final class CarPlayTests: XCTestCase {
         XCTAssertEqual(Array(homeTitles(controller).joined().dropFirst(4)), second)
     }
 
-    /// The top shelf comes right after the four tiles in every order, newest first, and each of its albums shows once.
-    func testTopShelfLeadsTheGrid() async throws {
+    /// The top shelf comes right after the four tiles in every order, newest first, the bottom shelf comes last, and each
+    /// album shows once.
+    func testTheShelvesStandAtTheEndsOfTheGrid() async throws {
         model.library.localSongs.append(contentsOf: manyAlbums(30))
         try await waitFor("the new albums") { homeTitles(controller).joined().count == 4 + 33 }
         let marks = model.library.shelfMarks
@@ -190,11 +191,16 @@ final class CarPlayTests: XCTestCase {
             model.library.setShelved(try XCTUnwrap(albums.first { $0.title == title }), true)
             try await Task.sleep(for: .milliseconds(20))
         }
-        try await waitFor("the shelf") { Array(homeTitles(controller).joined().dropFirst(4).prefix(2)) == ["Album 007", "Album 020"] }
+        model.library.setLowered(try XCTUnwrap(albums.first { $0.title == "Album 003" }), true)
+        try await waitFor("the shelves") {
+            let titles = homeTitles(controller).joined().dropFirst(4)
+            return Array(titles.prefix(2)) == ["Album 007", "Album 020"] && titles.last == "Album 003"
+        }
         for _ in AlbumOrder.allCases {
             controller.changeAlbumOrder()
             let titles = homeTitles(controller).joined().dropFirst(4)
             XCTAssertEqual(Array(titles.prefix(2)), ["Album 007", "Album 020"], "\(model.settings.carPlayAlbums)")
+            XCTAssertEqual(titles.last, "Album 003", "\(model.settings.carPlayAlbums)")
             XCTAssertEqual(titles.count, 33)
             XCTAssertEqual(Set(titles).count, 33)
         }

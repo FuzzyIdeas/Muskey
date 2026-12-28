@@ -1,7 +1,7 @@
 @testable import Muskey
 import XCTest
 
-/// The top shelf and the hidden albums that the Mac shares with its iPhones, iPads and Apple TVs: the newest change of
+/// The shelves and the hidden albums that the Mac shares with its iPhones, iPads and Apple TVs: the newest change of
 /// each album wins, a device that was away doesn't undo a newer change, the lists kept before they were shared come
 /// over, and Settings > Hidden follows the hidden albums.
 @MainActor
@@ -56,10 +56,43 @@ final class ShelfSyncTests: XCTestCase {
         XCTAssertEqual(shown.hiddenOrder, ["i"])
     }
 
+    /// The lists that a version without the bottom shelf keeps or sends.
+    func testListsWithoutABottomShelfAreRead() throws {
+        let old = #"{"top":{"a":{"on":true,"at":5}},"hidden":{"b":{"on":true,"at":6,"title":"Low Tide"}}}"#
+        let marks = try JSONDecoder().decode(ShelfMarks.self, from: Data(old.utf8))
+        XCTAssertEqual(marks.topTimes, ["a": 5])
+        XCTAssertEqual(marks.hiddenTimes, ["b": 6])
+        XCTAssertTrue(marks.bottom.isEmpty)
+        var low = marks
+        low.setBottom("c", true, at: 7)
+        XCTAssertEqual(try JSONDecoder().decode(ShelfMarks.self, from: JSONEncoder().encode(low)), low)
+        // An answer from such a Mac doesn't take the bottom shelf away.
+        XCTAssertFalse(low.merge(marks))
+        XCTAssertEqual(low.bottomTimes, ["c": 7])
+    }
+
+    func testAnAlbumStandsOnOneShelf() {
+        var marks = ShelfMarks()
+        marks.setTop("a", true, at: 10)
+        marks.setBottom("a", true, at: 20)
+        XCTAssertTrue(marks.topTimes.isEmpty)
+        XCTAssertEqual(marks.bottomTimes, ["a": 20])
+        // Another device, which didn't know that, put it on the top shelf later.
+        marks.merge(ShelfMarks(top: ["a": Mark(on: true, at: 40)]))
+        XCTAssertEqual(marks.topTimes, ["a": 40])
+        XCTAssertTrue(marks.bottomTimes.isEmpty)
+        // And one that was away put it on the bottom shelf before that.
+        marks.merge(ShelfMarks(bottom: ["a": Mark(on: true, at: 30)]))
+        XCTAssertEqual(marks.topTimes, ["a": 40])
+        XCTAssertTrue(marks.bottomTimes.isEmpty)
+    }
+
     func testATagEditCarriesTheMarksToTheNewID() {
-        var marks = ShelfMarks(top: ["a": Mark(on: true, at: 100)], hidden: ["b": Mark(on: true, at: 90)])
+        var marks = ShelfMarks(top: ["a": Mark(on: true, at: 100)], bottom: ["c": Mark(on: true, at: 80)], hidden: ["b": Mark(on: true, at: 90)])
         marks.carry(from: "a", to: "a2", at: 500)
         marks.carry(from: "b", to: "b2", keepOld: true, at: 500)
+        marks.carry(from: "c", to: "c2", at: 500)
+        XCTAssertEqual(marks.bottomTimes, ["c2": 80])
         XCTAssertEqual(marks.topTimes, ["a2": 100])
         XCTAssertEqual(marks.top["a"], Mark(on: false, at: 500))
         XCTAssertEqual(marks.hiddenTimes, ["b": 90, "b2": 90], "an id that an album still has stays")
@@ -84,7 +117,7 @@ final class ShelfSyncTests: XCTestCase {
         XCTAssertEqual(items.map(\.name), ["X", "Field Notes", "nameless", "Older", "Northbound"],
                        "Low Tide shows again, the song stays, and the albums stand oldest first")
         XCTAssertEqual(items.first { $0.name == "nameless" }?.detail, "kite")
-        XCTAssertEqual(HiddenSet(items).albumOrder.first, "mira os\u{1F}northbound", "the album hidden last comes first on the bottom shelf")
+        XCTAssertEqual(HiddenSet(items).albumOrder.first, "mira os\u{1F}northbound", "the album hidden last comes first")
     }
 
     // MARK: Sessions
@@ -113,19 +146,21 @@ final class ShelfSyncTests: XCTestCase {
         let mac = MockMac()
         let model = AppModel(engine: MockEngine(), mac: mac, lyrics: nil, analyzer: nil, settings: AppSettings(defaults: UserDefaults(suiteName: suite)!),
                              memory: SongMemoryStore(url: FileManager.default.temporaryDirectory.appending(path: "shelf-memory.json")))
-        model.library.localSongs = songs(["Abbey", "Backing", "Coda"])
+        model.library.localSongs = songs(["Abbey", "Backing", "Coda", "Dusk"])
         let albums = model.library.artists.flatMap(\.albums)
         func named(_ title: String) throws -> Album { try XCTUnwrap(albums.first { $0.title == title }) }
-        let (abbey, backing, coda) = (try named("Abbey"), try named("Backing"), try named("Coda"))
+        let (abbey, backing, coda, dusk) = (try named("Abbey"), try named("Backing"), try named("Coda"), try named("Dusk"))
         let now = Date().timeIntervalSince1970
 
-        // The iPad put Abbey on the top shelf and hid Backing, and this iPhone hides Coda.
+        // The iPad put Abbey on the top shelf and Dusk on the bottom one and hid Backing, and this iPhone hides Coda.
         mac.shelfMarks.setTop(abbey.id, true, at: now - 100)
+        mac.shelfMarks.setBottom(dusk.id, true, at: now - 100)
         mac.shelfMarks.setHidden(backing.id, true, at: now - 100, title: backing.title, artist: backing.artist)
         model.hide(.album(coda))
         await model.syncShelves()
         try await settle(model)
         XCTAssertEqual(model.library.shelved(abbey), now - 100)
+        XCTAssertEqual(model.library.lowered(dusk), now - 100)
         XCTAssertTrue(model.library.isHidden(backing))
         XCTAssertEqual(model.settings.hidden.map(\.name), ["Backing", "Coda"], "Settings > Hidden lists the iPad's hidden album too")
         XCTAssertEqual(mac.shelfMarks.hidden[coda.id]?.on, true, "the Mac gets the iPhone's Hide Album")

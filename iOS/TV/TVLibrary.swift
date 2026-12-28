@@ -7,7 +7,7 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TVLibra
 
 /// The library of the Mac that an iPhone shared with this TV: its songs as the Mac lists them at `/api/library`, grouped
 /// into albums as the iPhone groups them (AlbumGrouping), in the order picked under the flow, Smart by default. The
-/// albums of the top shelf come first and the hidden albums last, as in the iPhone's vinyl cabinet, from the lists that
+/// albums of the top shelf come first and the bottom shelf's last, as in the iPhone's vinyl cabinet, from the lists that
 /// the Mac shares with its iPhones and iPads (`/api/shelves`), which a held click on an album changes here too. The
 /// Mac's recordings stand before them in the Recordings box (`GET /api/recordings`), and the presets between the box and
 /// the top shelf (TVPresets). The covers come from the Mac too, and the artwork store keeps, trims and styles them as on
@@ -30,11 +30,11 @@ final class TVLibrary: CoverSupply, CoverSources {
     /// The Mac whose albums show.
     private(set) var mac: MacInfo?
     /// The albums in the order that the flow shows them: the top shelf's, oldest first, then the others in the order
-    /// picked, then the hidden ones, newest first.
+    /// picked, then the bottom shelf's, newest first. The hidden ones are left out.
     private(set) var albums: [Album] = []
-    /// How many albums at the start of `albums` stand on the top shelf, and how many at its end are hidden.
+    /// How many albums at the start of `albums` stand on the top shelf, and how many at its end on the bottom shelf.
     private(set) var shelfCount = 0
-    private(set) var hiddenCount = 0
+    private(set) var bottomCount = 0
     /// The Mac's recordings, newest first, as the songs of an album, which the Recordings box before the top shelf holds.
     private(set) var recordings: Album?
     /// The box that the flow and the grid show for the recordings, while the Mac has any.
@@ -62,9 +62,8 @@ final class TVLibrary: CoverSupply, CoverSources {
     /// The Mac's entry of each recording, by the id of its song.
     @ObservationIgnored private var recordingEntries: [String: MacWire.Recording] = [:]
     @ObservationIgnored private var recordingsTask: Task<Void, Never>?
-    /// The top shelf and the hidden albums of `--mock-library`, and the changes made to them on the TV.
-    @ObservationIgnored var mockShelves = TVHandoff.Shelves()
-    @ObservationIgnored private var mockMarks: ShelfMarks?
+    /// The shelves and the hidden albums of `--mock-library`, with the changes made to them on the TV.
+    @ObservationIgnored var mockMarks = ShelfMarks()
     /// The lists go to the Mac now, and go again after it because they changed meanwhile.
     @ObservationIgnored private var shelvesSending = false
     @ObservationIgnored private var shelvesAgain = false
@@ -115,7 +114,7 @@ final class TVLibrary: CoverSupply, CoverSources {
             all = []
             albums = []
             shelfCount = 0
-            hiddenCount = 0
+            bottomCount = 0
             drawn = []
             entries = [:]
             setRecordings([], of: mac.id)
@@ -286,53 +285,47 @@ final class TVLibrary: CoverSupply, CoverSources {
         if !TVMockLibrary.enabled { defaults.set(new.rawValue, forKey: "albumView") }
     }
 
-    /// An iPhone sent another top shelf or other hidden albums with a song, or the Mac's lists changed.
+    /// An iPhone sent other shelves or other hidden albums with a song, or the Mac's lists changed.
     func shelvesChanged() { arrange() }
 
-    /// The top shelf and the hidden albums: the lists that the Mac shares, or before the Mac or a newer iPhone gave
-    /// them, the ones that the iPhone handed over last.
-    private var shelves: TVHandoff.Shelves {
-        if TVMockLibrary.enabled { return mockMarks.map(Self.shelves(of:)) ?? mockShelves }
-        guard let mac else { return TVHandoff.Shelves() }
-        if let marks = macs.marks[mac.id] { return Self.shelves(of: marks) }
-        return macs.shelves[mac.id] ?? TVHandoff.Shelves()
+    /// The shelves and the hidden albums: the lists that the Mac shares, or before the Mac or a newer iPhone gave them, the
+    /// ones that the iPhone handed over last.
+    private var marks: ShelfMarks {
+        if TVMockLibrary.enabled { return mockMarks }
+        guard let mac else { return ShelfMarks() }
+        return macs.marks[mac.id] ?? macs.shelves[mac.id].map(Self.marks(of:)) ?? ShelfMarks()
     }
 
-    private static func shelves(of marks: ShelfMarks) -> TVHandoff.Shelves {
-        TVHandoff.Shelves(top: marks.topTimes, hidden: marks.hiddenOrder)
-    }
-
-    /// The lists as changes, for the first change made on this TV while the library shows the iPhone's lists: each
-    /// album of the top shelf at the time it was put there, and the hidden ones in their order, older than any change.
+    /// The lists that an iPhone handed over, as changes: each album of the top shelf at the time it was put there, and the
+    /// hidden ones in their order, older than any change.
     private static func marks(of shelves: TVHandoff.Shelves) -> ShelfMarks {
         ShelfMarks.migrated(top: shelves.top, hiddenInOrder: shelves.hidden.reversed().map { (id: $0, title: nil, artist: nil) })
     }
 
     /// The album stands on the top shelf.
-    func isShelved(_ album: Album) -> Bool { shelves.top[album.id].map { $0 > 0 } ?? false }
+    func isShelved(_ album: Album) -> Bool { marks.topTime(of: album.id) != nil }
 
-    /// The album is hidden, and stands on the bottom shelf.
-    func isHidden(_ album: Album) -> Bool { shelves.hidden.contains(album.id) }
+    /// The album stands on the bottom shelf.
+    func isLowered(_ album: Album) -> Bool { marks.bottomTime(of: album.id) != nil }
 
-    /// Add to Top Shelf or Remove from Top Shelf, and Hide Album or Unhide Album, from a held click on the album: the
-    /// albums move at once, and the Mac gets the change, which its iPhones and iPads get from it.
+    /// Puts an album on a shelf, takes it off or hides it, from a held click on the album: the albums move at once, and the
+    /// Mac gets the change, which its iPhones and iPads get from it.
     func change(_ album: Album, _ change: TVShelfChange) {
         let now = Date().timeIntervalSince1970
         let title = album.title, artist = album.untagged ? nil : album.artist
         func apply(_ marks: inout ShelfMarks) {
             switch change {
             case let .top(on): marks.setTop(album.id, on, at: now, title: title, artist: artist)
-            case let .hidden(on): marks.setHidden(album.id, on, at: now, title: title, artist: artist)
+            case let .bottom(on): marks.setBottom(album.id, on, at: now, title: title, artist: artist)
+            case .hide: marks.setHidden(album.id, true, at: now, title: title, artist: artist)
             }
         }
         if TVMockLibrary.enabled {
-            var marks = mockMarks ?? Self.marks(of: mockShelves)
-            apply(&marks)
-            mockMarks = marks
+            apply(&mockMarks)
             return arrange()
         }
         guard let mac else { return }
-        var marks = macs.marks[mac.id] ?? Self.marks(of: shelves)
+        var marks = marks
         apply(&marks)
         macs.merge(marks, of: mac.id)
         arrange()
@@ -366,9 +359,9 @@ final class TVLibrary: CoverSupply, CoverSources {
     /// The albums of the top shelf, oldest first.
     var shelfAlbums: ArraySlice<Album> { albums.prefix(shelfCount) }
     /// The albums in the order picked, between the two shelves.
-    var orderedAlbums: ArraySlice<Album> { albums[min(shelfCount, albums.count) ..< max(shelfCount, albums.count - hiddenCount)] }
-    /// The hidden albums, newest first.
-    var hiddenAlbums: ArraySlice<Album> { albums.suffix(hiddenCount) }
+    var orderedAlbums: ArraySlice<Album> { albums[min(shelfCount, albums.count) ..< max(shelfCount, albums.count - bottomCount)] }
+    /// The albums of the bottom shelf, newest first.
+    var bottomAlbums: ArraySlice<Album> { albums.suffix(bottomCount) }
 
     func setOrder(_ new: AlbumOrder) {
         guard new != order || new.draws else { return }
@@ -380,24 +373,25 @@ final class TVLibrary: CoverSupply, CoverSources {
     }
 
     /// The albums of the top shelf in the order that they were put there, the other albums in the order picked, and the
-    /// hidden albums, newest first. A draw of Smart or Random stays until another order is picked, and the albums that
+    /// albums of the bottom shelf, newest first. A draw of Smart or Random stays until another order is picked, and the albums that
     /// came after it go at its end, as on the iPhone. The albums of both shelves stay out of the draws, so they only come
     /// up from their shelf.
     private func arrange() {
-        let shelves = shelves
-        let hiddenIDs = Set(shelves.hidden)
-        var top: [(album: Album, time: Double)] = [], rest: [Album] = [], hidden: [String: Album] = [:]
+        let marks = marks, hiddenIDs = marks.hiddenTimes
+        var top: [(album: Album, time: Double)] = [], low = top, rest: [Album] = [], hidden: [Album] = []
         for album in all {
-            if hiddenIDs.contains(album.id) {
-                hidden[album.id] = album
-            } else if let time = shelves.top[album.id], time > 0 {
+            if hiddenIDs[album.id] != nil {
+                hidden.append(album)
+            } else if let time = marks.topTime(of: album.id) {
                 top.append((album, time))
+            } else if let time = marks.bottomTime(of: album.id) {
+                low.append((album, time))
             } else {
                 rest.append(album)
             }
         }
         let shelf = top.sorted { $0.time < $1.time }.map(\.album)
-        let bottom = shelves.hidden.compactMap { hidden[$0] }
+        let bottom = low.sorted { $0.time > $1.time }.map(\.album)
         let ordered: [Album]
         switch order {
         case .alphabetical:
@@ -412,10 +406,12 @@ final class TVLibrary: CoverSupply, CoverSources {
             ordered = AlbumOrder.arrange(rest, drawn: drawn)
         }
         shelfCount = shelf.count
-        hiddenCount = bottom.count
+        bottomCount = bottom.count
         albums = shelf + ordered + bottom
         presets.use(Dictionary(presetSongs.compactMap { song in entry(of: song).map { (song.id, TVPresets.Listed(entry: $0, bpm: song.bpm)) } },
                                uniquingKeysWith: { first, _ in first }))
+        // Before the albums are listed, the hidden ones aren't known by name.
+        if let mac, !TVMockLibrary.enabled, !all.isEmpty { TVShelfStore.hide(hidden, of: mac.id) }
     }
 
     /// What the Smart order knows about an album: its plays on this TV and when its newest song came to the Mac.
@@ -593,8 +589,10 @@ final class TVLibrary: CoverSupply, CoverSources {
     }
 }
 
-/// A change of the top shelf or the hidden albums on the TV: on or off the shelf, hidden or shown again.
+/// A change of an album's place on the TV: on or off a shelf, or hidden. Settings on the iPhone and the Hidden tab on the Mac
+/// show a hidden album again.
 enum TVShelfChange: Equatable {
     case top(Bool)
-    case hidden(Bool)
+    case bottom(Bool)
+    case hide
 }

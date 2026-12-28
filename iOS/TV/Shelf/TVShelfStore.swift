@@ -103,6 +103,9 @@ struct TVShelfState: Codable, Equatable, Sendable {
     var playlistsMac: String?
     /// When the Mac's playlists were read last.
     var playlistsChecked: Date?
+    /// The albums hidden in the library, by the ids that their entries have, which the shelf leaves out until they are shown
+    /// again. Missing from a state that an older version saved.
+    var hidden: [String]?
 }
 
 enum TVShelfStore {
@@ -155,6 +158,7 @@ enum TVShelfStore {
         // and the rest of the Mac's playlists follow in the Mac's order.
         // An album that played before the Mac's playlists were read is kept as an album, and counts as the playlist of
         // the same name.
+        let hidden = Set(state.hidden ?? [])
         let playlistKeys = Set((state.playlists + state.recent).filter { $0.kind == .playlist }.map(\.shelfKey))
         func key(_ entry: TVShelfEntry) -> String {
             var asPlaylist = entry
@@ -162,8 +166,8 @@ enum TVShelfStore {
             return playlistKeys.contains(asPlaylist.shelfKey) ? asPlaylist.shelfKey : entry.shelfKey
         }
         var seen = Set<String>()
-        let recent = state.recent.filter { seen.insert(key($0)).inserted }.prefix(keep)
-        let playlists = state.playlists.filter { seen.insert(key($0)).inserted }.prefix(keepPlaylists)
+        let recent = state.recent.filter { !hidden.contains($0.id) && seen.insert(key($0)).inserted }.prefix(keep)
+        let playlists = state.playlists.filter { !hidden.contains($0.id) && seen.insert(key($0)).inserted }.prefix(keepPlaylists)
         return [
             (String(localized: "Recently played"), Array(recent)),
             (String(localized: "Playlists"), Array(playlists)),

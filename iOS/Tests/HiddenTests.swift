@@ -157,19 +157,53 @@ final class HiddenTests: XCTestCase {
         model.hide(.album(album))
         model.hide(.album(album))
         XCTAssertEqual(model.settings.hidden.count, 1, "hiding twice keeps one item")
-        // The album leaves the albums for the bottom shelf, where it still plays.
+        // The album leaves the songs face, and a song of it that plays still finds it.
         XCTAssertFalse(model.library.artists.flatMap(\.albums).contains { $0.id == album.id })
         XCTAssertEqual(model.library.hiddenAlbums.map(\.id), [album.id])
         XCTAssertEqual(model.library.album(id: album.id)?.songs.map(\.id), album.songs.map(\.id))
         XCTAssertTrue(model.library.isHidden(album))
+        let state = SongsState(model: model)
+        XCTAssertFalse(state.orderedAlbums().contains { $0.id == album.id }, "a hidden album stands on no shelf")
+        XCTAssertFalse(SongsAlbumGrid.groups(state: state, model: model).contains { $0.albums.contains { $0.id == album.id } })
+        XCTAssertTrue(model.libraryPlaces(of: album.songs[0]).isEmpty, "Open in library has nowhere to go")
         model.unhide(.album(album))
         XCTAssertTrue(model.library.artists.flatMap(\.albums).contains { $0.id == album.id })
         XCTAssertTrue(model.library.hiddenAlbums.isEmpty)
         XCTAssertTrue(model.settings.hidden.isEmpty)
     }
 
-    /// The bottom shelf stands the album hidden last first, next to the other albums.
-    func testBottomShelfIsNewestFirst() {
+    /// The bottom shelf stands after the other albums, the album put there last first, and its songs stay in the library.
+    func testBottomShelfStandsLast() {
+        let model = MockServices.model(scenario: "idle")
+        let state = SongsState(model: model), library = model.library
+        let marks = library.shelfMarks
+        defer { library.shelfMarks = marks }
+        let albums = library.artists.flatMap(\.albums)
+        XCTAssertGreaterThan(albums.count, 2)
+        library.setLowered(albums[0], true)
+        library.shelfMarks.setBottom(albums[2].id, true, at: Date().timeIntervalSince1970 + 1)
+        XCTAssertEqual(state.orderedAlbums().suffix(2).map(\.id), [albums[2].id, albums[0].id])
+        let last = SongsAlbumGrid.groups(state: state, model: model).last
+        XCTAssertEqual(last?.title, "Bottom shelf")
+        XCTAssertEqual(last?.albums.map(\.id), [albums[2].id, albums[0].id])
+        XCTAssertFalse(library.isHidden(albums[0]))
+        XCTAssertTrue(library.visibleSongs.contains { $0.id == albums[0].songs[0].id })
+        XCTAssertFalse(library.jump(albums[0].title).isEmpty, "search still finds the album")
+
+        // An album stands on one shelf, and on none while it is hidden.
+        library.setShelved(albums[0], true)
+        XCTAssertNil(library.lowered(albums[0]))
+        library.setLowered(albums[0], true)
+        XCTAssertNil(library.shelved(albums[0]))
+        model.hide(.album(albums[0]))
+        XCTAssertFalse(state.orderedAlbums().contains { $0.id == albums[0].id })
+        model.unhide(.album(albums[0]))
+        XCTAssertEqual(state.orderedAlbums().suffix(2).map(\.id).sorted(), [albums[0].id, albums[2].id].sorted(), "it goes back to its shelf")
+        library.setLowered(albums[0], false)
+        XCTAssertEqual(state.orderedAlbums().last?.id, albums[2].id)
+    }
+
+    func testHiddenAlbumsAreNewestFirst() {
         let model = MockServices.model(scenario: "idle")
         let albums = model.library.artists.flatMap(\.albums)
         XCTAssertGreaterThan(albums.count, 2)
@@ -178,8 +212,8 @@ final class HiddenTests: XCTestCase {
         XCTAssertEqual(model.library.hiddenAlbums.map(\.id), [albums[2].id, albums[0].id])
     }
 
-    /// An album that is hidden through its artist too stays off the bottom shelf, as the artist's other albums do.
-    func testAlbumOfAHiddenArtistStaysOffTheBottomShelf() {
+    /// An album that is hidden through its artist too isn't listed as a hidden album, as the artist's other albums aren't.
+    func testAlbumOfAHiddenArtistIsNoHiddenAlbum() {
         let model = MockServices.model(scenario: "idle")
         let album = model.library.artists.flatMap(\.albums).first { !$0.untagged }!
         model.hide(.album(album))

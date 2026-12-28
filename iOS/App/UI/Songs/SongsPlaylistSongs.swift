@@ -19,9 +19,9 @@ extension SongsState {
         return library.playlistAlbums.first { $0.id == id }
     }
 
-    /// The playlist albums that the songs can be added to, by title, except the album `except`.
+    /// The playlist albums that the songs can be added to, by title, except the album `except` and the hidden ones.
     func playlists(for songs: [Song], except: String? = nil) -> [Album] {
-        Library.playlists(library.playlistAlbums.filter { $0.id != except }, taking: songs, macSongs: library.macSongs)
+        Library.playlists(library.playlistAlbums.filter { $0.id != except && !library.isHidden($0) }, taking: songs, macSongs: library.macSongs)
     }
 
     // MARK: Select

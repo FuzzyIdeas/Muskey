@@ -155,14 +155,14 @@ struct TVLibraryScreen: View {
         TVLibraryControls(focus: $control, showNowPlaying: showNowPlaying, pickView: pickView)
     }
 
-    /// The Recordings box and the presets before the albums, the albums of the top shelf and the hidden albums, which the
-    /// flow stands behind soft stops.
+    /// The Recordings box and the presets before the albums, and the albums of the two shelves, which the flow stands behind soft
+    /// stops.
     private var shelfLayout: TVShelfLayout {
-        TVShelfLayout(openers: library.openerIDs, shelf: library.shelfCount, hidden: library.hiddenCount, count: library.albums.count)
+        TVShelfLayout(openers: library.openerIDs, shelf: library.shelfCount, bottom: library.bottomCount, count: library.albums.count)
     }
 
     private func stand(_ shelves: TVShelfLayout) {
-        library.flow.setLead(shelves.openers.count, shelf: shelves.shelf, hidden: shelves.hidden, count: shelves.count)
+        library.flow.setLead(shelves.openers.count, shelf: shelves.shelf, bottom: shelves.bottom, count: shelves.count)
     }
 
     /// The album of the song that plays, which spins the record beside its sleeve.
@@ -293,9 +293,9 @@ struct TVLibraryScreen: View {
 
     // MARK: Shelves
 
-    /// Add to Top Shelf, Remove from Top Shelf and Unhide Album bring the album into view where it went, as on the
-    /// iPhone. After Hide Album, the next album takes its place in front.
-    static func reveals(_ change: TVShelfChange) -> Bool { change != .hidden(true) }
+    /// An album put on a shelf or taken off it comes into view where it went, as on the iPhone. After Hide Album, the next
+    /// album takes its place in front.
+    static func reveals(_ change: TVShelfChange) -> Bool { change != .hide }
 
     /// A change from the menu of the front cover: the flow stands behind the shelves as they are now, and rides to the
     /// album where it went.
@@ -406,34 +406,34 @@ struct TVLibraryScreen: View {
     }
 }
 
-/// Add to Top Shelf or Remove from Top Shelf, and Hide Album or Unhide Album, with the iPhone's words, in the menu that
-/// a held click opens on the front cover or on a sleeve of the grid. A hidden album stands on the bottom shelf, and
-/// only Unhide Album takes it off.
+/// The two shelves and Hide Album, with the iPhone's words, in the menu that a held click opens on the front cover or on a
+/// sleeve of the grid.
 struct TVShelfButtons: View {
     @Environment(TVLibrary.self) private var library
     let album: Album
     let change: (TVShelfChange) -> Void
 
     var body: some View {
-        if library.isHidden(album) {
-            Button("Unhide Album", systemImage: "eye") { change(.hidden(false)) }
+        if library.isShelved(album) {
+            Button("Remove from top shelf", systemImage: "rectangle.stack.badge.minus") { change(.top(false)) }
         } else {
-            if library.isShelved(album) {
-                Button("Remove from Top Shelf", systemImage: "rectangle.stack.badge.minus") { change(.top(false)) }
-            } else {
-                Button("Add to Top Shelf", systemImage: "rectangle.stack.badge.plus") { change(.top(true)) }
-            }
-            Button("Hide Album", systemImage: "eye.slash") { change(.hidden(true)) }
+            Button("Add to top shelf", systemImage: "arrow.up.to.line") { change(.top(true)) }
         }
+        if library.isLowered(album) {
+            Button("Remove from bottom shelf", systemImage: "rectangle.stack.badge.minus") { change(.bottom(false)) }
+        } else {
+            Button("Add to bottom shelf", systemImage: "arrow.down.to.line") { change(.bottom(true)) }
+        }
+        Button("Hide Album", systemImage: "eye.slash") { change(.hide) }
     }
 }
 
-/// What the flow stands before its first album and after its last: the Recordings box and the presets by their ids, the
-/// albums of the top shelf and the hidden albums.
+/// What the flow stands before its first album and after its last: the Recordings box and the presets by their ids, and the
+/// albums of the two shelves.
 private struct TVShelfLayout: Equatable {
     var openers: [String]
     var shelf: Int
-    var hidden: Int
+    var bottom: Int
     var count: Int
 }
 

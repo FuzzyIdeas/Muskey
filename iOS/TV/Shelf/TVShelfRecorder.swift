@@ -22,6 +22,21 @@ extension TVShelfStore {
         guard !TVPlayer.isRecording(song.entry) else { return }
         TVShelfRecorder.shared.coverLoaded(image, of: song, mac: mac)
     }
+
+    /// The hidden albums of a Mac's library, which the Top Shelf leaves out. An entry names the artist of the song that
+    /// played, so an album has an id for each artist on it.
+    @MainActor
+    static func hide(_ albums: [Album], of mac: String) {
+        let ids = Set(albums.flatMap { album in
+            [TVShelfEntry(mac: mac, kind: .album, album: album.title, artist: album.artist).id]
+                + album.songs.map { TVShelfEntry(mac: mac, kind: .album, album: $0.album, artist: $0.artist).id }
+        })
+        TVShelfRecorder.shared.change { state in
+            let others = (state.hidden ?? []).filter { !$0.hasPrefix(mac + "\u{1F}") }
+            let all = (others + ids).sorted()
+            if all != state.hidden ?? [] { state.hidden = all }
+        }
+    }
 }
 
 /// Writes the albums and playlists of the Top Shelf, which the extension reads, and has tvOS read them again after

@@ -9,7 +9,7 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "tags")
 ///
 /// Carried for each song:
 /// - Recents and the Queue (song ids), and the song that plays, which plays on under its new id
-/// - the play counts of the vinyl cabinet, the albums of the top shelf and the track numbers read from an album's page
+/// - the play counts of the vinyl cabinet, the albums of both shelves and the track numbers read from an album's page
 ///   (album ids), when every song of the album moved to the new album
 /// - Hidden songs (id and hash) and hidden albums
 /// - the key shifts of each song (`SongMemoryStore`) and the melody ranges of Voice range detection (memory key)
@@ -110,7 +110,7 @@ enum TagRekey {
                 if let time = times.removeValue(forKey: old), times[new] == nil { times[new] = time }
             }
             if times != library.albumPlayTimes { library.albumPlayTimes = times }
-            // The album's place on the top shelf or among the hidden albums goes with it, and the Mac gets both ids.
+            // The album's place on its shelf or among the hidden albums goes with it, and the Mac gets both ids.
             var marks = library.shelfMarks
             for (old, new) in albums { marks.carry(from: old, to: new) }
             if marks != library.shelfMarks {

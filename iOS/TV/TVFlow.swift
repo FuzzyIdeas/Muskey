@@ -9,7 +9,7 @@ extension SleeveFlowLayout {
 /// The iPhone's vinyl cabinet laid out as a row across the whole TV screen, from its left edge to its right: the
 /// sleeves that Core Animation draws in the stacks (SleeveFlowStacks), the front sleeve and its neighbours with the
 /// record beside it (SleeveFlowStage), the title and artist under the front sleeve (SleeveFlowCaption), and the cover
-/// turned over to its tracks (TVCoverBack). The albums of the top shelf come first and the hidden ones last, each
+/// turned over to its tracks (TVCoverBack). The albums of the top shelf come first and the bottom shelf's last, each
 /// behind a soft stop. The presets stand before them, the newest nearest, and the Recordings box before the presets, where
 /// it turns over to the recordings. The Siri Remote moves it through TVFlowRemote.
 struct TVFlow: View {

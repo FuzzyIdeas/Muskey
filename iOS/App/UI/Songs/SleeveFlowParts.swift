@@ -315,7 +315,7 @@ struct SleeveFlowLayout: Equatable {
 struct SleeveFlowSpine: Equatable {
     let top: CGFloat
     let bottom: CGFloat
-    /// The sleeves of the spine, in the motion's places: the Recordings box and the top shelf come first, and the hidden
+    /// The sleeves of the spine, in the motion's places: the Recordings box and the top shelf come first, and the
     /// albums of the bottom shelf stay out.
     let count: Int
 
@@ -361,7 +361,7 @@ final class SleeveFlowModel {
     private(set) var lead = 0
     /// The albums of the top shelf, which stand behind the soft stop with the Recordings box.
     private(set) var shelf = 0
-    /// The hidden albums of the bottom shelf, which stand behind the soft stop after the last album.
+    /// The albums of the bottom shelf, which stand behind the soft stop after the last album.
     private(set) var tail = 0
     /// The part of the front sleeve that its title sits on, across from where the last drag was.
     private(set) var textSide: SleeveFlowTextSide = .left
@@ -394,7 +394,7 @@ final class SleeveFlowModel {
 
     /// The number of albums.
     var count: Int { motion.count - lead }
-    /// The sleeves of a riffle's spine: every one but the hidden albums of the bottom shelf.
+    /// The sleeves of a riffle's spine: every one but the albums of the bottom shelf.
     var crateCount: Int { max(motion.count - tail, 0) }
     /// The first album after the top shelf, where the flow starts.
     var start: Int { shelf }
@@ -409,10 +409,10 @@ final class SleeveFlowModel {
     /// flow stays on the sleeve that it stood on, or on the first album when that was the box, so a launch that lists
     /// the recordings late still starts on the first album. The bottom shelf comes after every album, so its length
     /// moves no album.
-    func setLead(_ new: Int, shelf albums: Int = 0, hidden: Int = 0, count n: Int) {
-        if hidden != tail {
-            tail = hidden
-            motion.softEnd = hidden
+    func setLead(_ new: Int, shelf albums: Int = 0, bottom: Int = 0, count n: Int) {
+        if bottom != tail {
+            tail = bottom
+            motion.softEnd = bottom
         }
         guard new != lead || albums != shelf else { return setCount(n) }
         // The albums after the shelf move by the change in its length, as when the library is read late at launch or a

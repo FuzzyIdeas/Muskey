@@ -204,7 +204,7 @@ final class TVPresets {
 
 extension TVLibrary {
     /// The songs that the presets pick from.
-    var presetSongs: [Song] { albums.dropLast(hiddenCount).filter { !$0.session }.flatMap(\.songs) }
+    var presetSongs: [Song] { albums.filter { !$0.session }.flatMap(\.songs) }
 
     /// A new queue of songs that match the preset, where each song leads into the next one. Different every time. It follows
     /// the song `after`, when one plays, and leaves out `heard`, the songs that played already.

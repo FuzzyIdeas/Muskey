@@ -743,7 +743,7 @@ final class MacLink: MacService {
         model.library.listed(songs)
         // The downloads that waited for the Mac to answer.
         DownloadSender.shared.sendSoon()
-        // The top shelf and the hidden albums that the iPad or the TV changed meanwhile.
+        // The shelves and the hidden albums that the iPad or the TV changed meanwhile.
         await model.syncShelves()
         // The presets, and how the Mac's songs sound.
         await model.syncPresets()
@@ -1670,7 +1670,7 @@ final class MacLink: MacService {
         try await post("/api/lyrics/timing", ["song": entry.id, "timing": timing.text], mac: mac)
     }
 
-    // MARK: Top shelf and hidden albums
+    // MARK: Shelves and hidden albums
 
     func exchangeShelves(_ marks: ShelfMarks) async throws -> ShelfMarks {
         guard let mac = current else { throw Failure.noMac }

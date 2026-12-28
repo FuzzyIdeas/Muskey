@@ -13,28 +13,28 @@ struct SongsAlbumGroup: Identifiable {
     var box: RecordingsBox?
     /// The presets, the newest first, as the vinyl cabinet stands them from the top shelf on.
     var presets: [SongPreset] = []
-    /// The hidden albums of the bottom shelf.
-    var hidden = false
+    /// The albums of the bottom shelf.
+    var bottom = false
 
-    var id: String { shelf ? "top-shelf" : hidden ? "hidden-shelf" : presets.isEmpty ? title : "presets" }
+    var id: String { shelf ? "top-shelf" : bottom ? "bottom-shelf" : presets.isEmpty ? title : "presets" }
 
     static let shelfTitle = "Top shelf"
-    static let hiddenTitle = "Hidden"
+    static let bottomTitle = "Bottom shelf"
     static let presetsTitle = "Blends"
     static let recordingsAndPresetsTitle = "Recordings and blends"
 
     /// The sections of the grid: the presets, with the Recordings box first while there are recordings, then the top shelf's
     /// albums, newest first, then the other albums under letters in A–Z or under one heading in the
-    /// other orders, and the hidden albums last. `shelf` comes oldest first, as the vinyl cabinet stands it.
+    /// other orders, and the bottom shelf's albums last. `shelf` comes oldest first, as the vinyl cabinet stands it.
     /// Without presets the box starts the top shelf.
-    static func sections(shelf: [Album], albums: [Album], hidden: [Album], box: RecordingsBox?, presets: [SongPreset] = [],
+    static func sections(shelf: [Album], albums: [Album], bottom: [Album], box: RecordingsBox?, presets: [SongPreset] = [],
                          alphabetical: Bool) -> [SongsAlbumGroup] {
         let first = presets.isEmpty ? [] : [SongsAlbumGroup(title: box == nil ? presetsTitle : recordingsAndPresetsTitle, albums: [], box: box,
                                                             presets: presets.reversed())]
         let box = presets.isEmpty ? box : nil
         let top = first + (shelf.isEmpty && box == nil ? [] : [SongsAlbumGroup(title: shelfTitle, albums: shelf.reversed(), shelf: true, box: box)])
-        let bottom = hidden.isEmpty ? [] : [SongsAlbumGroup(title: hiddenTitle, albums: hidden, hidden: true)]
-        return top + (alphabetical ? groups(albums) : drawn(albums)) + bottom
+        let last = bottom.isEmpty ? [] : [SongsAlbumGroup(title: bottomTitle, albums: bottom, bottom: true)]
+        return top + (alphabetical ? groups(albums) : drawn(albums)) + last
     }
 
     /// Up to this many albums show under one Albums heading, without letters.

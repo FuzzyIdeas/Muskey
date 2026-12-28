@@ -330,8 +330,8 @@ final class SleeveFlowTests: XCTestCase {
 
     // MARK: Soft stop after the last album
 
-    /// Fifty albums with four hidden albums after them behind the soft stop, as the songs face has with a bottom shelf.
-    private func hidden(at index: Int) -> SleeveFlowMotion {
+    /// Fifty albums with four more after them behind the soft stop, as the songs face has with a bottom shelf.
+    private func lowered(at index: Int) -> SleeveFlowMotion {
         var m = motion(54)
         m.softEnd = 4
         m.jump(to: index)
@@ -339,32 +339,32 @@ final class SleeveFlowTests: XCTestCase {
     }
 
     func testFlickFromFarStopsAtTheLastAlbum() {
-        var m = hidden(at: 20)
+        var m = lowered(at: 20)
         swipe(&m, distance: 400, speed: 3000)
         settle(&m)
         XCTAssertEqual(m.pos, 49)
     }
 
     func testFastDragFromFarSpringsBackToTheLastAlbum() {
-        var m = hidden(at: 38)
+        var m = lowered(at: 38)
         swipe(&m, distance: 700, speed: 2500, rest: 0.2)
         settle(&m)
         XCTAssertEqual(m.pos, 49)
     }
 
     func testSlowDragFromTheLastAlbumReachesTheBottomShelf() {
-        var m = hidden(at: 49)
+        var m = lowered(at: 49)
         swipe(&m, distance: 60, speed: 150, rest: 0.2)
         settle(&m)
         XCTAssertEqual(m.pos, 50)
     }
 
     func testOnlyTheSleeveBehindTheEndStopResists() {
-        var m = hidden(at: 49)
+        var m = lowered(at: 49)
         _ = m.touchDown(at: 0)
         m.drag(20, at: 0.5)
         let resisted = m.pos - 49
-        var shelf = hidden(at: 51)
+        var shelf = lowered(at: 51)
         _ = shelf.touchDown(at: 0)
         shelf.drag(20, at: 0.5)
         XCTAssertLessThan(resisted, shelf.pos - 51, "the shelf behind the stop should move as freely as the albums")
@@ -376,14 +376,14 @@ final class SleeveFlowTests: XCTestCase {
     }
 
     func testAFlickFromTheBottomShelfPassesBackToTheAlbums() {
-        var m = hidden(at: 52)
+        var m = lowered(at: 52)
         swipe(&m, distance: -400, speed: 3000)
         settle(&m)
         XCTAssertLessThan(m.pos, 49)
     }
 
     func testDragOverTheEndStopAndBackMovesAsBefore() {
-        var m = hidden(at: 49)
+        var m = lowered(at: 49)
         _ = m.touchDown(at: 0)
         m.drag(150, at: 0.5)
         XCTAssertGreaterThan(m.pos, 50)
@@ -398,7 +398,7 @@ final class SleeveFlowTests: XCTestCase {
         swipe(&top, distance: -400, speed: 3000)
         settle(&top)
         XCTAssertLessThan(top.pos, 5)
-        var bottom = hidden(at: 49)
+        var bottom = lowered(at: 49)
         swipe(&bottom, distance: 400, speed: 3000)
         settle(&bottom)
         XCTAssertGreaterThan(bottom.pos, 49)
@@ -419,8 +419,8 @@ final class SleeveFlowTests: XCTestCase {
         XCTAssertEqual(m.pos, 54)
     }
 
-    /// Hidden albums and nothing else have no stop to stand behind.
-    func testOnlyHiddenAlbumsHaveNoEndStop() {
+    /// A bottom shelf and nothing else has no stop to stand behind.
+    func testOnlyABottomShelfHasNoEndStop() {
         var m = motion(4)
         m.softEnd = 4
         m.jump(to: 0)

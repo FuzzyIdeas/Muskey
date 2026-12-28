@@ -270,7 +270,7 @@ final class AlbumShelvesTests: XCTestCase {
         library.hidden = HiddenSet([.album(shelf)])
         XCTAssertTrue(library.hides(single))
         XCTAssertFalse(library.hides(other))
-        // The hidden Singles leaves the artists for the bottom shelf, with its song.
+        // The hidden Singles leaves the artists with its song.
         XCTAssertFalse(library.artists.flatMap(\.albums).contains { $0.id == shelfID })
         XCTAssertEqual(library.hiddenAlbums.map(\.id), [shelfID])
         XCTAssertEqual(library.album(id: shelfID)?.songs.map(\.id), [single.id])

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The top shelf and the hidden albums that the current Mac shares with its iPhones, iPads and Apple TVs (`ShelfMarks`,
+/// The shelves and the hidden albums that the current Mac shares with its iPhones, iPads and Apple TVs (`ShelfMarks`,
 /// `/api/shelves`). A change made here goes to the Mac at once while it answers, and the lists kept here wait for it
 /// while it doesn't: each exchange sends every change, and the Mac keeps the newer change of each album. The Mac's lists
 /// come back with each exchange, after a change here and each time the Mac's songs are listed, so a change made on the

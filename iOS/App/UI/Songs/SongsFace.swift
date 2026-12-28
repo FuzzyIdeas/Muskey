@@ -143,8 +143,8 @@ private struct SongsFaceContent: View {
                 } else if state.searching, state.query.isEmpty, !state.recentSearches.isEmpty || model.sounds.ready {
                     SongsRecentSearches(state: state)
                 } else if riffle, state.query.isEmpty {
-                    let (shelf, albums, hidden) = state.shelvedAlbums()
-                    SongsSleeveFlow(albums: shelf + albums + hidden, shelf: shelf.count, hidden: hidden.count, state: state)
+                    let (shelf, albums, bottom) = state.shelvedAlbums()
+                    SongsSleeveFlow(albums: shelf + albums + bottom, shelf: shelf.count, bottom: bottom.count, state: state)
                         .scratchZone()
                 } else if empty {
                     SongsEmpty(state: state)

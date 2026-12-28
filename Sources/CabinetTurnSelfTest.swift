@@ -7,7 +7,7 @@ import Carbon.HIToolbox
 /// them with the rest.
 enum CabinetTurnSelfTest {
     @MainActor static func run(report: (Bool, String) -> Void) {
-        // Every model of these checks reads the top shelf and the hidden albums, from lists of their own, so that the
+        // Every model of these checks reads the shelves and the hidden albums, from lists of their own, so that the
         // Mac's lists are never read or written by a check.
         let kept = AlbumMarks.defaults
         let suite = "com.lowtechguys.Muskey.cabinet-selftest"
@@ -31,7 +31,7 @@ enum CabinetTurnSelfTest {
         shuffled(report: report)
     }
 
-    /// The top shelf and the hidden albums that the Mac shares with its iPhones, iPads and Apple TVs: each album keeps
+    /// The shelves and the hidden albums that the Mac shares with its iPhones, iPads and Apple TVs: each album keeps
     /// its newest change, so a device that was away doesn't undo a change made since, and the lists kept before they
     /// were shared all come over.
     @MainActor private static func merge(report: (Bool, String) -> Void) {
@@ -70,10 +70,31 @@ enum CabinetTurnSelfTest {
         moved.carry(from: "a", to: "a2", at: 500)
         report(moved.topTimes["a2"] == 100 && moved.top["a"] == Mark(on: false, at: 500),
                "merge: a tag edit moves the album's place on the shelf to its new id, and takes the old id off")
+
+        // A version without the bottom shelf keeps and sends lists without it.
+        let plain = try? JSONDecoder().decode(ShelfMarks.self, from: Data(#"{"top":{"a":{"on":true,"at":5}},"hidden":{"b":{"on":true,"at":6}}}"#.utf8))
+        report(plain?.topTimes == ["a": 5] && plain?.hiddenTimes == ["b": 6] && plain?.bottom.isEmpty == true,
+               "merge: lists without a bottom shelf are read")
+        var low = ShelfMarks()
+        low.setTop("a", true, at: 10)
+        low.setBottom("a", true, at: 20)
+        report(low.topTimes.isEmpty && low.bottomTimes == ["a": 20], "merge: the bottom shelf takes an album off the top shelf")
+        var high = ShelfMarks()
+        high.setBottom("a", true, at: 15)
+        high.setTop("a", true, at: 30)
+        report(high.bottomTimes.isEmpty && high.topTimes == ["a": 30], "merge: the top shelf takes an album off the bottom shelf")
+        // An older version doesn't take the album off the bottom shelf when it puts it on the top one.
+        low.merge(ShelfMarks(top: ["a": Mark(on: true, at: 40)]))
+        report(low.topTimes == ["a": 40] && low.bottomTimes.isEmpty, "merge: an album that two devices put on both shelves stands on the newer one")
+        if let sent = try? JSONEncoder().encode(low), let read = try? JSONDecoder().decode(ShelfMarks.self, from: sent) {
+            report(read == low, "merge: the bottom shelf is kept")
+        } else {
+            report(false, "merge: the bottom shelf is kept")
+        }
     }
 
-    /// Add to Top Shelf puts an album before the first album of Albums, behind a soft stop, newest next to the albums,
-    /// and out of the draws; Remove from Top Shelf brings it back among them. A change from another device shows too.
+    /// Add to top shelf puts an album before the first album of Albums, behind a soft stop, newest next to the albums,
+    /// and out of the draws; Remove from top shelf brings it back among them. A change from another device shows too.
     @MainActor private static func topShelf(report: (Bool, String) -> Void) {
         let kept = AlbumMarks.defaults
         let suite = "com.lowtechguys.Muskey.shelf-selftest"
@@ -96,7 +117,7 @@ enum CabinetTurnSelfTest {
         model.flow.jump(to: 3)
         model.setShelved(albums[3], true)
         report(model.shown.first?.id == albums[3].id && model.shelfCount == 1 && model.flow.motion.softStart == 1,
-               "top shelf: Add to Top Shelf puts the album before the first album, behind a soft stop")
+               "top shelf: Add to top shelf puts the album before the first album, behind a soft stop")
         report(model.flow.motion.target == 0, "top shelf: the riffle goes to the album where it went (\(model.flow.motion.target))")
         model.flow.jump(to: 4)
         model.setShelved(albums[1], true)
@@ -107,7 +128,30 @@ enum CabinetTurnSelfTest {
         model.setOrder(.artist)
         model.setShelved(albums[3], false)
         report(model.shown.first?.id == albums[1].id && model.shelfCount == 1 && model.shown.firstIndex { $0.id == albums[3].id } == 3,
-               "top shelf: Remove from Top Shelf brings the album back among the albums")
+               "top shelf: Remove from top shelf brings the album back among the albums")
+
+        // The bottom shelf stands after the last album in the same way.
+        model.flow.jump(to: 1)
+        model.setLowered(albums[2], true)
+        report(model.shown.last?.id == albums[2].id && model.flow.motion.softEnd == 1 && model.flow.motion.target == Double(model.shown.count - 1),
+               "bottom shelf: Add to bottom shelf puts the album after the last album, behind a soft stop, and the riffle goes there")
+        model.setLowered(albums[4], true)
+        report(model.shown.suffix(2).map(\.id) == [albums[4].id, albums[2].id], "bottom shelf: the album put there last stands next to the albums")
+        report(model.artists.flatMap(\.albums).contains { $0.id == albums[2].id } && model.albums.count == 6, "bottom shelf: its albums stay in Artists and in the count")
+        model.setOrder(.random)
+        report(model.shown.suffix(2).map(\.id) == [albums[4].id, albums[2].id], "bottom shelf: a draw leaves the shelf out")
+        model.setOrder(.artist)
+        model.setShelved(albums[4], true)
+        report(model.shown.prefix(2).map(\.id) == [albums[1].id, albums[4].id] && model.flow.motion.softEnd == 1 && !model.isLowered(albums[4]),
+               "bottom shelf: Add to top shelf takes the album from one shelf to the other")
+        model.setHidden(albums[2], true)
+        report(!model.shown.contains { $0.id == albums[2].id } && model.flow.motion.softEnd == 0, "bottom shelf: Hide Album takes the album off the shelf")
+        model.setHidden(albums[2], false)
+        report(model.shown.last?.id == albums[2].id, "bottom shelf: Unhide Album puts it back there")
+        model.setLowered(albums[2], false)
+        model.setShelved(albums[4], false)
+        report(model.flow.motion.softEnd == 0 && model.shown.firstIndex { $0.id == albums[2].id } == 2,
+               "bottom shelf: Remove from bottom shelf brings the album back among the albums")
 
         // An iPhone took the last album off the shelf and put another one there, and showed the hidden album again.
         _ = AlbumMarks.merge(ShelfMarks(top: [albums[1].id: .init(on: false, at: Date().timeIntervalSince1970 + 5),

@@ -45,8 +45,9 @@ import Foundation
         let read = await WebLibrary.shared.albumTags(index)
         let plays = SongPlays.all
         let played = Dictionary(RecentSongs.load().filter(\.url.isFileURL).map { ($0.url.standardizedFileURL.path, $0.played) }, uniquingKeysWith: max)
+        let hidden = HiddenAlbums.all
         let built = await Task.detached(priority: .userInitiated) {
-            let library = JumpLibrary.build(albums: MacAlbums.group(index, tags: read.tags), pending: read.pending, plays: plays, played: played)
+            let library = JumpLibrary.build(albums: MacAlbums.group(index, tags: read.tags).filter { hidden[$0.id] == nil }, pending: read.pending, plays: plays, played: played)
             let ids = Dictionary(index.songs.map { ($0.url.path, $0.id) }, uniquingKeysWith: { first, _ in first })
             return (library, ids)
         }.value

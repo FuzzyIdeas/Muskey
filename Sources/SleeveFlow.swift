@@ -57,7 +57,7 @@ struct SleeveFlowMotion {
     /// stop against resistance. Any other drag or flick meets the stop as an end, with the rubber band, and comes back
     /// to that first sleeve.
     var softStart = 0
-    /// Sleeves at the end that stand behind a soft stop, like the hidden albums of the iPhone's bottom shelf after the
+    /// Sleeves at the end that stand behind a soft stop, like the albums of the bottom shelf after the
     /// last album. The stop works as `softStart` does at the other end: only a drag that begins on the last album before
     /// them, or on one of them, passes it.
     var softEnd = 0

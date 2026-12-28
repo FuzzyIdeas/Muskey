@@ -208,13 +208,15 @@ struct LibraryArtist: Identifiable, Equatable {
     /// When each album of the top shelf was put there, by its id, from the lists that the iPhones, iPads and Apple TVs
     /// share (`AlbumMarks`).
     private var topIDs = AlbumMarks.marks.topTimes
+    /// The same for the bottom shelf.
+    private var bottomIDs = AlbumMarks.marks.bottomTimes
     /// The albums at the start of Albums that stand on the top shelf, behind the soft stop before the first album.
     @Published private(set) var shelfCount = 0
-    /// Albums on the top shelf or hidden whose songs a tag edit moved, by the path of a song after the edit, with the
+    /// Albums on a shelf or hidden whose songs a tag edit moved, by the path of a song after the edit, with the
     /// album's id before the edit. The album that holds that song after the next read takes its place on the shelf or
     /// among the hidden albums.
     private var markMoves: [String: String] = [:]
-    /// An album put on the top shelf, taken off it or shown again, which the riffle brings to the front where it went.
+    /// An album put on a shelf, taken off it or shown again, which the riffle brings to the front where it went.
     private var revealingID: String?
     private var marksObserver: NSObjectProtocol?
     /// The albums of the riffle: every album in the order picked, or the albums of the artist picked.
@@ -403,11 +405,11 @@ struct LibraryArtist: Identifiable, Equatable {
                 self.readRecordings()
             }
         }
-        // An iPhone, an iPad or an Apple TV put an album on the top shelf, took one off, hid one or showed one again.
+        // An iPhone, an iPad or an Apple TV put an album on a shelf, took one off, hid one or showed one again.
         marksObserver = NotificationCenter.default.addObserver(forName: AlbumMarks.changed, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.log("albums: the top shelf or the hidden albums changed on another device")
+                self.log("albums: the shelves or the hidden albums changed on another device")
                 self.marksChanged()
             }
         }
@@ -682,13 +684,25 @@ struct LibraryArtist: Identifiable, Equatable {
     /// The album hides an album of the music folders on this Mac.
     func isHidden(_ album: MacAlbum) -> Bool { hiddenIDs[album.id] != nil }
 
-    /// Add to Top Shelf and Remove from Top Shelf on a sleeve: the album stands before the first album of Albums, newest
+    /// Add to top shelf and Remove from top shelf on a sleeve: the album stands before the first album of Albums, newest
     /// next to the albums, or goes back among them, and the riffle brings it into view where it went.
     func setShelved(_ album: MacAlbum, _ on: Bool) {
         guard isShelved(album) != on else { return }
         AlbumMarks.change { $0.setTop(album.id, on, title: album.title, artist: album.artist) }
+        moved(album, "\(on ? "put on" : "taken off") the top shelf")
+    }
+
+    /// Add to bottom shelf and Remove from bottom shelf, the same way after the last album of Albums.
+    func setLowered(_ album: MacAlbum, _ on: Bool) {
+        guard isLowered(album) != on else { return }
+        AlbumMarks.change { $0.setBottom(album.id, on, title: album.title, artist: album.artist) }
+        moved(album, "\(on ? "put on" : "taken off") the bottom shelf")
+    }
+
+    private func moved(_ album: MacAlbum, _ what: String) {
         topIDs = AlbumMarks.marks.topTimes
-        log("albums: \(album.title) \(on ? "put on" : "taken off") the top shelf")
+        bottomIDs = AlbumMarks.marks.bottomTimes
+        log("albums: \(album.title) \(what)")
         if view == .albums { revealingID = album.id }
         arrange(switching: false)
     }
@@ -696,24 +710,29 @@ struct LibraryArtist: Identifiable, Equatable {
     /// The album stands on the top shelf of Albums.
     func isShelved(_ album: MacAlbum) -> Bool { topIDs[album.id] != nil }
 
-    /// Another device changed the top shelf or the hidden albums: the views show them as they are now.
+    /// The album stands on the bottom shelf of Albums.
+    func isLowered(_ album: MacAlbum) -> Bool { bottomIDs[album.id] != nil }
+
+    /// Another device changed the shelves or the hidden albums: the views show them as they are now.
     func marksChanged() {
         let marks = AlbumMarks.marks
-        let (top, hidden) = (marks.topTimes, marks.hiddenTimes)
-        guard top != topIDs || hidden != hiddenIDs else { return }
+        let (top, bottom, hidden) = (marks.topTimes, marks.bottomTimes, marks.hiddenTimes)
+        guard top != topIDs || bottom != bottomIDs || hidden != hiddenIDs else { return }
         let unhid = hiddenIDs.keys.contains { hidden[$0] == nil }
         topIDs = top
+        bottomIDs = bottom
         hiddenIDs = hidden
         splitHidden(unhid: unhid)
     }
 
-    /// A tag edit can give an album on the top shelf or a hidden album another id, by its title or its artist, so the
+    /// A tag edit can give an album on a shelf or a hidden album another id, by its title or its artist, so the
     /// album that holds its songs after the edit takes its place once the albums are read again.
     private func keepMarks(_ done: [TagEdit.Done]) {
-        guard !hiddenIDs.isEmpty || !topIDs.isEmpty else { return }
+        guard !hiddenIDs.isEmpty || !topIDs.isEmpty || !bottomIDs.isEmpty else { return }
         for edit in done {
             let from = edit.from.standardizedFileURL.path
-            guard let album = allAlbums.first(where: { Self.holds($0, from) }), hiddenIDs[album.id] != nil || topIDs[album.id] != nil
+            guard let album = allAlbums.first(where: { Self.holds($0, from) }),
+                  hiddenIDs[album.id] != nil || topIDs[album.id] != nil || bottomIDs[album.id] != nil
             else { continue }
             markMoves[edit.to.standardizedFileURL.path] = album.id
         }
@@ -732,6 +751,7 @@ struct LibraryArtist: Identifiable, Equatable {
         let marks = AlbumMarks.marks
         hiddenIDs = marks.hiddenTimes
         topIDs = marks.topTimes
+        bottomIDs = marks.bottomTimes
     }
 
     /// `--cover-flipped` holds the riffle's front cover turned over to its songs once the albums are read, and
@@ -766,18 +786,20 @@ struct LibraryArtist: Identifiable, Equatable {
             log("albums: artist \(id) shown from Jump to")
         }
         if view == .artists, artist == nil || !artists.contains(where: { $0.id == artist }) { artist = artists.first?.id }
-        // The albums of the top shelf stand before the others in Albums, oldest first, behind a soft stop.
-        let onShelf = view == .albums ? topShelf() : []
+        // The albums of the top shelf stand before the others in Albums, oldest first, and the ones of the bottom shelf after
+        // them, newest first, each behind a soft stop.
+        let onShelf = view == .albums ? topShelf() : [], below = view == .albums ? bottomShelf() : []
         let next: [MacAlbum] = switch view {
-        case .albums: onShelf + ordered(onShelf.isEmpty ? albums : albums.filter { topIDs[$0.id] == nil })
+        case .albums:
+            onShelf + ordered(onShelf.isEmpty && below.isEmpty ? albums : albums.filter { topIDs[$0.id] == nil && bottomIDs[$0.id] == nil }) + below
         case .artists: artists.first { $0.id == artist }?.albums ?? []
         case .recordings: recordings
         case .hidden: hiddenAlbums
         case .recents, .downloads, .presets: []
         }
         if onShelf.count != shelfCount { shelfCount = onShelf.count }
-        flow.setSoftStart(onShelf.count)
-        // An album that moved to the top shelf or back among the albums comes into view where it went.
+        flow.setSoftStops(start: onShelf.count, end: below.count)
+        // An album that moved to a shelf or back among the albums comes into view where it went.
         let reveal = revealingID.flatMap { id in next.firstIndex { $0.id == id } }
         if reveal != nil { revealingID = nil }
         let changed = next.map(\.id) != shown.map(\.id)
@@ -807,6 +829,12 @@ struct LibraryArtist: Identifiable, Equatable {
         return albums.filter { topIDs[$0.id] != nil }.sorted { topIDs[$0.id] ?? 0 < topIDs[$1.id] ?? 0 }
     }
 
+    /// The albums of the bottom shelf that Albums shows, the newest next to the albums.
+    private func bottomShelf() -> [MacAlbum] {
+        guard !bottomIDs.isEmpty else { return [] }
+        return albums.filter { bottomIDs[$0.id] != nil }.sorted { bottomIDs[$0.id] ?? 0 > bottomIDs[$1.id] ?? 0 }
+    }
+
     /// The first album after the top shelf, where Albums starts.
     var start: Int { view == .albums ? shelfCount : 0 }
 
@@ -818,8 +846,8 @@ struct LibraryArtist: Identifiable, Equatable {
     /// The albums show in a riffle: in the riffle layout, and beside the grid of Artists, whose riffle stands upright.
     var riffles: Bool { layout == .riffle || view == .artists }
 
-    /// The albums in the order picked. The albums of the top shelf stay out of the draws, so they only come up from
-    /// their shelf.
+    /// The albums in the order picked. The albums of both shelves stay out of the draws, so they only come up from their
+    /// shelf.
     private func ordered(_ albums: [MacAlbum]) -> [MacAlbum] {
         switch order {
         case .artist:
@@ -1133,8 +1161,8 @@ struct LibraryArtist: Identifiable, Equatable {
         return picked.contains(index) ? picked.sorted() : [index]
     }
 
-    /// The albums made from a YouTube playlist that Add to Playlist offers for the songs of `album`.
-    func playlists(except album: MacAlbum) -> [MacAlbum] { playlistAlbums.filter { $0.id != album.id } }
+    /// The albums made from a YouTube playlist that Add to Playlist offers for the songs of `album`, without the hidden ones.
+    func playlists(except album: MacAlbum) -> [MacAlbum] { playlistAlbums.filter { $0.id != album.id && !isHidden($0) } }
 
     /// Take Out of Playlist (with no `to`), Add to Playlist or Move to Playlist, on songs of the album whose songs show.
     func moveSongs(_ indices: [Int], of album: MacAlbum, to playlist: MacAlbum?, action: PlaylistSongs.Action) {
@@ -1350,7 +1378,8 @@ struct LibraryArtist: Identifiable, Equatable {
         if !recording {
             menu.addItem(.separator())
             if !isHidden(album) {
-                item(isShelved(album) ? "Remove from Top Shelf" : "Add to Top Shelf", #selector(CabinetMenuTarget.toggleShelved))
+                item(isShelved(album) ? "Remove from top shelf" : "Add to top shelf", #selector(CabinetMenuTarget.toggleShelved))
+                item(isLowered(album) ? "Remove from bottom shelf" : "Add to bottom shelf", #selector(CabinetMenuTarget.toggleLowered))
             }
             item(isHidden(album) ? "Unhide Album" : "Hide Album", #selector(CabinetMenuTarget.toggleHidden))
         }
@@ -1415,6 +1444,14 @@ private final class CabinetMenuTarget: NSObject {
             model.setShelved(album, !model.isShelved(album))
         }
     }
+
+    @objc func toggleLowered() {
+        MainActor.assumeIsolated {
+            guard let model else { return }
+            model.setLowered(album, !model.isLowered(album))
+        }
+    }
+
     @objc func toggleSync() {
         MainActor.assumeIsolated {
             guard let link = album.source, let folder = PlaylistSyncer.relativeFolder(of: album.songs.map(\.url)) else { return }
@@ -1479,10 +1516,11 @@ private final class CabinetMenuTarget: NSObject {
         sync(tick: false)
     }
 
-    /// The albums of the top shelf stand behind a soft stop before the first album, as on the iPhone.
-    func setSoftStart(_ n: Int) {
-        guard n != motion.softStart else { return }
-        motion.softStart = n
+    /// The albums of the two shelves stand behind soft stops, before the first album and after the last one, as on the
+    /// iPhone.
+    func setSoftStops(start: Int, end: Int) {
+        if start != motion.softStart { motion.softStart = start }
+        if end != motion.softEnd { motion.softEnd = end }
     }
 
     func touchDown(at time: TimeInterval, screenLength: Double, pointsPerAlbum: Double) {

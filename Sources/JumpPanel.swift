@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The library as Jump to searches it: the songs of the music folders in Settings > Library, their albums and their
-/// artists, with the plays that decide between results that match as well.
+/// artists, with the plays that decide between results that match as well. Hidden albums are left out.
 struct JumpLibrary: Sendable {
     /// What a result plays: a song of an album, an album, or the albums of an artist.
     enum Target: Sendable {
@@ -409,7 +409,8 @@ struct JumpRow: Identifiable, Equatable {
                 guard !Preferences.shared.remoteFolders.isEmpty else { return model.set(nil, status: .noFolders) }
                 let index = await WebRemote.shared.folderIndex()
                 let read = await WebLibrary.shared.albumTags(index)
-                let built = await JumpLibrary.build(pending: read.pending) { MacAlbums.group(index, tags: read.tags) }
+                let hidden = HiddenAlbums.all
+                let built = await JumpLibrary.build(pending: read.pending) { MacAlbums.group(index, tags: read.tags).filter { hidden[$0.id] == nil } }
                 guard !Task.isCancelled else { return }
                 library = built
                 model.set(built, status: .ready)

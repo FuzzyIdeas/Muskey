@@ -6,7 +6,7 @@ import SwiftUI
 /// first heading picks the order, as in CarPlay. A tap on a sleeve plays the album, and a long press opens its songs
 /// under its row, which the list then scrolls to the top so they start on screen. The Album view setting can show the
 /// vinyl cabinet in place of the grid, in any order. The Recordings box and the presets come first, then the albums put
-/// on the top shelf, newest first. The hidden albums come last, under Hidden, newest first.
+/// on the top shelf, newest first. The albums of the bottom shelf come last, newest first.
 struct SongsAlbumGrid: View {
     let state: SongsState
     /// The width of a row of the list, which the first row measures.
@@ -16,15 +16,15 @@ struct SongsAlbumGrid: View {
     var body: some View {
         let layout = SongsSleeveLayout(width: width)
         let groups = Self.groups(state: state, model: model)
-        // The album order stays on the albums' first heading, under the top shelf and never on Hidden.
-        let first = groups.first { !$0.shelf && !$0.hidden && $0.presets.isEmpty }?.id
+        // The album order stays on the albums' first heading, between the two shelves.
+        let first = groups.first { !$0.shelf && !$0.bottom && $0.presets.isEmpty }?.id
         ForEach(groups) { group in
             let rows = group.rows(of: layout.columns)
             let open = rows.firstIndex { row in row.albums.contains { $0.id == state.expandedAlbumID } }
             Section {
                 sleeveRows(rows.prefix(open.map { $0 + 1 } ?? rows.count), layout: layout)
             } header: {
-                SongsHeader(group.title, id: group.hidden ? "hidden-heading" : nil) {
+                SongsHeader(group.title, id: group.bottom ? "bottom-shelf-heading" : nil) {
                     // The row of buttons under the two columns of an upright iPad window has them already.
                     if group.id == first, !state.padColumns { SongsAlbumOrderControls(state: state) }
                 }
@@ -46,10 +46,10 @@ struct SongsAlbumGrid: View {
 
     /// The sections of the grid: the top shelf, with the Recordings box first while there are recordings and the
     /// shelf's albums after it, newest first, then the other albums under letters in A–Z or under one heading in the
-    /// other orders, and the hidden albums last.
+    /// other orders, and the bottom shelf's albums last.
     @MainActor static func groups(state: SongsState, model: AppModel) -> [SongsAlbumGroup] {
-        let (shelf, albums, hidden) = state.shelvedAlbums()
-        return SongsAlbumGroup.sections(shelf: shelf, albums: albums, hidden: hidden, box: RecordingsBox(model.studio?.recordings ?? []), presets: model.shownPresets,
+        let (shelf, albums, bottom) = state.shelvedAlbums()
+        return SongsAlbumGroup.sections(shelf: shelf, albums: albums, bottom: bottom, box: RecordingsBox(model.studio?.recordings ?? []), presets: model.shownPresets,
                                         alphabetical: model.settings.songsAlbums == .alphabetical)
     }
 
@@ -271,7 +271,7 @@ struct SongsAlbumActions: View {
     @Environment(AppModel.self) private var model
 
     private var controls: [SongsControl] { [.album(album.id), .artist(album.artist)] }
-    /// The album stands on the bottom shelf.
+    /// The album is hidden, so it only shows where something found it by its id.
     private var hidden: Bool { model.library.isHidden(album) }
 
     var body: some View {
@@ -346,16 +346,8 @@ struct SongsAlbumActions: View {
             }
             SongsPlaylistSyncToggle(album: album, state: state)
             Divider()
-            // A hidden album stands on the bottom shelf, and only Unhide Album takes it off.
-            if !hidden, model.library.shelved(album) != nil {
-                Button { state.setTopShelf(album, false) } label: {
-                    Label("Remove from Top Shelf", systemImage: "rectangle.stack.badge.minus")
-                }
-            } else if !hidden {
-                Button { state.setTopShelf(album, true) } label: {
-                    Label("Add to Top Shelf", systemImage: "rectangle.stack.badge.plus")
-                }
-            }
+            // A hidden album stands on no shelf.
+            if !hidden { shelfItems }
             if queueInMore {
                 Button { state.queueAlbum(album) } label: {
                     Label("Queue Album", systemImage: "text.line.last.and.arrowtriangle.forward")
@@ -386,6 +378,17 @@ struct SongsAlbumActions: View {
             }
         }
         .accessibilityIdentifier("album-more")
+    }
+
+    /// Puts the album on the top or the bottom shelf, or takes it off the one that it stands on.
+    @ViewBuilder private var shelfItems: some View {
+        let top = model.library.shelved(album) != nil, bottom = model.library.lowered(album) != nil
+        Button { state.setTopShelf(album, !top) } label: {
+            Label(top ? "Remove from top shelf" : "Add to top shelf", systemImage: top ? "rectangle.stack.badge.minus" : "arrow.up.to.line")
+        }
+        Button { state.setBottomShelf(album, !bottom) } label: {
+            Label(bottom ? "Remove from bottom shelf" : "Add to bottom shelf", systemImage: bottom ? "rectangle.stack.badge.minus" : "arrow.down.to.line")
+        }
     }
 
     /// Beside Full Album, or beside a running Analyze with every button on one row, Queue shows its icon alone rather

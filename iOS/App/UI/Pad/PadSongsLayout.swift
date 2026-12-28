@@ -32,8 +32,8 @@ struct PadSongsLayout: View {
     }
 
     var body: some View {
-        let (shelf, albums, hidden) = state.shelvedAlbums()
-        let all = shelf + albums + hidden
+        let (shelf, albums, bottom) = state.shelvedAlbums()
+        let all = shelf + albums + bottom
         GeometryReader { space in
             let width = Self.columnWidth(space.size.width)
             let height = max(0, space.size.height - Self.rowRoom)
@@ -42,7 +42,7 @@ struct PadSongsLayout: View {
                 // between the columns, so its stacks go on under the status bar and the row of buttons, and their blur
                 // spreads past the column's sides.
                 if state.showsCabinet {
-                    SongsSleeveFlow(albums: all, shelf: shelf.count, hidden: hidden.count, state: state, bleed: Self.margin,
+                    SongsSleeveFlow(albums: all, shelf: shelf.count, bottom: bottom.count, state: state, bleed: Self.margin,
                                     foot: Self.rowRoom)
                         .frame(width: width + 2 * Self.margin, height: space.size.height)
                         .scratchZone()

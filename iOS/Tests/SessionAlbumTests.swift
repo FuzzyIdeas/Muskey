@@ -158,7 +158,7 @@ final class SessionAlbumTests: XCTestCase {
         XCTAssertTrue(artists.first?.albums.allSatisfy(\.session) == true)
         let library = Library()
         library.shelfMarks = ShelfMarks()
-        let (shelf, rest) = library.onTopShelf(artists.flatMap(\.albums))
+        let (shelf, rest, _) = library.onShelves(artists.flatMap(\.albums))
         // The newest stands last, next to the first album of the vinyl cabinet.
         XCTAssertEqual(shelf.map(\.title), ["Older session", "Newer session"])
         XCTAssertEqual(rest.map(\.title), ["Abbey"])
@@ -181,16 +181,23 @@ final class SessionAlbumTests: XCTestCase {
         let backing = try! XCTUnwrap(albums.first { $0.title == "Backing tracks" })
         let session = try! XCTUnwrap(albums.first { $0.title == "Session" })
         library.setShelved(backing, true)
-        XCTAssertEqual(library.onTopShelf(albums).shelf.map(\.title), ["Session", "Backing tracks"])
+        XCTAssertEqual(library.onShelves(albums).shelf.map(\.title), ["Session", "Backing tracks"])
         library.setShelved(session, false)
-        XCTAssertEqual(library.onTopShelf(albums).shelf.map(\.title), ["Backing tracks"])
-        XCTAssertEqual(library.onTopShelf(albums).albums.map(\.title).sorted(), ["Abbey", "Session"])
+        XCTAssertEqual(library.onShelves(albums).shelf.map(\.title), ["Backing tracks"])
+        XCTAssertEqual(library.onShelves(albums).albums.map(\.title).sorted(), ["Abbey", "Session"])
         library.setShelved(session, true)
         // Put back on the shelf now, so it stands newest, after Backing tracks.
-        XCTAssertEqual(library.onTopShelf(albums).shelf.map(\.title), ["Backing tracks", "Session"])
+        XCTAssertEqual(library.onShelves(albums).shelf.map(\.title), ["Backing tracks", "Session"])
+        // A session goes from the top shelf, where it stands by default, to the bottom one.
+        library.shelfMarks = ShelfMarks()
+        library.setLowered(session, true)
+        XCTAssertTrue(library.onShelves(albums).shelf.isEmpty)
+        XCTAssertEqual(library.onShelves(albums).bottom.map(\.title), ["Session"])
+        XCTAssertEqual(library.sharedShelfMarks().top[session.id]?.on, false, "the Mac gets it off the top shelf")
+        library.setLowered(session, false)
         library.setShelved(backing, false)
         library.setShelved(session, false)
-        XCTAssertTrue(library.onTopShelf(albums).shelf.isEmpty)
+        XCTAssertTrue(library.onShelves(albums).shelf.isEmpty)
         library.shelfMarks = ShelfMarks()
     }
 

@@ -235,25 +235,26 @@ final class CarPlayController: NSObject {
         return max(1, (count + albumsPerGrid - 1) / albumsPerGrid)
     }
 
-    /// The albums that the grids show: the top shelf, newest first as in the grid of the songs face, then the others by
+    /// The albums that the grids show: the top shelf, newest first as in the grid of the songs face, the bottom shelf last,
+    /// and between them the others by
     /// A–Z (artists by name, then their albums, as on the iPhone), Recently added, or the last Smart or Random draw,
     /// followed by the albums that came after it. A–Z and Recently added show a page of them at a time.
     func gridAlbums() -> [Album] {
         let library = model.library
-        let (shelf, albums) = library.onTopShelf(library.artists.flatMap(\.albums))
+        let (shelf, albums, bottom) = library.onShelves(library.artists.flatMap(\.albums))
         let size = albumsPerGrid
         let order = model.settings.carPlayAlbums
         switch order {
         case .alphabetical, .added:
             if albumPage >= albumPages { albumPage = 0 }
-            let ordered = shelf.reversed() + (order == .added ? AlbumOrder.recentlyAdded(albums) : albums)
+            let ordered = shelf.reversed() + (order == .added ? AlbumOrder.recentlyAdded(albums) : albums) + bottom
             return Array(ordered.dropFirst(albumPage * size).prefix(size))
         case .smart, .random:
             if drawnAlbums.isEmpty {
                 let now = Date()
                 drawnAlbums = AlbumOrder.draw(albums, order, signals: { library.smartSignals(of: $0, now: now) })
             }
-            return Array((shelf.reversed() + AlbumOrder.arrange(albums, drawn: drawnAlbums)).prefix(size))
+            return Array((shelf.reversed() + AlbumOrder.arrange(albums, drawn: drawnAlbums) + bottom).prefix(size))
         }
     }
 

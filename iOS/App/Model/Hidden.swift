@@ -36,7 +36,7 @@ struct HiddenItem: Codable, Hashable, Identifiable, Sendable {
 
     /// The hidden items with the hidden albums of the lists that the Mac shares (`ShelfMarks`): an album shown again on
     /// another device leaves, an album hidden there comes in, named by `album` or by its mark, and the albums stand in
-    /// the order that they were hidden, so the bottom shelf has the one hidden last first. Songs, artists and folders
+    /// the order that they were hidden. Songs, artists and folders
     /// stay where they were, since only this device hides them.
     static func following(_ items: [HiddenItem], _ marks: [String: ShelfMarks.Mark],
                           album: (String) -> (title: String, artist: String?)?) -> [HiddenItem] {
@@ -66,7 +66,7 @@ struct HiddenSet: Equatable, Sendable {
     /// Artist names without case, as album ids have them.
     private var artists: Set<String> = []
     private var folders: [String] = []
-    /// The ids of the hidden albums, newest first, in the order that the bottom shelf stands them.
+    /// The ids of the hidden albums, newest first.
     private(set) var albumOrder: [String] = []
 
     init(_ items: [HiddenItem] = []) {
@@ -86,13 +86,13 @@ struct HiddenSet: Equatable, Sendable {
 
     var isEmpty: Bool { songIDs.isEmpty && albumIDs.isEmpty && artists.isEmpty && folders.isEmpty }
 
-    /// Albums hidden as albums, which the bottom shelf stands after the other albums.
+    /// Albums are hidden as albums.
     var hasAlbums: Bool { !albumIDs.isEmpty }
 
     func hides(album id: String) -> Bool { albumIDs.contains(id) }
 
     /// The same set without its albums, which still hides the songs of a hidden album that are hidden in another way:
-    /// by themselves, by their artist or by their folder. Those stay off the bottom shelf.
+    /// by themselves, by their artist or by their folder.
     var withoutAlbums: HiddenSet {
         var set = self
         set.albumIDs = []

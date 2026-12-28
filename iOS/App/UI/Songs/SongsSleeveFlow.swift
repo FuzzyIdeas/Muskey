@@ -104,15 +104,15 @@ private struct FullScreenFlow: ViewModifier {
 ///
 /// The top shelf stands one swipe back from the first album, behind a soft stop: the albums put on it, newest nearest,
 /// then the presets, which a tap plays, and the Recordings box before them while there are recordings, which a tap opens. The flow still starts on the first
-/// album, so the shelf is there to reach but never in the way. The hidden albums stand on the bottom shelf, one swipe
-/// on from the last album, behind a soft stop as well.
+/// album, so the shelf is there to reach but never in the way. The bottom shelf stands one swipe on from the last album,
+/// behind a soft stop as well, with the album put there last nearest.
 struct SongsSleeveFlow: View {
-    /// The albums of the top shelf, then the others, then the hidden albums.
+    /// The albums of the top shelf, then the others, then the albums of the bottom shelf.
     let albums: [Album]
     /// How many of the albums are on the top shelf.
     var shelf = 0
-    /// How many of the albums are hidden, at the end.
-    var hidden = 0
+    /// How many of the albums are on the bottom shelf.
+    var bottom = 0
     let state: SongsState
     /// In the rail beside Now Playing on an iPad: a flow of its own, always a column, whose covers don't turn over
     /// and whose front sleeve rides under the finger.
@@ -327,7 +327,7 @@ struct SongsSleeveFlow: View {
         }
         .modifier(FullScreenFlow(on: rail == nil))
         .onAppear {
-            flow.setLead(lead, shelf: shelf, hidden: hidden, count: albums.count)
+            flow.setLead(lead, shelf: shelf, bottom: bottom, count: albums.count)
             if flow.draw != state.draws {
                 flow.draw = state.draws
                 flow.unflip()
@@ -352,11 +352,11 @@ struct SongsSleeveFlow: View {
         }
         .onChange(of: albums.count) { _, count in flow.setCount(count) }
         // The first recording made or the last one deleted, or the studio's list read late at launch.
-        .onChange(of: lead) { _, lead in flow.setLead(lead, shelf: shelf, hidden: hidden, count: albums.count) }
+        .onChange(of: lead) { _, lead in flow.setLead(lead, shelf: shelf, bottom: bottom, count: albums.count) }
         // An album put on the top shelf or taken off, which the album's reveal then brings into view.
-        .onChange(of: shelf) { _, shelf in flow.setLead(lead, shelf: shelf, hidden: hidden, count: albums.count) }
-        // An album hidden or shown again, which moves to the bottom shelf or back among the albums.
-        .onChange(of: hidden) { _, hidden in flow.setLead(lead, shelf: shelf, hidden: hidden, count: albums.count) }
+        .onChange(of: shelf) { _, shelf in flow.setLead(lead, shelf: shelf, bottom: bottom, count: albums.count) }
+        // The same for the bottom shelf.
+        .onChange(of: bottom) { _, bottom in flow.setLead(lead, shelf: shelf, bottom: bottom, count: albums.count) }
         .onChange(of: boxKey, initial: true) { _, key in
             guard let key, let box else { return boxPicture = nil }
             guard boxPicture?.key != key, let image = RecordingsBoxPicture.image(box, side: layout.side, scale: displayScale) else { return }

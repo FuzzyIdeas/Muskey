@@ -1,6 +1,6 @@
 import Foundation
 
-/// The top shelf and the hidden albums of this Mac's library (`ShelfMarks`), which the vinyl cabinet shows and every
+/// The two shelves and the hidden albums of this Mac's library (`ShelfMarks`), which the vinyl cabinet shows and every
 /// iPhone, iPad and Apple TV that shows the Mac's albums reads and changes through `/api/shelves`. The Mac keeps every
 /// change with its time, and each device merges by album, so the newest change wins.
 ///

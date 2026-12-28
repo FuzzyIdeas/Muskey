@@ -3,7 +3,7 @@ import SwiftUI
 /// The albums in the iPhone's grid of sleeves, with the row of controls above them, as the iPhone's grid has the order
 /// on its first heading. The sections are the iPhone's (SongsAlbumGroup): the Recordings box and the presets first, then
 /// the top shelf with its albums newest first, then the albums in the order picked, under letters in A–Z, and the
-/// hidden albums last. Each sleeve is the iPhone's (SongsSleeveTileFace), drawn larger. The Siri Remote's focus moves
+/// bottom shelf last. Each sleeve is the iPhone's (SongsSleeveTileFace), drawn larger. The Siri Remote's focus moves
 /// from sleeve to sleeve, which lifts the sleeve and slides its record out: a click opens the album in the vinyl cabinet,
 /// turned over to its tracks, and Play/Pause plays it. A click on a preset plays it.
 struct TVAlbumGrid<Controls: View>: View {
@@ -33,7 +33,7 @@ struct TVAlbumGrid<Controls: View>: View {
         GeometryReader { box in
             let layout = SongsSleeveLayout(width: box.size.width - 2 * Self.margin, columns: Self.columns, gutter: Self.gutter)
             let groups = SongsAlbumGroup.sections(shelf: Array(library.shelfAlbums), albums: Array(library.orderedAlbums),
-                                                  hidden: Array(library.hiddenAlbums), box: library.recordingsBox, presets: library.presets.shown,
+                                                  bottom: Array(library.bottomAlbums), box: library.recordingsBox, presets: library.presets.shown,
                                                   alphabetical: library.order == .alphabetical)
             ScrollViewReader { scroller in
                 ScrollView(.vertical) {

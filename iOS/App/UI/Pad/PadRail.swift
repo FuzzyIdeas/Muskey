@@ -142,12 +142,12 @@ struct PadRail: View {
     }
 
     @ViewBuilder private func albums(state: SongsState) -> some View {
-        let (shelf, rest, hidden) = state.shelvedAlbums()
-        let albums = shelf + rest + hidden
+        let (shelf, rest, bottom) = state.shelvedAlbums()
+        let albums = shelf + rest + bottom
         if albums.isEmpty {
             Spacer(minLength: 0)
         } else {
-            SongsSleeveFlow(albums: albums, shelf: shelf.count, hidden: hidden.count, state: state,
+            SongsSleeveFlow(albums: albums, shelf: shelf.count, bottom: bottom.count, state: state,
                             rail: SleeveFlowRail(flow: rail.flow, resize: Self.spring))
                 .frame(maxHeight: .infinity)
                 .scratchZone()

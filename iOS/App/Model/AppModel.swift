@@ -220,8 +220,9 @@ final class Library {
     /// named by a date, come after the artists from tags. Built once when the songs change, not on every read: the
     /// songs face, CarPlay and the player read it many times a second while they draw.
     private(set) var artists: [(name: String, albums: [Album])] = []
-    /// The albums hidden as albums, newest first, which the bottom shelf of the songs face shows after the others. Their
-    /// songs that are hidden in another way too, by themselves, by their artist or by their folder, are left out.
+    /// The albums hidden as albums, newest first, which the songs face, CarPlay and search leave out. A song of one can still
+    /// play, and a pasted link still finds the album. Their songs that are hidden in another way too, by themselves, by
+    /// their artist or by their folder, are left out.
     private(set) var hiddenAlbums: [Album] = []
     /// The albums made from a YouTube playlist, by title, which Add to Playlist offers (SongsPlaylistSongs.swift).
     private(set) var playlistAlbums: [Album] = []
@@ -258,8 +259,8 @@ final class Library {
     @ObservationIgnored var albumPlayTimes: [String: [Double]] = [:] {
         didSet { if !transient { UserDefaults.standard.set(albumPlayTimes, forKey: "albumPlayTimes") } }
     }
-    /// The albums put on the top shelf or taken off it, and the albums hidden or shown again, by album id, with the
-    /// time of each change, as the Mac shares them with its iPhones, iPads and Apple TVs (AppModel+Shelves.swift). A
+    /// The albums put on the top or the bottom shelf or taken off it, and the albums hidden or shown again, by album id, with
+    /// the time of each change, as the Mac shares them with its iPhones, iPads and Apple TVs (AppModel+Shelves.swift). A
     /// saved recording's album is on the shelf until it is taken off. The hidden albums of Settings > Hidden follow
     /// the hidden ones.
     var shelfMarks = ShelfMarks() {
@@ -268,7 +269,7 @@ final class Library {
             UserDefaults.standard.set(try? JSONEncoder().encode(shelfMarks), forKey: Self.shelfMarksKey)
         }
     }
-    /// An album was put on the top shelf or taken off it here, which the Mac gets.
+    /// An album was put on a shelf or taken off it here, which the Mac gets.
     @ObservationIgnored var shelfMarked: (@MainActor () -> Void)?
     /// Songs whose tags were written somewhere else, as a sync or a Mac's listing brings them (`retags`).
     @ObservationIgnored var retagged: (@MainActor ([(old: Song, new: Song)]) -> Void)?
@@ -484,10 +485,10 @@ final class Library {
         AlbumGrouping.artists(of: songs, shelves: shelves, hints: hints) { AlbumNames.matchKey($0.title, artist: $0.artist) }
     }
 
-    /// The album was hidden as an album, and stands on the bottom shelf.
+    /// The album was hidden as an album.
     func isHidden(_ album: Album) -> Bool { hidden.hides(album: album.id) }
 
-    /// An album of the songs face, the hidden albums of the bottom shelf included.
+    /// An album of the songs face, or a hidden one.
     func album(id: String) -> Album? {
         artists.lazy.flatMap(\.albums).first { $0.id == id } ?? hiddenAlbums.first { $0.id == id }
     }
@@ -525,9 +526,12 @@ final class Library {
     /// When the album was put on the top shelf, or nil while it isn't there. A saved recording's album is there from the
     /// time it was saved, until it is taken off.
     func shelved(_ album: Album) -> Double? {
-        if let mark = shelfMarks.top[album.id] { return mark.on ? mark.at : nil }
+        if shelfMarks.top[album.id] != nil || lowered(album) != nil { return shelfMarks.topTime(of: album.id) }
         return album.session ? album.sessionDate.timeIntervalSince1970 : nil
     }
+
+    /// When the album was put on the bottom shelf, or nil while it isn't there.
+    func lowered(_ album: Album) -> Double? { shelfMarks.bottomTime(of: album.id) }
 
     /// Puts an album on the top shelf, newest next to the albums, or takes it off.
     func setShelved(_ album: Album, _ on: Bool) {
@@ -536,7 +540,19 @@ final class Library {
         shelfMarked?()
     }
 
-    /// The lists that the Mac gets: the albums put on the top shelf or hidden here, and the albums of the recordings
+    /// Puts an album on the bottom shelf, newest next to the albums, or takes it off.
+    func setLowered(_ album: Album, _ on: Bool) {
+        guard (lowered(album) != nil) != on else { return }
+        let title = album.title, artist = album.untagged ? nil : album.artist
+        var marks = shelfMarks
+        // A saved recording's album is on the top shelf without a change of its own, and stays off it from here on.
+        if on, album.session { marks.setTop(album.id, false, title: title, artist: artist) }
+        marks.setBottom(album.id, on, title: title, artist: artist)
+        shelfMarks = marks
+        shelfMarked?()
+    }
+
+    /// The lists that the Mac gets: the albums put on a shelf or hidden here, and the albums of the recordings
     /// saved here, which stand on the top shelf from the time they were saved until they are taken off.
     func sharedShelfMarks() -> ShelfMarks {
         var marks = shelfMarks
@@ -559,13 +575,20 @@ final class Library {
         return marks
     }
 
-    /// The albums of the top shelf, in the order that they were put there, and the other albums in the library's order.
-    func onTopShelf(_ albums: [Album]) -> (shelf: [Album], albums: [Album]) {
-        var shelf: [(album: Album, time: Double)] = [], rest: [Album] = []
+    /// The albums of the top shelf in the order that they were put there, the other albums in the library's order, and the
+    /// albums of the bottom shelf, newest first, so the newest of each shelf stands next to the other albums.
+    func onShelves(_ albums: [Album]) -> (shelf: [Album], albums: [Album], bottom: [Album]) {
+        var shelf: [(album: Album, time: Double)] = [], bottom = shelf, rest: [Album] = []
         for album in albums {
-            if let time = shelved(album) { shelf.append((album, time)) } else { rest.append(album) }
+            if let time = shelved(album) {
+                shelf.append((album, time))
+            } else if let time = lowered(album) {
+                bottom.append((album, time))
+            } else {
+                rest.append(album)
+            }
         }
-        return (shelf.sorted { $0.time < $1.time }.map(\.album), rest)
+        return (shelf.sorted { $0.time < $1.time }.map(\.album), rest, bottom.sorted { $0.time > $1.time }.map(\.album))
     }
 
     /// How often an album played: its counted plays, and at least one for an album with a song in Recents, which
@@ -1969,7 +1992,7 @@ final class AppModel {
     @ObservationIgnored var tvPill: String?
     /// The output before the last change, so a change away from the TV takes the song back from it.
     @ObservationIgnored var lastOutput = MacOutput.iPhone
-    /// The top shelf and the hidden albums go to the Mac now, and go again after it because they changed meanwhile
+    /// The shelves and the hidden albums go to the Mac now, and go again after it because they changed meanwhile
     /// (AppModel+Shelves.swift).
     @ObservationIgnored var shelvesSending = false
     @ObservationIgnored var shelvesAgain = false

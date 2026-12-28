@@ -10,7 +10,7 @@ final class TVMacs {
     private(set) var macs: [MacInfo] = []
     /// The top shelf and the hidden albums of the iPhone that handed a song of each Mac over last, by the Mac's id.
     private(set) var shelves: [String: TVHandoff.Shelves] = [:]
-    /// The top shelf and the hidden albums that each Mac shares with its devices, by the Mac's id, merged with the
+    /// The shelves and the hidden albums that each Mac shares with its devices, by the Mac's id, merged with the
     /// changes that the iPhones handed over and the ones made on this TV. The library shows these once a Mac or a newer
     /// iPhone gave them, and the iPhone's `shelves` before.
     private(set) var marks: [String: ShelfMarks] = [:]
@@ -53,7 +53,7 @@ final class TVMacs {
         defaults.set(try? JSONEncoder().encode(stored), forKey: "macs")
     }
 
-    /// Keeps the top shelf and the hidden albums that an iPhone sent with a song of the Mac.
+    /// Keeps the shelves and the hidden albums that an iPhone sent with a song of the Mac.
     func keep(_ new: TVHandoff.Shelves, of macID: String) {
         guard macID != TVMockLibrary.macID else { return }
         if let changes = new.marks { merge(changes, of: macID) }

@@ -1022,8 +1022,8 @@ final class SongsHideTests: SongsFaceTestCase {
         waitForProbe("local=6")
     }
 
-    /// An album hidden from its heading's More menu moves to the Hidden section at the end of the grid and is listed in
-    /// Settings > Hidden, and Show brings it back.
+    /// An album hidden from its heading's More menu leaves the grid and is listed in Settings > Hidden, and Show brings it
+    /// back.
     func testHiddenListInSettings() {
         launch("songs")
         openAlbum("Quiet Engines")
@@ -1032,9 +1032,8 @@ final class SongsHideTests: SongsFaceTestCase {
         shot("album-more-menu")
         app.buttons["Hide Album"].tap()
         waitForProbe("hidden=1")
-        XCTAssertTrue(reveal(app.staticTexts["hidden-heading"]).exists, "the grid has no Hidden section")
-        XCTAssertTrue(reveal(app.buttons["album-tile.Quiet Engines"]).exists)
-        shot("hidden-section")
+        XCTAssertTrue(app.buttons["album-tile.Quiet Engines"].disappears(within: 3), "the hidden album still shows")
+        XCTAssertFalse(app.staticTexts["bottom-shelf-heading"].exists)
         openSettings()
         let show = app.buttons["hidden-show.Quiet Engines"]
         var n = 0
@@ -2705,10 +2704,10 @@ final class SongsTopShelfTests: SongsFaceTestCase {
         shot("top-shelf-behind-the-stop")
     }
 
-    /// The hidden albums stand on the bottom shelf, behind a stop after the last album. Fast swipes to the end stop on the
-    /// last album, and a slow drag on from there passes the stop to the hidden album.
+    /// The bottom shelf stands behind a stop after the last album. Fast swipes to the end stop on the last album, and a slow
+    /// drag on from there passes the stop to the album of the shelf.
     func testBottomShelfStandsBehindTheStop() {
-        launch("library", ["--albums=40", "--album-order=random", "--hidden-albums=Low Tide"])
+        launch("library", ["--albums=40", "--album-order=random", "--bottom-shelf=Low Tide"])
         XCTAssertTrue(sleeveFlow.appears(within: 4))
         // Swipes until the flow stands on the last album. A swipe that begins there may pass the stop, so none follows.
         var end = flowValue()
@@ -2721,13 +2720,13 @@ final class SongsTopShelfTests: SongsFaceTestCase {
         XCTAssertEqual(place.index, place.count - 1, end)
         XCTAssertFalse(end.hasPrefix("Low Tide"), end)
         shot("bottom-shelf-end")
-        // A slow drag on passes the stop, to the hidden album.
+        // A slow drag on passes the stop, to the album of the shelf.
         let start = point(0.78, 0.65)
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)), withVelocity: XCUIGestureVelocity(60),
                     thenHoldForDuration: 0.3)
-        let hidden = flowValue()
-        XCTAssertTrue(hidden.hasPrefix("Low Tide"), hidden)
-        XCTAssertEqual(flowPlace(hidden)?.index, place.count, hidden)
+        let low = flowValue()
+        XCTAssertTrue(low.hasPrefix("Low Tide"), low)
+        XCTAssertEqual(flowPlace(low)?.index, place.count, low)
         shot("bottom-shelf-behind-the-stop")
     }
 
@@ -2747,7 +2746,7 @@ final class SongsTopShelfTests: SongsFaceTestCase {
         shot("top-shelf-grid-top")
         openAlbum("Low Tide")
         reveal(app.buttons["album-more"]).tap()
-        let add = app.buttons["Add to Top Shelf"]
+        let add = app.buttons["Add to top shelf"]
         XCTAssertTrue(add.appears(within: 3))
         add.tap()
         // Newest first, so Low Tide comes before the sessions, on the row under the heading.
@@ -2757,11 +2756,25 @@ final class SongsTopShelfTests: SongsFaceTestCase {
         XCTAssertLessThan(tile.frame.minX, monday.frame.minX)
         shot("top-shelf-grid")
         reveal(app.buttons["album-more"]).tap()
-        let remove = app.buttons["Remove from Top Shelf"]
+        let remove = app.buttons["Remove from top shelf"]
         XCTAssertTrue(remove.appears(within: 3))
         remove.tap()
         // Back among the albums, off the row of the sessions.
         XCTAssertTrue(poll(4) { tile.exists && !(monday.isHittable && abs(tile.frame.minY - monday.frame.minY) < 2) })
+    }
+
+    /// Add to bottom shelf moves an album under the last heading of the grid.
+    func testMoreMenuPutsAnAlbumOnTheBottomShelf() {
+        launch("songs")
+        openAlbum("Quiet Engines")
+        reveal(app.buttons["album-more"]).tap()
+        let add = app.buttons["Add to bottom shelf"]
+        XCTAssertTrue(add.appears(within: 3))
+        shot("album-more-shelves")
+        add.tap()
+        let heading = reveal(app.staticTexts["bottom-shelf-heading"]), tile = app.buttons["album-tile.Quiet Engines"]
+        XCTAssertTrue(poll(4) { heading.exists && tile.exists && tile.frame.minY > heading.frame.minY })
+        shot("bottom-shelf-grid")
     }
 
     /// Recently added puts the album that came last first, after the shelf, and the order's pill names it.

@@ -46,7 +46,7 @@ enum TVHandoff {
         var playing: Bool
         /// The key, the tempo and the instruments that the song starts with, from the song's memory on the iPhone.
         var changes: Changes?
-        /// The iPhone's top shelf and hidden albums, which the TV's library stands at its two ends.
+        /// The iPhone's shelves and hidden albums, for the TV's library.
         var shelves: Shelves?
         /// Fade between songs in the iPhone's Settings, which the TV keeps. Missing from an older iPhone.
         var fade: Bool?
@@ -63,16 +63,16 @@ enum TVHandoff {
         var gain: Float?
     }
 
-    /// The albums that the iPhone put on its top shelf, and the albums that it hides, which the TV's library shows before
-    /// its first album and after its last one, as the iPhone's vinyl cabinet does. A play carries them, and the TV keeps
-    /// the last ones for each Mac.
+    /// The albums that the iPhone put on its shelves, which the TV's library shows before its first album and after its last
+    /// one, as the iPhone's vinyl cabinet does, and the albums that it hides. A play carries them, and the TV keeps the last
+    /// ones for each Mac.
     struct Shelves: Codable, Equatable, Sendable {
         /// When each album of the top shelf was put there, in seconds since 1970, by the album's id.
         var top: [String: Double] = [:]
         /// The ids of the hidden albums, newest first.
         var hidden: [String] = []
-        /// The iPhone's changes of both lists with their times, which the TV merges with the Mac's lists. Missing from
-        /// an older iPhone.
+        /// The iPhone's changes of the lists with their times, which the TV merges with the Mac's lists. Only they have the
+        /// bottom shelf. Missing from an older iPhone.
         var marks: ShelfMarks?
     }
 

@@ -75,7 +75,7 @@ struct TVRootView: View {
         // A click on an album of the Top Shelf.
         .onChange(of: library.shownAlbumID) { _, id in if id != nil { nowPlaying = false } }
         .onChange(of: macs.macs.first?.id, initial: true) { library.refresh() }
-        // An iPhone sent its top shelf and hidden albums with a song.
+        // An iPhone sent its shelves and hidden albums with a song.
         .onChange(of: macs.shelves) { library.shelvesChanged() }
         // The Mac's lists, or the changes that an iPhone handed over with a song.
         .onChange(of: macs.marks) { library.shelvesChanged() }

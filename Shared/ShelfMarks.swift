@@ -1,13 +1,13 @@
 import Foundation
 
 // Compiled into the Mac app, the `muskey` tool, the iPhone and iPad app and the Apple TV app, which all share a Mac's
-// top shelf and hidden albums.
+// shelves and hidden albums.
 
-/// The albums put on the top shelf and the albums hidden in the library of one Mac, which the Mac keeps for every
-/// iPhone, iPad and Apple TV that shows its albums (`GET` and `POST /api/shelves`).
+/// The albums put on the top shelf, the ones put on the bottom shelf and the hidden ones in the library of one Mac, which
+/// the Mac keeps for every iPhone, iPad and Apple TV that shows its albums (`GET` and `POST /api/shelves`).
 ///
-/// Each album keeps the last change of each list with the time it was made: put on the top shelf or taken off it,
-/// hidden or shown again. A merge keeps the newer change of each album, so a device that was away while another one
+/// Each album keeps the last change of each list with the time it was made: put on a shelf or taken off it, hidden or
+/// shown again. A merge keeps the newer change of each album, so a device that was away while another one
 /// changed an album doesn't undo that change when it comes back with its older one. Changes are never removed, since
 /// an album taken off the shelf has to stay off on the devices that saw it on.
 ///
@@ -15,10 +15,10 @@ import Foundation
 /// artist and title in lower case (`AlbumShelves.albumKey`), and by `AlbumShelves.id` for an artist's Singles and Live.
 struct ShelfMarks: Codable, Equatable, Sendable {
     struct Mark: Codable, Equatable, Sendable {
-        /// On the top shelf, or hidden. False after the album was taken off the shelf, or shown again.
+        /// On the shelf, or hidden. False after the album was taken off the shelf, or shown again.
         var on: Bool
-        /// When it changed, in seconds since 1970. For an album on the top shelf, the time that it was put there, which
-        /// orders the shelf; for a hidden album, the time that it was hidden, which orders the bottom shelf.
+        /// When it changed, in seconds since 1970. For an album on a shelf, the time that it was put there, which orders the
+        /// shelf; for a hidden album, the time that it was hidden, which orders the list of them.
         var at: Double
         /// The album's title and artist, for the list of hidden albums on a device that doesn't have the album's songs.
         var title: String?
@@ -27,25 +27,53 @@ struct ShelfMarks: Codable, Equatable, Sendable {
 
     /// The top shelf, by album id.
     var top: [String: Mark] = [:]
-    /// The hidden albums, by album id.
+    /// The bottom shelf, by album id.
+    var bottom: [String: Mark] = [:]
+    /// The hidden albums, by album id. A hidden album stands on no shelf, and goes back to its own once it is shown again.
     var hidden: [String: Mark] = [:]
 
-    init(top: [String: Mark] = [:], hidden: [String: Mark] = [:]) {
+    init(top: [String: Mark] = [:], bottom: [String: Mark] = [:], hidden: [String: Mark] = [:]) {
         self.top = top
+        self.bottom = bottom
         self.hidden = hidden
+    }
+
+    /// The lists kept or sent by a version without the bottom shelf have no `bottom`.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        top = try values.decodeIfPresent([String: Mark].self, forKey: .top) ?? [:]
+        bottom = try values.decodeIfPresent([String: Mark].self, forKey: .bottom) ?? [:]
+        hidden = try values.decodeIfPresent([String: Mark].self, forKey: .hidden) ?? [:]
     }
 
     /// A change older than every real one: the time of the changes that came from the lists kept before the lists were
     /// shared, which didn't keep when each change was made. Any change made on another device since wins over them.
     static let unknownTime: Double = 1
 
-    var isEmpty: Bool { top.isEmpty && hidden.isEmpty }
+    var isEmpty: Bool { top.isEmpty && bottom.isEmpty && hidden.isEmpty }
+
+    /// When the album was put on the top shelf, or nil while it isn't there. Two devices can put an album on both shelves,
+    /// each while the other was away, and then it stands on the one that it was put on last.
+    func topTime(of id: String) -> Double? {
+        guard let mark = top[id], mark.on else { return nil }
+        if let other = bottom[id], other.on, other.at > mark.at { return nil }
+        return mark.at
+    }
+
+    /// When the album was put on the bottom shelf, or nil while it isn't there.
+    func bottomTime(of id: String) -> Double? {
+        guard let mark = bottom[id], mark.on else { return nil }
+        if let other = top[id], other.on, other.at >= mark.at { return nil }
+        return mark.at
+    }
 
     /// The albums on the top shelf with the time each was put there.
-    var topTimes: [String: Double] { top.compactMapValues { $0.on ? $0.at : nil } }
+    var topTimes: [String: Double] { Dictionary(uniqueKeysWithValues: top.keys.compactMap { id in topTime(of: id).map { (id, $0) } }) }
+    /// The albums on the bottom shelf with the time each was put there.
+    var bottomTimes: [String: Double] { Dictionary(uniqueKeysWithValues: bottom.keys.compactMap { id in bottomTime(of: id).map { (id, $0) } }) }
     /// The hidden albums with the time each was hidden.
     var hiddenTimes: [String: Double] { hidden.compactMapValues { $0.on ? $0.at : nil } }
-    /// The ids of the hidden albums, the one hidden last first, as the bottom shelf stands them.
+    /// The ids of the hidden albums, the one hidden last first.
     var hiddenOrder: [String] {
         hidden.filter(\.value.on).sorted { $0.value.at != $1.value.at ? $0.value.at > $1.value.at : $0.key < $1.key }.map(\.key)
     }
@@ -61,9 +89,10 @@ struct ShelfMarks: Codable, Equatable, Sendable {
     /// Takes every change of `other` that is newer than this one's for the same album. Returns whether a list changed.
     @discardableResult
     mutating func merge(_ other: ShelfMarks) -> Bool {
-        let top = Self.merged(self.top, other.top), hidden = Self.merged(self.hidden, other.hidden)
-        let changed = top.changed || hidden.changed
+        let top = Self.merged(self.top, other.top), bottom = Self.merged(self.bottom, other.bottom), hidden = Self.merged(self.hidden, other.hidden)
+        let changed = top.changed || bottom.changed || hidden.changed
         self.top = top.marks
+        self.bottom = bottom.marks
         self.hidden = hidden.marks
         return changed
     }
@@ -86,9 +115,16 @@ struct ShelfMarks: Codable, Equatable, Sendable {
         return (marks, changed)
     }
 
-    /// Puts an album on the top shelf or takes it off, at `time`.
+    /// Puts an album on the top shelf, off the bottom one, or takes it off, at `time`.
     mutating func setTop(_ id: String, _ on: Bool, at time: Double = Date().timeIntervalSince1970, title: String? = nil, artist: String? = nil) {
+        if on, bottom[id]?.on == true { setBottom(id, false, at: time) }
         top[id] = Mark(on: on, at: time, title: title ?? top[id]?.title, artist: artist ?? top[id]?.artist)
+    }
+
+    /// Puts an album on the bottom shelf, off the top one, or takes it off, at `time`.
+    mutating func setBottom(_ id: String, _ on: Bool, at time: Double = Date().timeIntervalSince1970, title: String? = nil, artist: String? = nil) {
+        if on, top[id]?.on == true { setTop(id, false, at: time) }
+        bottom[id] = Mark(on: on, at: time, title: title ?? bottom[id]?.title, artist: artist ?? bottom[id]?.artist)
     }
 
     /// Hides an album or shows it again, at `time`.
@@ -96,8 +132,8 @@ struct ShelfMarks: Codable, Equatable, Sendable {
         hidden[id] = Mark(on: on, at: time, title: title ?? hidden[id]?.title, artist: artist ?? hidden[id]?.artist)
     }
 
-    /// A tag edit gave an album another id: the new id takes the album's place on the top shelf and among the hidden
-    /// albums, with the times it had, and the old id is taken off both at `time` unless an album still has it.
+    /// A tag edit gave an album another id: the new id takes the album's place on its shelf and among the hidden albums,
+    /// with the times it had, and the old id is taken off them at `time` unless an album still has it.
     mutating func carry(from old: String, to new: String, keepOld: Bool = false, at time: Double = Date().timeIntervalSince1970) {
         guard old != new else { return }
         func carry(_ marks: inout [String: Mark]) {
@@ -106,6 +142,7 @@ struct ShelfMarks: Codable, Equatable, Sendable {
             if !keepOld { marks[old] = Mark(on: false, at: max(time, mark.at), title: mark.title, artist: mark.artist) }
         }
         carry(&top)
+        carry(&bottom)
         carry(&hidden)
     }
 

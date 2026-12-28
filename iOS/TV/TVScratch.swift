@@ -86,8 +86,7 @@ extension TVPlayer {
     func playRandomAlbum(of library: TVLibrary, preset: SongPreset?) {
         if let preset = preset ?? queuePresetID.flatMap({ library.presets.list[$0] }), preset.removed != true, play(preset) { return }
         let current = queueAlbumID ?? song.flatMap { library.album(of: $0.entry)?.id }
-        let albums = Array(library.shelfAlbums) + Array(library.orderedAlbums)
-        guard let album = albums.filter({ $0.id != current && !$0.session && !$0.songs.isEmpty }).randomElement() else { return }
+        guard let album = library.albums.filter({ $0.id != current && !$0.session && !$0.songs.isEmpty }).randomElement() else { return }
         play(album)
     }
 }

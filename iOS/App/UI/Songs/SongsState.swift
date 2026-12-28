@@ -447,36 +447,34 @@ final class SongsState {
     /// When the add was written to its file last, since its percent changes many times a second.
     @ObservationIgnored private var albumKept = Date.distantPast
 
-    /// The albums of the top shelf, oldest first, the other albums in the order of the songs face, and the hidden albums
-    /// of the bottom shelf, newest first. The order of the songs face is by artist in A–Z, newest first in Recently
+    /// The albums of the top shelf, oldest first, the other albums in the order of the songs face, and the albums of the
+    /// bottom shelf, newest first. The order of the songs face is by artist in A–Z, newest first in Recently
     /// added, or the order of the last draw, which is made the first time the albums show in Smart or Random. The albums
     /// of both shelves stay out of the draws, so they only come up from their shelf.
-    func shelvedAlbums() -> (shelf: [Album], albums: [Album], hidden: [Album]) {
+    func shelvedAlbums() -> (shelf: [Album], albums: [Album], bottom: [Album]) {
         _ = draws
         let order = model.settings.songsAlbums
         let library = model.library
-        let (shelf, albums) = library.onTopShelf(library.artists.flatMap(\.albums))
-        let hidden = library.hiddenAlbums
+        let (shelf, albums, bottom) = library.onShelves(library.artists.flatMap(\.albums))
         switch order {
         case .alphabetical:
-            return (shelf, albums, hidden)
+            return (shelf, albums, bottom)
         case .added:
-            return (shelf, AlbumOrder.recentlyAdded(albums), hidden)
+            return (shelf, AlbumOrder.recentlyAdded(albums), bottom)
         case .smart, .random:
             if drawnAlbums.isEmpty {
                 let now = Date()
                 drawnAt = now
                 drawnAlbums = AlbumOrder.draw(albums, order, signals: { library.smartSignals(of: $0, now: now) })
             }
-            return (shelf, AlbumOrder.arrange(albums, drawn: drawnAlbums), hidden)
+            return (shelf, AlbumOrder.arrange(albums, drawn: drawnAlbums), bottom)
         }
     }
 
-    /// The albums of the top shelf, the others and the hidden albums of the bottom shelf, as the vinyl cabinet stands
-    /// them.
+    /// The albums of the top shelf, the others and the albums of the bottom shelf, as the vinyl cabinet stands them.
     func orderedAlbums() -> [Album] {
-        let (shelf, albums, hidden) = shelvedAlbums()
-        return shelf + albums + hidden
+        let (shelf, albums, bottom) = shelvedAlbums()
+        return shelf + albums + bottom
     }
 
     /// The albums show as the vinyl cabinet rather than the grid, as the Album view setting picks for the order.
@@ -799,8 +797,6 @@ final class SongsState {
 
     // MARK: Hide
 
-    /// Leaves a song, an album, an artist or a folder out of the songs face and CarPlay. Nothing is deleted and the
-    /// sync goes on. The hidden songs leave the Queue, and Undo on the Hidden pill puts both back.
     /// Puts an album on the top shelf or takes it off, and brings it into view where it went.
     func setTopShelf(_ album: Album, _ on: Bool) {
         Haptics.tap()
@@ -808,10 +804,19 @@ final class SongsState {
         revealAlbumID = album.id
     }
 
+    /// The same for the bottom shelf.
+    func setBottomShelf(_ album: Album, _ on: Bool) {
+        Haptics.tap()
+        library.setLowered(album, on)
+        revealAlbumID = album.id
+    }
+
+    /// Leaves a song, an album, an artist or a folder out of the songs face and CarPlay. Nothing is deleted and the
+    /// sync goes on. The hidden songs leave the Queue, and Undo on the Hidden pill puts both back.
     func hide(_ item: HiddenItem) {
         Haptics.tap()
         let queueBefore = library.queueIDs
-        // A hidden album goes to the bottom shelf, where its open songs would only follow it.
+        // The library still finds a hidden album by its id, which would keep its songs open.
         if item.kind == .album, expandedAlbumID == item.key { expandedAlbumID = nil }
         model.hide(item)
         let queue = library.queueIDs.filter { id in !(library.song(id: id).map(library.hides) ?? false) }
@@ -831,8 +836,7 @@ final class SongsState {
         model.unhide(item)
     }
 
-    /// Hide Album, or Unhide Album on an album of the bottom shelf, which goes back among the albums and comes into view
-    /// there.
+    /// Hide Album, or Unhide Album on a hidden album, which goes back among the albums and comes into view there.
     func toggleHidden(_ album: Album) {
         guard library.isHidden(album) else { return hide(.album(album)) }
         Haptics.tap()
@@ -2186,7 +2190,7 @@ final class SongsState {
             // The songs of the last answer come back while the Mac doesn't answer, so only a Mac that answered
             // clears Pair again.
             if mac.status(of: current) == .connected { macFailure = nil }
-            // The top shelf and the hidden albums that another device changed meanwhile.
+            // The shelves and the hidden albums that another device changed meanwhile.
             await model.syncShelves()
         } catch {
             if SongsFailure.of(error) == .pairAgain { macFailure = .pairAgain }

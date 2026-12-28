@@ -390,7 +390,7 @@ protocol MacService: AnyObject {
     func playlists(asks: Bool) async throws -> PlaylistSyncList
     /// Sync on or off for an album, Sync Now, or the videos that the iPhone added. The answer is the Mac's list after it.
     func changePlaylists(_ request: PlaylistSyncRequest, asks: Bool) async throws -> PlaylistSyncList
-    /// Sends the top shelf and the hidden albums to the current Mac, which keeps the newer change of each album, and
+    /// Sends the shelves and the hidden albums to the current Mac, which keeps the newer change of each album, and
     /// gives the Mac's lists after them. Throws for a Mac that doesn't answer or is too old to share them.
     func exchangeShelves(_ marks: ShelfMarks) async throws -> ShelfMarks
     /// Sends the presets to the current Mac, and takes back the list that both have after it.
