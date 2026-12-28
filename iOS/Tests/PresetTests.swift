@@ -165,6 +165,30 @@ final class PresetTests: XCTestCase {
         XCTAssertNil(painting.failures[calm.id])
     }
 
+    /// What Gemini told the Mac about the names of the songs decides which of the matching songs play here. A Mac that asks
+    /// spares this device the question.
+    func testTheMacsAnswersAboutNamesChangeTheQueue() async throws {
+        let model = await measuredModel(), mac = try XCTUnwrap(model.mac as? MockMac), store = NameMatchStore.shared, kept = store.matches
+        defer { store.change { $0 = kept } }
+        store.change { $0 = NameMatches() }
+        let preset = try XCTUnwrap(model.presets["muskey.calm"]), library = try XCTUnwrap(model.sounds.library)
+        XCTAssertNil(model.names(for: preset.id))
+        let pool = PresetMixer.pool(preset, in: library), ids = pool.best + pool.more
+        let sounds = try ids.map { id in try SongSound.id(XCTUnwrap(model.library.song(id: id).flatMap(model.sounds.sound))) }
+        let fits = Set(ids.enumerated().filter { $0.offset % 2 == 1 }.map(\.element))
+        var matches = NameMatches()
+        matches.keep(Dictionary(zip(sounds, ids.map { fits.contains($0) ? 970 : 20 })) { a, _ in a }, for: preset.id, stamp: "any", at: Date())
+        mac.names = NameMatches.Listing(asks: true, matches: matches)
+        await model.syncNames()
+        XCTAssertEqual(model.presets.macMatches, true)
+        XCTAssertEqual(store.matches, matches)
+        let ranked = PresetMixer.pool(preset, in: library, names: model.names(for: preset.id))
+        // The library of the tests is small, so most songs stay, and the ones that fit come first.
+        let first = ranked.best.prefix(ranked.best.count / 3)
+        XCTAssertGreaterThan(Double(first.filter(fits.contains).count) / Double(first.count), 0.9)
+        XCTAssertFalse(model.newQueue(of: preset).isEmpty)
+    }
+
     /// The songs of a preset lead into each other, and a new queue follows the song that plays.
     func testAPresetQueueLeadsFromSongToSong() async throws {
         let model = await measuredModel()

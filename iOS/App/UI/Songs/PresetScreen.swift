@@ -424,7 +424,9 @@ struct PresetScreen: View {
         guard let library = model.sounds.library, model.sounds.ready, preset.hasWishes else { return found = Found() }
         var new = Found()
         new.common = PresetMixer.telling(preset, in: library).map { Found.Row(trait: $0.trait, range: $0.range) }
-        new.closest = PresetMixer.closest(to: preset, in: library, passed: &passed) { id in model.library.song(id: id).flatMap(model.sounds.sound) }
+        new.closest = PresetMixer.closest(to: preset, in: library, passed: &passed, names: model.names(for: preset.id)) { id in
+            model.library.song(id: id).flatMap(model.sounds.sound)
+        }
         withAnimation(.easeOut(duration: 0.25)) { found = new }
         // A preview of a song that left the lists ends, since nothing would stop it.
         if let heard = model.preview.id, !new.closest.songs.contains(heard), !waiting.contains(where: { $0.id == heard }),

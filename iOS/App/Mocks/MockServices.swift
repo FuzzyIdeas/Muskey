@@ -542,6 +542,11 @@ final class MockMac: MacService {
 
     func presetArt() async throws -> PresetArt.Listing { PresetArt.Listing(ids: Array(presetPictures.keys), paints: paints != nil) }
 
+    /// What the Studio Mac knows of the names of the songs, and whether it asks Gemini.
+    var names = NameMatches.Listing(asks: false, matches: NameMatches())
+
+    func presetNames() async throws -> NameMatches.Listing { names }
+
     func presetArt(_ id: String) async throws -> Data {
         guard let picture = presetPictures[id] else { throw MacLink.Failure.gone }
         return picture

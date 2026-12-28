@@ -317,6 +317,7 @@ final class LibraryPresets: ObservableObject {
         self.list = list
         defaults.set(try? JSONEncoder().encode(list), forKey: Self.key)
         NotificationCenter.default.post(name: Self.changed, object: nil)
+        askNames()
     }
 
     func merge(_ other: SongPresetList) -> SongPresetList {
@@ -363,6 +364,7 @@ final class LibraryPresets: ObservableObject {
                 songs = read.songs
                 library = read.library
                 wasRead = true
+                askNames()
                 if self === Self.shared {
                     let list = list
                     let artists = measured.map(\.artist)
@@ -417,13 +419,38 @@ final class LibraryPresets: ObservableObject {
         wasRead = true
     }
 
+    // MARK: Names
+
+    /// How well a song fits the preset by its names, by the path of the song. Nil when Gemini wasn't asked about the preset.
+    func names(for preset: SongPreset) -> ((String) -> Double?)? {
+        let worth = NameMatchStore.shared.matches.worth(in: preset.id), songs = songs
+        return worth.isEmpty ? nil : { path in songs[path].flatMap { worth[SongSound.id($0.sound)] } }
+    }
+
+    private func askNames() {
+        guard self === Self.shared else { return }
+        if NameMatcher.shared.source == nil {
+            NameMatcher.shared.source = NameMatcher.Source(blends: { [weak self] in self?.shown ?? [] }, songs: { [weak self] preset in self?.asked(preset) ?? [] })
+        }
+        NameMatcher.shared.changed()
+    }
+
+    /// The songs that match the preset by their sound, for the question about their names.
+    private func asked(_ preset: SongPreset) -> [NameMatcher.Song] {
+        guard let library, ready else { return [] }
+        let pool = PresetMixer.pool(preset, in: library)
+        return (pool.best + pool.more).compactMap { path in
+            songs[path].map { NameMatcher.Song(id: SongSound.id($0.sound), title: $0.title, artist: $0.artist) }
+        }
+    }
+
     // MARK: Playing
 
     /// A new queue of the preset, as the paths of its songs. It follows the song at the path `after`, when one plays, and has
     /// none of the songs `without`. With `oneKey`, every song plays in one key, and the keys say nothing about what follows well.
     func queue(of preset: SongPreset, recent: [String], after: String? = nil, without: Set<String> = [], oneKey: Bool = false) -> [String] {
         guard let library, ready else { return [] }
-        let pool = PresetMixer.pool(preset, in: library) { !without.contains($0) && FileManager.default.isReadableFile(atPath: $0) }
+        let pool = PresetMixer.pool(preset, in: library, among: { !without.contains($0) && FileManager.default.isReadableFile(atPath: $0) }, names: names(for: preset))
         var random = SystemRandomNumberGenerator()
         let item = { (path: String) -> SmartShuffle.Item? in
             var item = self.item(path)

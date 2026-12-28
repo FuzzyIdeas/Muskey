@@ -230,6 +230,7 @@ final class TVLibrary: CoverSupply, CoverSources {
             await loadPresetArt(mac)
             // An older Mac has none, and the queues go by the sound of the songs then.
             if let ties = try? await get("/api/presets/ties", mac: mac) { presets.take(ties: ties, of: mac.id) }
+            if let names = try? await get("/api/presets/names", mac: mac) { presets.take(names: names, of: mac.id) }
             let query = version.isEmpty ? [] : [URLQueryItem(name: "version", value: version)]
             // The measures of a large library are megabytes, so this answer gets as long as on the iPhone.
             try await presets.take(measures: await get("/api/sounds", query: query, timeout: 60, mac: mac), of: mac.id)

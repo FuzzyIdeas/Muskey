@@ -152,6 +152,11 @@ targets:
         group: Mac
       - path: ../Sources/ArtistTies.swift
         group: Mac
+      # How well songs fit a blend by their names, and the question to Gemini about it.
+      - path: ../Sources/NameMatches.swift
+        group: Mac
+      - path: ../Sources/NameMatcher.swift
+        group: Mac
       - path: ../Sources/ArtistGenres.swift
         group: Mac
       - path: ../Sources/ArtistPicture.swift
@@ -315,6 +320,7 @@ targets:
           - LinkFetch.swift
           - TitleModel.swift
           - LanguageEndpoint.swift
+          - NameMatcher.swift
           - PresetPainter.swift
           - RecordSleeve.swift
           - AlbumBackground.swift
@@ -456,6 +462,8 @@ targets:
       - path: ../Sources/SongTraits.swift
         group: Mac
       - path: ../Sources/ArtistTies.swift
+        group: Mac
+      - path: ../Sources/NameMatches.swift
         group: Mac
       - path: ../Sources/SongPresets.swift
         group: Mac

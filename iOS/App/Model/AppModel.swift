@@ -2129,7 +2129,12 @@ final class AppModel {
         keys.wantsSound = { [weak self] song in self?.wantsSound(song) == true }
         keys.measuresOnMac = { [weak self] song in self?.measuresOnMac(song) == true }
         self.sounds.model = self
-        self.presets.changedHere = { [weak self] in self?.sharePresets() }
+        self.presets.changedHere = { [weak self] in
+            self?.sharePresets()
+            #if !APPSTORE
+                self?.askNames()
+            #endif
+        }
         library.regrouped = { [weak self] in self?.sounds.refreshSoon() }
         library.folderScanned = { [weak self] in
             self?.sounds.refreshSoon()

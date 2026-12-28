@@ -1043,6 +1043,11 @@ private struct SettingsMacRow: View {
                     }
                     .frame(minHeight: 30)
                 }
+                if settings.provider == .gemini {
+                    Toggle("Blend matching", isOn: $settings.matchesBlends)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("language-blends")
+                }
                 SettingsLanguageDetails()
                     .padding(.bottom, 8)
             }
@@ -1088,7 +1093,7 @@ private struct SettingsMacRow: View {
             Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 8) {
                 GridRow {
                     label("Data sent")
-                    Text(LanguageFeature.sent(LanguageSettings.shared.provider))
+                    Text(LanguageFeature.sent(LanguageSettings.shared.provider, matchesBlends: LanguageSettings.shared.matchesBlends))
                         .themeFont(13)
                         .foregroundStyle(Theme.ink.opacity(0.85))
                         .fixedSize(horizontal: false, vertical: true)
@@ -1098,7 +1103,7 @@ private struct SettingsMacRow: View {
                     label("Features")
                         .padding(.top, 4)
                     FlowRow(spacing: 6) {
-                        ForEach(LanguageFeature.all(LanguageSettings.shared.provider)) { feature in
+                        ForEach(LanguageFeature.all(LanguageSettings.shared.provider, matchesBlends: LanguageSettings.shared.matchesBlends)) { feature in
                             HStack(spacing: 5) {
                                 Image(systemName: feature.symbol)
                                     .symbolFont(11, .medium)

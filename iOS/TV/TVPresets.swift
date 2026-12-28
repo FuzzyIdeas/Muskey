@@ -41,6 +41,7 @@ final class TVPresets {
     @ObservationIgnored private var comparing: Task<Void, Never>?
     @ObservationIgnored private var macID: String?
     @ObservationIgnored private(set) var ties = ArtistTies.Index()
+    @ObservationIgnored private(set) var names = NameMatches()
     @ObservationIgnored private var reading: Task<Void, Never>?
 
     /// The version of the measures that the TV has, once the ones of the last launch are read.
@@ -61,12 +62,13 @@ final class TVPresets {
         list = SongPresetList()
         measures = Measures()
         ties = ArtistTies.Index()
+        names = NameMatches()
         lastQueue = [:]
         compare()
         reading = Task {
             let kept = await Task.detached(priority: .userInitiated) {
                 (list: Self.read(SongPresetList.self, "presets", of: id), measures: Self.read(Measures.self, "sounds", of: id),
-                 ties: Self.read(ArtistTies.self, "ties", of: id))
+                 ties: Self.read(ArtistTies.self, "ties", of: id), names: Self.read(NameMatches.Listing.self, "names", of: id))
             }.value
             guard macID == id else { return }
             if var kept = kept.list {
@@ -75,6 +77,7 @@ final class TVPresets {
             }
             if let kept = kept.measures { measures = kept }
             if let kept = kept.ties { ties = ArtistTies.Index(kept) }
+            if let kept = kept.names { names = kept.matches }
             compare()
             show()
         }
@@ -105,6 +108,13 @@ final class TVPresets {
         guard macID == id, let new = try? JSONDecoder().decode(ArtistTies.self, from: data) else { return }
         ties = ArtistTies.Index(new)
         Self.keep(data, "ties", of: id)
+    }
+
+    /// How well songs fit the presets by their names, as Gemini answered the Mac.
+    func take(names data: Data, of id: String) {
+        guard macID == id, let new = try? JSONDecoder().decode(NameMatches.Listing.self, from: data) else { return }
+        names = new.matches
+        Self.keep(data, "names", of: id)
     }
 
     func take(measures data: Data, of id: String) async throws {
@@ -201,7 +211,9 @@ extension TVLibrary {
     func newQueue(of preset: SongPreset, after: Song? = nil, without heard: Set<String> = []) -> [Song] {
         guard let sounds = presets.sounds, sounds.count >= PresetMixer.fewest else { return [] }
         let songs = Dictionary(presetSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let pool = PresetMixer.pool(preset, in: sounds) { songs[$0] != nil && !heard.contains($0) }
+        let worth = presets.names.worth(in: preset.id)
+        let pool = PresetMixer.pool(preset, in: sounds, among: { songs[$0] != nil && !heard.contains($0) },
+                                    names: worth.isEmpty ? nil : { id in self.presets.sound(of: id).flatMap { worth[SongSound.id($0)] } })
         var random = SystemRandomNumberGenerator()
         let queue = PresetMixer.queue(of: pool, song: { id in songs[id].map { (self.shuffleItem($0), $0.title) } },
                                       seldom: Set(presets.lastQueue[preset.id] ?? []), after: after.map(shuffleItem), ties: presets.ties.tie, using: &random)

@@ -163,5 +163,8 @@ final class SongSounds {
             SoundLibrary(found.compactMap { song in SongSound(text: song.sound).map { SoundLibrary.Song(id: song.id, sound: $0, bpm: song.bpm) } })
         }.value
         log.info("sounds: \(found.count) of \(songs.count) songs measured, compared in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+        #if !APPSTORE
+            model.askNames()
+        #endif
     }
 }

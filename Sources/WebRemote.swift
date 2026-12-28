@@ -1039,6 +1039,9 @@ struct WebNotes: Encodable {
         case "api/presets" where reads && id == "ties":
             // How related the library's artists are, for the queues that the Apple TV makes.
             return json(ArtistTiesStore.shared.ties)
+        case "api/presets" where reads && id == "names":
+            // How well songs fit the blends by their names, for the queues of the other devices.
+            return json(NameMatches.Listing(asks: await MainActor.run { NameMatcher.ready }, matches: NameMatchStore.shared.matches))
         case "api/presets" where reads && id == "shown":
             return json(await MainActor.run { LibraryPresets.shared.shown.map { WebPreset($0) } })
         case "api/presets" where reads && id == "cover":

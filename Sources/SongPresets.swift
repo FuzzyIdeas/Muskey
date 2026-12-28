@@ -444,15 +444,76 @@ enum PresetMixer {
             let kept = liked[i] + wanted[i] + standing * crowd[i]
             return -harm * max(against[i] - kept, 0) / (against[i] + kept + 0.08) + (lessons.liked.contains(i) ? 0.8 : 0)
         }
+        for (trait, lean) in taste(preset, in: library, crowd: Array(best)) {
+            for (i, place) in library.places(of: trait).enumerated() { lessons.worth[i] += lean.worth(Double(place)) }
+        }
         return lessons
     }
+
+    /// How much a trait says about whether a song belongs, learned from what was liked and excluded.
+    struct Lean: Equatable {
+        /// Where the liked songs and the excluded ones part, and how far apart the songs of the preset usually are.
+        var middle: Double, spread: Double
+        /// How many standard deviations better a song matches for being one `spread` over the middle, and worse for being under it.
+        var strength: Double
+
+        /// A song far from the ones that were judged gains no more than one at their edge, since nothing was said about it.
+        func worth(_ place: Double) -> Double { strength * min(max((place - middle) / spread, -1.5), 1.5) }
+    }
+
+    /// What the liked songs have more of than the excluded ones, or less, such as Happiness in a blend whose sad songs were
+    /// excluded.
+    ///
+    /// Both are compared with `crowd`, the songs that the preset picks anyway. Its songs have a lot of what it looks for, so the
+    /// excluded ones have too, and that says nothing about them. A few songs also differ from the others by chance, and a trait
+    /// only counts as far as it differs more than that. The examples were picked for the preset, not from it, so they only have
+    /// a veto: what they have a lot of is never held against a song.
+    static func taste(_ preset: SongPreset, in library: SoundLibrary, crowd: [Int]) -> [SongTrait: Lean] {
+        // Several songs by one artist count as one, or a trait of that artist would pass for what the songs have in common.
+        func places(_ songs: [SongPreset.Example]) -> [[Double]] {
+            Dictionary(grouping: songs) { lead($0.artist) }.sorted { $0.key < $1.key }.compactMap { _, songs in
+                let places = songs.compactMap { song in SongSound(text: song.sound).map { library.read($0, bpm: song.bpm).places } }
+                guard let first = places.first else { return nil }
+                return first.indices.map { t in places.reduce(0) { $0 + $1[t] } / Double(places.count) }
+            }
+        }
+        let against = places(preset.songs(.excluded)), liked = places(preset.songs(.liked)), examples = places(preset.examples)
+        guard against.count + liked.count > 1, crowd.count > 1 else { return [:] }
+        func mean(_ values: [Double]) -> Double { values.reduce(0, +) / Double(max(values.count, 1)) }
+        var found: [SongTrait: Lean] = [:]
+        for (t, trait) in SongTrait.allCases.enumerated() {
+            let all = library.places(of: trait), others = crowd.map { Double(all[$0]) }, usual = mean(others)
+            // The songs that were judged alike have to agree. Two liked songs, one full of guitars and one without any, say
+            // nothing about guitars, however few the others have.
+            let apart = [liked, against].map { songs in
+                let middle = mean(songs.map { $0[t] })
+                return songs.reduce(0) { $0 + ($1[t] - middle) * ($1[t] - middle) }
+            }
+            let own = apart.reduce(0, +) / Double(max(liked.count - 1, 0) + max(against.count - 1, 0))
+            let variance = max(mean(others.map { ($0 - usual) * ($0 - usual) }), own.isFinite ? own : 0, 0.01)
+            func side(_ songs: [[Double]]) -> (mean: Double, chance: Double) {
+                let count = Double(songs.count), sum = count + tasteCrowd
+                return ((songs.reduce(0) { $0 + $1[t] } + tasteCrowd * usual) / sum, variance * count / (sum * sum))
+            }
+            let good = side(liked), bad = side(against), gap = good.mean - bad.mean
+            if !examples.isEmpty, (mean(examples.map { $0[t] }) - usual) * gap < 0 { continue }
+            let trust = max(1 - tasteDoubt * (good.chance + bad.chance) / max(gap * gap, 1e-9), 0)
+            let spread = variance.squareRoot()
+            if trust > 0 { found[trait] = Lean(middle: (good.mean + bad.mean) / 2, spread: spread, strength: tasteWeight * trust * gap / spread) }
+        }
+        return found
+    }
+
+    /// How many songs `crowd` counts as on each side, how many times larger than by chance a difference has to be, squared,
+    /// and how much a difference that is certain counts.
+    private static let tasteCrowd = 2.0, tasteDoubt = 5.0, tasteWeight = 0.5
 
     /// How alike two files of one song are at least. The files of two different songs are never this alike.
     private static let sameSong: Float = 0.98
     /// How fast a vote fades with the likeness of two songs.
     private static let hearing = 0.18
     /// The vote of each of the best matches, and how many standard deviations a song loses at most.
-    private static let standing = 0.05, harm = 2.0
+    private static let standing = 0.05, harm = 1.0
 
     /// How much more or less often the songs of an artist play, by their first name (`lead`). One excluded song is about the
     /// song. From two on, it is about the artist, unless as many of their songs were liked or are examples.
@@ -482,8 +543,8 @@ enum PresetMixer {
     /// The songs that match, the best first: the ones well over the library's mean, but enough of them that two queues
     /// differ, which is two queues of songs in a big library, and at most a twelfth of it. Songs with an instrument that is
     /// off only come when hardly any song is without it.
-    static func matches(_ preset: SongPreset, in library: SoundLibrary, among allowed: (String) -> Bool = { _ in true }) -> [String] {
-        pool(preset, in: library, among: allowed).best
+    static func matches(_ preset: SongPreset, in library: SoundLibrary, among allowed: (String) -> Bool = { _ in true }, names: ((String) -> Double?)? = nil) -> [String] {
+        pool(preset, in: library, among: allowed, names: names).best
     }
 
     /// The songs that a queue is picked from, the best first.
@@ -501,12 +562,16 @@ enum PresetMixer {
         func pull(_ id: String, by artist: String) -> Double { (liked.contains(id) ? 2 : 1) * (favour.isEmpty ? 1 : favour[PresetMixer.lead(artist)] ?? 1) }
     }
 
-    static func pool(_ preset: SongPreset, in library: SoundLibrary, among allowed: (String) -> Bool = { _ in true }) -> Pool {
+    /// The songs of the preset. `names` says how many standard deviations better or worse a song matches for its title and artist
+    /// (`NameMatches`), or nil when that isn't known.
+    static func pool(_ preset: SongPreset, in library: SoundLibrary, among allowed: (String) -> Bool = { _ in true }, names: ((String) -> Double?)? = nil) -> Pool {
         let wishes = Self.wishes(preset, in: library)
         var scores = Self.scores(preset, in: library)
         if !preset.instruments.isEmpty { scores = standard(zip(scores, wishes.worth).map { $0 + $1 }) }
         let lessons = lessons(preset, in: library, scores: scores)
         if let lessons { scores = zip(scores, lessons.worth).map { $0 + $1 } }
+        // Only songs that match by their sound are asked about, so the ones under the mean have no answer.
+        if let names { for i in scores.indices where scores[i] > 0 { scores[i] += names(library.ids[i]) ?? 0 } }
         let open = library.ids.indices.filter { lessons?.excluded.contains($0) != true && allowed(library.ids[$0]) }, clean = open.filter { wishes.barred[$0] <= 0 }
         let enough = clean.count >= fewestWithout
         if !enough { for i in open { scores[i] -= 20 * wishes.barred[i] } }
@@ -531,9 +596,10 @@ enum PresetMixer {
     /// The songs that match the best, without the ones that the preset was made from and without `passed`, which Refresh took
     /// off the list, by their marks, and never an excluded song. Once every song was passed, the list starts over. A song that the library has in several
     /// albums comes once.
-    static func closest(to preset: SongPreset, in library: SoundLibrary, passed: inout Set<String>, most: Int = 12, sound: (String) -> String?) -> Closest {
+    static func closest(to preset: SongPreset, in library: SoundLibrary, passed: inout Set<String>, most: Int = 12, names: ((String) -> Double?)? = nil,
+                        sound: (String) -> String?) -> Closest {
         var seen = Set(preset.examples.map { String($0.mark) })
-        let all = matches(preset, in: library).compactMap { id -> (id: String, mark: String)? in
+        let all = matches(preset, in: library, names: names).compactMap { id -> (id: String, mark: String)? in
             guard let mark = sound(id).map({ String(SongSound.mark($0)) }), seen.insert(mark).inserted else { return nil }
             return (id, mark)
         }

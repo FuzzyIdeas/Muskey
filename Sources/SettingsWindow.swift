@@ -597,6 +597,7 @@ private struct LanguageModelRows: View {
                 .disabled(settings.choices.isEmpty)
             }
         }
+        if settings.provider == .gemini { Toggle("Blend matching", isOn: $settings.matchesBlends) }
         LanguageModelDetails()
             .onAppear { settings.appear() }
     }
@@ -638,7 +639,7 @@ private struct LanguageModelDetails: View {
             GridRow {
                 Text("Data sent")
                     .foregroundStyle(.secondary)
-                Text(LanguageFeature.sent(LanguageSettings.shared.provider))
+                Text(LanguageFeature.sent(LanguageSettings.shared.provider, matchesBlends: LanguageSettings.shared.matchesBlends))
             }
             GridRow {
                 // The chips' text sits 3 points under their top edge.
@@ -646,7 +647,7 @@ private struct LanguageModelDetails: View {
                     .foregroundStyle(.secondary)
                     .padding(.top, 3)
                 FlowRow(spacing: 5) {
-                    ForEach(LanguageFeature.all(LanguageSettings.shared.provider)) { feature in
+                    ForEach(LanguageFeature.all(LanguageSettings.shared.provider, matchesBlends: LanguageSettings.shared.matchesBlends)) { feature in
                         HStack(spacing: 4) {
                             Image(systemName: feature.symbol)
                                 .font(.system(size: 10, weight: .medium))

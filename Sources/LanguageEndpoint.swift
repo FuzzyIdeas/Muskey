@@ -459,15 +459,19 @@ enum LanguageFeature: CaseIterable, Identifiable {
     case downloads
     /// `PresetPainter`: the pictures on the covers of presets, by Gemini only.
     case covers
+    /// `NameMatcher`: which songs fit a blend by their names, by Gemini only.
+    case matching
 
     var id: Self { self }
 
-    /// The features that a provider has. Only Gemini paints.
-    static func all(_ provider: LanguageEndpoint.Provider) -> [LanguageFeature] { allCases.filter { $0 != .covers || provider == .gemini } }
+    /// The features that a provider has. Only Gemini paints and ranks songs.
+    static func all(_ provider: LanguageEndpoint.Provider, matchesBlends: Bool) -> [LanguageFeature] {
+        allCases.filter { $0 == .covers ? provider == .gemini : $0 == .matching ? provider == .gemini && matchesBlends : true }
+    }
 
     /// What the requests carry.
-    static func sent(_ provider: LanguageEndpoint.Provider) -> String {
-        "Song title · Artist · Video channel" + (provider == .gemini ? " · Blend name" : "")
+    static func sent(_ provider: LanguageEndpoint.Provider, matchesBlends: Bool) -> String {
+        "Song title · Artist · Video channel" + (provider == .gemini ? " · Blend name" + (matchesBlends ? " · Likes and exclusions" : "") : "")
     }
 
     var name: String {
@@ -475,6 +479,7 @@ enum LanguageFeature: CaseIterable, Identifiable {
         case .tags: "Tag cleanup"
         case .downloads: "Download names"
         case .covers: "Blend covers"
+        case .matching: "Blend matching"
         }
     }
 
@@ -483,6 +488,7 @@ enum LanguageFeature: CaseIterable, Identifiable {
         case .tags: "wand.and.sparkles"
         case .downloads: "arrow.down.circle"
         case .covers: "paintbrush"
+        case .matching: "text.magnifyingglass"
         }
     }
 
@@ -491,6 +497,7 @@ enum LanguageFeature: CaseIterable, Identifiable {
         case .tags: "Clean up titles and artists in the tag editor"
         case .downloads: "Name the artist and the title of downloaded videos"
         case .covers: "Paint the covers of blends"
+        case .matching: "Rank the songs of blends by title and artist"
         }
     }
 }
@@ -500,6 +507,7 @@ enum LanguageFeature: CaseIterable, Identifiable {
 enum LanguageEndpointStore {
     static let providerKey = "languageProvider"
     static let serverKey = "languageServer"
+    static let matchesBlendsKey = "languageMatchesBlends"
     static func modelKey(_ provider: LanguageEndpoint.Provider) -> String { "languageModel.\(provider.rawValue)" }
 
     private static var defaults: UserDefaults { .standard }
@@ -517,6 +525,12 @@ enum LanguageEndpointStore {
     static func model(_ provider: LanguageEndpoint.Provider) -> String {
         let stored = defaults.string(forKey: modelKey(provider)) ?? ""
         return stored.isEmpty ? provider.defaultModel : stored
+    }
+
+    /// Gemini ranks the songs of blends by their names (`NameMatcher`). On until it is turned off.
+    static var matchesBlends: Bool {
+        get { defaults.object(forKey: matchesBlendsKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: matchesBlendsKey) }
     }
 
     static func setModel(_ model: String, for provider: LanguageEndpoint.Provider) {
@@ -623,6 +637,14 @@ final class LanguageSettings {
         }
     }
 
+    var matchesBlends = LanguageEndpointStore.matchesBlends {
+        didSet {
+            guard matchesBlends != oldValue else { return }
+            LanguageEndpointStore.matchesBlends = matchesBlends
+            NameMatcher.shared.changed(after: 2)
+        }
+    }
+
     /// The models that the server listed in the last check, empty before one answered.
     private(set) var models: [String] = []
     private(set) var status: Status = .idle
@@ -706,6 +728,7 @@ final class LanguageSettings {
             guard !Task.isCancelled, asked == checkKey else { return }
             models = listed
             status = .connected
+            NameMatcher.shared.connected()
             // A server with one model, or an empty pick, takes the first model that it lists.
             if model.isEmpty, let first = listed.first { model = first }
         } catch is CancellationError {

@@ -11,6 +11,9 @@ final class PresetStore {
     @ObservationIgnored var lastQueue: [String: [String]] = [:]
     /// The current Mac has a Gemini key, for New cover on a device without one.
     var macPaints = false
+    /// The current Mac asks Gemini which songs fit the blends, so this device doesn't. Nil until the Mac says so.
+    @ObservationIgnored var macMatches: Bool?
+    @ObservationIgnored var namesLater: Task<Void, Never>?
 
     private static let key = "songPresets"
 
@@ -76,7 +79,8 @@ extension AppModel {
     /// the song `after`, when one plays on, and never has the songs of `without`, by id.
     func newQueue(of preset: SongPreset, after: Song? = nil, without: Set<String> = []) -> [Song] {
         guard let measured = sounds.library, sounds.ready else { return [] }
-        let pool = PresetMixer.pool(preset, in: measured) { id in !without.contains(id) && self.library.song(id: id).map(self.canPlay) == true }
+        let pool = PresetMixer.pool(preset, in: measured, among: { id in !without.contains(id) && self.library.song(id: id).map(self.canPlay) == true },
+                                    names: names(for: preset.id))
         var random = SystemRandomNumberGenerator()
         let seldom = Set(presets.lastQueue[preset.id] ?? []).union(library.recentIDs.prefix(PresetMixer.length))
         let queue = PresetMixer.queue(of: pool, song: { id in self.library.song(id: id).map { (self.shuffleItem($0), $0.title) } }, seldom: seldom,
@@ -127,6 +131,7 @@ extension AppModel {
         guard !library.transient, let mac, let current = mac.current else { return }
         if let answer = try? await mac.exchangePresets(presets.list) { presets.take(answer) }
         await syncPresetArt()
+        await syncNames()
         if let answer = try? await mac.sounds(since: sounds.version(of: current.id)) { sounds.take(answer, from: current.id) }
     }
 
@@ -136,7 +141,53 @@ extension AppModel {
             if let answer = try? await mac.exchangePresets(presets.list) { presets.take(answer) }
             await syncPresetArt()
         }
+        // The Mac asks about the change a while after it hears of it.
+        presets.namesLater?.cancel()
+        presets.namesLater = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(45))
+            if !Task.isCancelled { await syncNames() }
+        }
     }
+
+    // MARK: Names
+
+    /// How well a song fits the preset by its names, by the song's id. Nil when Gemini wasn't asked about the preset.
+    func names(for preset: String) -> ((String) -> Double?)? {
+        let worth = NameMatchStore.shared.matches.worth(in: preset)
+        return worth.isEmpty ? nil : { id in self.library.song(id: id).flatMap(self.sounds.sound).flatMap { worth[SongSound.id($0)] } }
+    }
+
+    /// Takes the answers of the current Mac.
+    func syncNames() async {
+        // While the Mac is away, it counts as it did before.
+        guard let mac, let listing = try? await mac.presetNames() else { return }
+        presets.macMatches = listing.asks
+        NameMatchStore.shared.change { $0.merge(listing.matches) }
+        #if !APPSTORE
+            NameMatcher.shared.changed()
+        #endif
+    }
+
+    #if !APPSTORE
+        /// Asks Gemini with this device's key, unless there is a Mac that asks.
+        func askNames() {
+            if NameMatcher.shared.source == nil {
+                NameMatcher.shared.source = NameMatcher.Source(blends: { [weak self] in self?.shownPresets ?? [] }, songs: { [weak self] in self?.asked($0) ?? [] },
+                                                               spared: { [weak self] in self?.mac?.current != nil && self?.presets.macMatches != false })
+            }
+            NameMatcher.shared.changed()
+        }
+
+        /// The songs that match the preset by their sound, for the question about their names.
+        private func asked(_ preset: SongPreset) -> [NameMatcher.Song] {
+            guard let measured = sounds.library, sounds.ready else { return [] }
+            let pool = PresetMixer.pool(preset, in: measured)
+            return (pool.best + pool.more).compactMap { id in
+                guard let song = library.song(id: id), let sound = sounds.sound(of: song) else { return nil }
+                return NameMatcher.Song(id: SongSound.id(sound), title: song.title, artist: song.artist)
+            }
+        }
+    #endif
 
     // MARK: Painted covers
 

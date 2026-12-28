@@ -100,6 +100,7 @@ enum PresetsSelfTest {
         report(a == b && read != nil && !a.shown.contains { $0.id == quiet.id || $0.id == "muskey.sleep" } && a.shown.count == SongPreset.starters.count - 1,
                "presets          two devices end with the same presets")
         verdicts(quiet, library, example, item: item, using: &random, report: report)
+        taste(quiet, library, example, report: report)
         report(PresetCover.draw(PresetCover.Look(quiet), name: quiet.name, pixels: 200)?.width == 200 && PresetCover.Look(quiet).energy < 0.4,
                "presets          a cover drawn from the examples")
         instruments(songs, library, example, using: &random, report: report)
@@ -170,6 +171,62 @@ enum PresetsSelfTest {
         one2.remove(quiet.id, now: day.addingTimeInterval(60))
         one2.merge(one1)
         report(one2[quiet.id]?.removed == true && one2[quiet.id]?.verdicts.isEmpty == true, "blend verdicts   a deleted blend keeps nothing")
+    }
+
+    /// What the exclusions have in common, and what Gemini says about the names of the songs.
+    private static func taste(_ quiet: SongPreset, _ library: SoundLibrary, _ example: (Int) -> SongPreset.Example, report: (Bool, String) -> Void) {
+        let day = Date(timeIntervalSince1970: 1_000_000), pool = PresetMixer.pool(quiet, in: library), crowd = pool.best.prefix(60).map { library.index[$0]! }
+        // The instrument that the matching songs differ in the most.
+        let trait = SongTrait.instruments.max { a, b in
+            func apart(_ trait: SongTrait) -> Double {
+                let places = pool.best.map { library.place(trait, of: $0)! }, mean = places.reduce(0, +) / Double(places.count)
+                return places.reduce(0) { $0 + ($1 - mean) * ($1 - mean) }
+            }
+            return apart(a) < apart(b)
+        }!
+        func place(_ id: String) -> Double { library.place(trait, of: id)! }
+        func judged(_ ids: [String], by artist: (Int) -> String) -> [SongTrait: PresetMixer.Lean] {
+            var preset = SongPreset(name: "Judged")
+            for (i, id) in ids.enumerated() {
+                var song = example(Int(id.dropFirst(5))!)
+                song.artist = artist(i)
+                preset.judge(song, .excluded, now: day)
+            }
+            return PresetMixer.taste(preset, in: library, crowd: crowd)
+        }
+        let byAmount = pool.best.sorted { (place($0), $0) < (place($1), $1) }, least = Array(byAmount.prefix(5)), usual = stride(from: 5, to: byAmount.count, by: byAmount.count / 4).map { byAmount[$0] }
+        let learned = judged(least) { "Artist \($0)" }[trait]
+        report((learned?.strength ?? 0) > 0 && learned!.worth(1) > learned!.worth(0) && judged(usual) { "Artist \($0)" }[trait] == nil,
+               "blend taste      five excluded songs with the least \(trait.name.lowercased()) say something about it, and \(usual.count) that differ don't")
+        report(judged(least) { _ in "One Artist" }.isEmpty, "blend taste      the songs of one artist say nothing about a trait")
+
+        // Gemini's answers: when it is asked, what they are worth, and what they change.
+        var preset = quiet
+        let ids = pool.best + pool.more, sounds = ids.map { SongSound.id(example(Int($0.dropFirst(5))!).sound) }, named = Dictionary(zip(ids, sounds)) { a, _ in a }
+        var matches = NameMatches()
+        let first = matches.due(preset, songs: sounds, now: day)
+        matches.keep(Dictionary(sounds.enumerated().map { ($1, $0 % 2 == 0 ? 950 : 40) }) { a, _ in a }, for: preset.id, stamp: NameMatches.stamp(preset)!, at: day)
+        let again = matches.due(preset, songs: sounds, now: day.addingTimeInterval(60))
+        preset.judge(example(100), .excluded, now: day)
+        let soon = matches.due(preset, songs: sounds, now: day.addingTimeInterval(60)), later = matches.due(preset, songs: sounds, now: day.addingTimeInterval(600))
+        report(first?.songs.count == sounds.count && first?.wait == 0 && again == nil && soon?.wait == 240 && later?.wait == 0
+            && NameMatches.stamp(SongPreset(name: "Only a name")) == nil && matches.due(SongPreset(name: "Only a name"), songs: sounds, now: day) == nil,
+            "blend names      a blend is asked about once, and again after a change, five minutes later at the soonest")
+        let worth = matches.worth(in: quiet.id), without = PresetMixer.pool(quiet, in: library, names: nil), with = PresetMixer.pool(quiet, in: library, names: { named[$0].flatMap { worth[$0] } })
+        let liked = Set(ids.enumerated().filter { $0.offset % 2 == 0 }.map(\.element)), before = Double(without.best.filter(liked.contains).count) / Double(without.best.count)
+        let after = Double(with.best.filter(liked.contains).count) / Double(max(with.best.count, 1))
+        report(without.best == pool.best && without.more == pool.more && after > before + 0.2 && worth.values.allSatisfy { abs($0) <= 1 },
+               "blend names      the songs that fit by name come first (\(Int(before * 100))% and then \(Int(after * 100))% of the matches)")
+        let request = NameMatches.request(preset, songs: [("Say \"Hi\"", "Ada"), ("Two", "Bo")]), input = request["input"] as? String ?? "", questions = request["questions"] as? [String: [String: String]] ?? [:]
+        let reply = NameMatches.read(Data(#"{"answers":{"1":{"type":"noul","noul":0.25,"confidence":0.75},"0":{"noul":0.9}},"usage":{"total_input_tokens":120}}"#.utf8), count: 2)
+        report(input.contains("threw out of it:\n{") && input.contains(preset.examples[0].title) && questions["0"]?["instructions"]?.hasSuffix(#"{"title": "Say \"Hi\"", "artist": "Ada"}"#) == true
+            && JSONSerialization.isValidJSONObject(request) && reply?.answers == [900, 250] && reply?.tokens == 120 && NameMatches.read(Data(#"{"answers":{"0":{"noul":0.9}}}"#.utf8), count: 2) == nil,
+            "blend names      the question names the songs, and an answer that lacks one doesn't count")
+        var phone = NameMatches()
+        phone.keep(["a": 100], for: quiet.id, stamp: "old", at: day.addingTimeInterval(-50))
+        phone.merge(matches)
+        let read = (try? JSONEncoder().encode(phone)).flatMap { try? JSONDecoder().decode(NameMatches.self, from: $0) }
+        report(phone == matches && read == matches, "blend names      a device takes the newer answers of another")
     }
 
     /// The instruments of the songs, and what a preset wants of them.

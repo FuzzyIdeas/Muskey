@@ -191,7 +191,7 @@ struct PresetDraft: Equatable {
             return closest = []
         }
         common = PresetMixer.telling(draft.preset, in: library).map { Common(trait: $0.trait, range: $0.range) }
-        let found = PresetMixer.closest(to: draft.preset, in: library, passed: &passed) { presets.songs[$0]?.sound }
+        let found = PresetMixer.closest(to: draft.preset, in: library, passed: &passed, names: presets.names(for: draft.preset)) { presets.songs[$0]?.sound }
         closest = found.songs.map { song($0) }
         moreClosest = found.more
         keepPreview()

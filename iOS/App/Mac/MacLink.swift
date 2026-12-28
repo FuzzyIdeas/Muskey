@@ -714,6 +714,10 @@ final class MacLink: MacService {
         try JSONDecoder().decode(PresetArt.Listing.self, from: await call("/api/presets/art").0)
     }
 
+    func presetNames() async throws -> NameMatches.Listing {
+        try JSONDecoder().decode(NameMatches.Listing.self, from: await call("/api/presets/names").0)
+    }
+
     func presetArt(_ id: String) async throws -> Data {
         try await call("/api/presets/art", query: [URLQueryItem(name: "id", value: id)], timeout: 60).0
     }

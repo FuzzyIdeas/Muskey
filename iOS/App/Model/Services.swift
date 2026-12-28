@@ -397,6 +397,8 @@ protocol MacService: AnyObject {
     func exchangePresets(_ list: SongPresetList) async throws -> SongPresetList
     /// The painted covers of the presets: which ones the Mac has, one of them, one sent to it, and one that it paints.
     func presetArt() async throws -> PresetArt.Listing
+    /// How well songs fit the presets by their names, as Gemini answered the Mac.
+    func presetNames() async throws -> NameMatches.Listing
     func presetArt(_ id: String) async throws -> Data
     func sendPresetArt(_ id: String, _ picture: Data) async throws
     func paintPreset(_ preset: SongPreset) async throws -> SongPreset.Art
@@ -467,6 +469,7 @@ extension MacService {
     func exchangeShelves(_ marks: ShelfMarks) async throws -> ShelfMarks { throw MacLink.Failure.noMac }
     func exchangePresets(_ list: SongPresetList) async throws -> SongPresetList { throw MacLink.Failure.noMac }
     func presetArt() async throws -> PresetArt.Listing { throw MacLink.Failure.noMac }
+    func presetNames() async throws -> NameMatches.Listing { throw MacLink.Failure.noMac }
     func presetArt(_ id: String) async throws -> Data { throw MacLink.Failure.noMac }
     func sendPresetArt(_ id: String, _ picture: Data) async throws { throw MacLink.Failure.noMac }
     func paintPreset(_ preset: SongPreset) async throws -> SongPreset.Art { throw MacLink.Failure.noMac }
