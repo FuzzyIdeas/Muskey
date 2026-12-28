@@ -446,7 +446,7 @@ private struct PresetExcludeButton: View {
             Image(systemName: "minus.circle.fill")
                 .font(.system(size: 20, weight: .medium))
                 .symbolRenderingMode(.palette)
-                .foregroundStyle(Theme.redText, Theme.redTint)
+                .foregroundStyle(Color(.systemBackground), Theme.redText)
                 .frame(width: 36, height: 44)
                 .contentShape(Rectangle())
         }

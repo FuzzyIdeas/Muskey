@@ -361,6 +361,8 @@ final class HUDModel: ObservableObject {
     var onSkip: (Int) -> Void = { _ in }
     /// What was said about the song that plays in a preset. Nil while no preset plays.
     @Published var blendVerdict: BlendVerdict?
+    /// Like and Dislike show, so their keys work. Karaoke, the card's lyrics and the back of the record hide them.
+    var verdictShown: Bool { blendVerdict != nil && !lyricsFocus && !(card && lyricsShown) && !queueShown && !recentsFlipped && !albumShown && tagsDraft == nil }
     /// A link in the HUD, like the credit under the lyrics, opens in the browser.
     var onLink: (URL) -> Void = { _ in }
     /// A file or a link is dragged over the HUD.
@@ -2373,7 +2375,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .sink { [weak albums] url in albums?.playing = url }
                 .store(in: &prefChanges)
             // Presets marks the preset that plays, once the player has the song that the queue moved to.
-            model.$queue.map { _ in }.merge(with: model.$queueCurrent.map { _ in }).receive(on: DispatchQueue.main)
+            // What was said about the song can also change in the editor or on another device.
+            model.$queue.map { _ in }.merge(with: model.$queueCurrent.map { _ in }, LibraryPresets.shared.$list.map { _ in }).receive(on: DispatchQueue.main)
                 .sink { [weak self] in self?.syncPlayingPreset() }
                 .store(in: &prefChanges)
             // It lists an album's songs in the order that Muskey Player plays them, while they are all that it has.
@@ -4714,6 +4717,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         filePlayer.onCurrent = { [weak self] in
             self?.syncRecording()
+            // The queue moves on before Muskey Player plays the song, so the marks of a preset's song change here.
+            MainActor.assumeIsolated { self?.syncPlayingPreset() }
             // The links that the file keeps, for the ⋯ menu's Links, which shows without waiting for the file.
             if let path = self?.filePlayer.current?.path { Task.detached(priority: .utility) { _ = await SourceLinkFiles.shared.read(path) } }
         }
@@ -9294,7 +9299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if option { setCapo(model.capo + step) } else { change(to: model.shift + step) }
             return true
         }
-        if let verdict = model.blendVerdict, !shift, !option, code == kVK_ANSI_Y || code == kVK_ANSI_X {
+        if model.verdictShown, let verdict = model.blendVerdict, !shift, !option, code == kVK_ANSI_Y || code == kVK_ANSI_X {
             verdict.judge(code == kVK_ANSI_Y ? .liked : .excluded)
             return true
         }
@@ -12210,7 +12215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // After K, the second key of a lock: K, T or I, which karaoke takes too.
         if model.lockChord { keys += [kVK_ANSI_K, kVK_ANSI_T, kVK_ANSI_I].map { ($0, 0) } }
         // Y likes and X dislikes the song that plays in a preset.
-        if model.blendVerdict != nil { keys += [kVK_ANSI_Y, kVK_ANSI_X].map { ($0, 0) } }
+        if model.verdictShown { keys += [kVK_ANSI_Y, kVK_ANSI_X].map { ($0, 0) } }
         if model.seekable || model.loop != nil { keys += [(kVK_ANSI_R, 0), (kVK_ANSI_R, optionKey), (kVK_ANSI_R, shiftKey)] }
         // Over the tab of an end of the region loop, the arrows nudge it.
         if model.loop != nil, model.wave.loopEnd != nil { keys += [kVK_LeftArrow, kVK_RightArrow].flatMap { [($0, 0), ($0, optionKey)] } }
@@ -13658,7 +13663,7 @@ extension EnvironmentValues {
         for variant in ["", "-clean", "-option", "-lyrics", "-lyrics-estimated", "-lyrics-heard", "-lyrics-downloading", "-lyrics-loading",
                         "-lyrics-missing", "-lyrics-instrumental", "-lyrics-failed", "-lyrics-nosong", "-stems", "-stems-solo", "-stems-volume", "-stems-waiting",
                         "-stems-accurate", "-stems-accurate-eight", "-stems-accurate-few", "-stems-accurate-idle",
-                        "-stems-failed", "-stems-button", "-stems-option", "-blend", "-blend-liked", "-blend-disliked", "-skip", "-skip-paused", "-tempo", "-tempo-return", "-lock", "-lock-off", "-lock-hover", "-lock-chord", "-saving", "-recording", "-mic", "-mic-fallback", "-mic-recording", "-mic-processing", "-lyrics-focus-skip", "-labels", "-lyrics-stems", "-lyrics-stems-button", "-lyrics-focus", "-lyrics-focus-stems", "-lyrics-focus-separate", "-lyrics-focus-keys", "-paused", "-lyrics-focus-paused", "-lyrics-waiting", "-lyrics-focus-waiting", "-lyrics-focus-rewind", "-lyrics-focus-restart", "-lyrics-focus-loading", "-lyrics-focus-ending", "-arriving", "-lyrics-focus-arriving", "-stems-idle", "-lyrics-idle", "-lyrics-focus-idle", "-key-hover", "-waveform-off", "-waveform-strip", "-waveform-zoom", "-waveform-lanes", "-waveform-streamed", "-waveform-stems", "-waveform-hover", "-waveform-hover-zoom", "-waveform-hover-loop-zoom", "-lanes-hover-loop-zoom", "-waveform-hover-loop", "-waveform-hover-stems", "-lanes-one", "-lanes-four", "-lanes-zoom", "-lanes-loop", "-lanes-loop-zoom", "-lanes-stems", "-lanes-loop-hover", "-lanes-separating", "-loop", "-loop-armed", "-loop-zoom", "-loop-hover", "-stems-loop-hover", "-lyrics-loop", "-lyrics-focus-loop", "-lyrics-chords", "-lyrics-chords-off", "-lyrics-focus-chords", "-lyrics-seek", "-lyrics-stems-seek", "-lyrics-stems-chords", "-queue", "-queue-labels", "-album", "-album-labels", "-turn", "-turn-album", "-record-hints", "-record-hints-album", "-queue-drop", "-queue-drop-next", "-queue-drop-now", "-drop-live", "-notes-picker", "-notes-picker-region", "-notes-picker-whole", "-notes-outside-region", "-notes-outside-region-whole", "-notes-download", "-notes-outside", "-notes-outside-none", "-notes-outside-long", "-shift", "-lyrics-fix", "-lyrics-fix-working", "-lyrics-fix-checking", "-lyrics-fix-found", "-lyrics-fix-applied", "-lyrics-fix-ontime", "-lyrics-fix-unknown", "-lyrics-fix-failed", "-lyrics-focus-fix-found", "-lyrics-fix-hover", "-lyrics-fix-found-hover", "-lyrics-fix-applied-hover", "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged", "-lyrics-focus-fix-found-hover"] {
+                        "-stems-failed", "-stems-button", "-stems-option", "-blend", "-blend-liked", "-blend-disliked", "-blend-labels", "-blend-paused", "-skip", "-skip-paused", "-tempo", "-tempo-return", "-lock", "-lock-off", "-lock-hover", "-lock-chord", "-saving", "-recording", "-mic", "-mic-fallback", "-mic-recording", "-mic-processing", "-lyrics-focus-skip", "-labels", "-lyrics-stems", "-lyrics-stems-button", "-lyrics-focus", "-lyrics-focus-stems", "-lyrics-focus-separate", "-lyrics-focus-keys", "-paused", "-lyrics-focus-paused", "-lyrics-waiting", "-lyrics-focus-waiting", "-lyrics-focus-rewind", "-lyrics-focus-restart", "-lyrics-focus-loading", "-lyrics-focus-ending", "-arriving", "-lyrics-focus-arriving", "-stems-idle", "-lyrics-idle", "-lyrics-focus-idle", "-key-hover", "-waveform-off", "-waveform-strip", "-waveform-zoom", "-waveform-lanes", "-waveform-streamed", "-waveform-stems", "-waveform-hover", "-waveform-hover-zoom", "-waveform-hover-loop-zoom", "-lanes-hover-loop-zoom", "-waveform-hover-loop", "-waveform-hover-stems", "-lanes-one", "-lanes-four", "-lanes-zoom", "-lanes-loop", "-lanes-loop-zoom", "-lanes-stems", "-lanes-loop-hover", "-lanes-separating", "-loop", "-loop-armed", "-loop-zoom", "-loop-hover", "-stems-loop-hover", "-lyrics-loop", "-lyrics-focus-loop", "-lyrics-chords", "-lyrics-chords-off", "-lyrics-focus-chords", "-lyrics-seek", "-lyrics-stems-seek", "-lyrics-stems-chords", "-queue", "-queue-labels", "-album", "-album-labels", "-turn", "-turn-album", "-record-hints", "-record-hints-album", "-queue-drop", "-queue-drop-next", "-queue-drop-now", "-drop-live", "-notes-picker", "-notes-picker-region", "-notes-picker-whole", "-notes-outside-region", "-notes-outside-region-whole", "-notes-download", "-notes-outside", "-notes-outside-none", "-notes-outside-long", "-shift", "-lyrics-fix", "-lyrics-fix-working", "-lyrics-fix-checking", "-lyrics-fix-found", "-lyrics-fix-applied", "-lyrics-fix-ontime", "-lyrics-fix-unknown", "-lyrics-fix-failed", "-lyrics-focus-fix-found", "-lyrics-fix-hover", "-lyrics-fix-found-hover", "-lyrics-fix-applied-hover", "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged", "-lyrics-focus-fix-found-hover"] {
             // The stems once without a record too, where the key column sets the height of the wide glass.
             let noRecord = suffix.isEmpty && layout.isEmpty && ["-stems", "-stems-button"].contains(variant)
             // Karaoke's record once more with a long title, and with no cover.
@@ -13947,7 +13952,7 @@ extension EnvironmentValues {
                 .background(backdrop)
                 .environment(\.colorScheme, scheme == "dark" ? .dark : .light)
                 .environment(\.renderingPreview, true)
-                .environment(\.cornerLabelsShown, variant == "-labels" || variant == "-queue-labels" || variant == "-album-labels")
+                .environment(\.cornerLabelsShown, variant == "-labels" || variant == "-blend-labels" || variant == "-queue-labels" || variant == "-album-labels")
                 .environment(\.recordHovered, variant.contains("-skip"))
                 .environment(\.keyPillExpanded, variant == "-key-hover")
             let renderer = ImageRenderer(content: view)
