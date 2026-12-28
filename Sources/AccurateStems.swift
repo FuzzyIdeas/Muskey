@@ -586,6 +586,35 @@ final class AccurateSeparation {
         var secondsPerWindow: Double?
     }
 
+    /// How well the stems rebuild the mix they come from, each at the volume that suits it best: the energy of the mix
+    /// over what is left, in dB. The stems aren't simply added up, because the model can hear one guitar as both an
+    /// acoustic and an electric one, and the sum of right stems then has that guitar twice.
+    static func fit(of stems: [[[Float]]], to mix: [[Float]]) -> Double {
+        let n = stems.count
+        func product(_ a: [[Float]], _ b: [[Float]]) -> Double { zip(a, b).reduce(0) { $0 + Double(vDSP.dot($1.0, $1.1)) } }
+        // The normal equations of the least squares, with a little added to the diagonal for the silent stems.
+        var rows = (0 ..< n).map { i in (0 ..< n).map { product(stems[i], stems[$0]) } + [product(stems[i], mix)] }
+        let energy = product(mix, mix), little = 1e-6 * (0 ..< n).reduce(0) { $0 + rows[$1][$1] } + 1e-12
+        let products = rows
+        for i in 0 ..< n { rows[i][i] += little }
+        for i in 0 ..< n {
+            for j in i + 1 ..< n {
+                let share = rows[j][i] / rows[i][i]
+                for k in i ... n { rows[j][k] -= share * rows[i][k] }
+            }
+        }
+        var volumes = [Double](repeating: 0, count: n)
+        for i in (0 ..< n).reversed() {
+            volumes[i] = (rows[i][n] - (i + 1 ..< n).reduce(0) { $0 + rows[i][$1] * volumes[$1] }) / rows[i][i]
+        }
+        var left = energy
+        for i in 0 ..< n {
+            left -= 2 * volumes[i] * products[i][n]
+            for j in 0 ..< n { left += volumes[i] * volumes[j] * products[i][j] }
+        }
+        return 10 * log10(energy / max(left, energy * 1e-12))
+    }
+
     /// Reads the song a window at a time at 44 100 Hz, separates each window, and adds up the windows weighted by a
     /// Hann window that never goes under 0.01, divided by the weights that covered each sample. The samples before the
     /// next window's start are final, so they go to the file as soon as each window is done, with Other as what the
@@ -645,22 +674,15 @@ final class AccurateSeparation {
             }
         }
 
-        /// Some builds of the model for the GPU give wrong stems every time, without an error. Right stems add up to
-        /// the window well under it, and wrong ones don't come close, so a window that adds up to less than 5 dB under
-        /// it stops the separation. A nearly silent window adds up to anything.
+        /// Some builds of the model for the GPU give wrong stems every time, without an error, and no volumes of wrong
+        /// stems come close to the window. So a window that the stems rebuild less than 5 dB over what is left stops the
+        /// separation. A nearly silent window can be rebuilt from anything.
         func check(_ window: [[[Float]]], against input: [[Float]], at: Int) throws {
-            var power: Float = 0, error: Float = 0
-            for c in 0 ..< 2 {
-                let mix = Array(input[c][at ..< at + size])
-                var sum = [Float](repeating: 0, count: size)
-                for k in window.indices { vDSP.add(sum, window[k][c], result: &sum) }
-                power += vDSP.sumOfSquares(mix)
-                error += vDSP.sumOfSquares(vDSP.subtract(sum, mix))
-            }
-            guard power / Float(size * 2) >= 1e-6 else { return }
-            let under = 10 * log10(power / max(error, 1e-20))
-            guard under >= 5 else {
-                log.error("accurate stems: a window adds up to \(String(format: "%.1f", under), privacy: .public) dB under the song")
+            let mix = input.map { Array($0[at ..< at + size]) }
+            guard mix.reduce(0, { $0 + vDSP.sumOfSquares($1) }) / Float(size * 2) >= 1e-6 else { return }
+            let over = fit(of: window, to: mix)
+            guard over >= 5 else {
+                log.error("accurate stems: the stems rebuild a window only \(String(format: "%.1f", over), privacy: .public) dB over what is left")
                 throw SaveError(message: "The accurate separation model gives wrong stems on this Mac")
             }
         }
@@ -969,6 +991,26 @@ enum AccurateStemsTest {
         }
         let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         try file.write(from: buffer)
+    }
+}
+
+/// The check that tells right stems of the accurate model from wrong ones, for `--selftest`.
+enum AccurateFitSelfTest {
+    static func run(report: (Bool, String) -> Void) {
+        var random = SystemRandomNumberGenerator()
+        func part(_ level: Float) -> [[Float]] {
+            (0 ..< 2).map { _ in (0 ..< 8192).map { _ in level * Float.random(in: -1 ... 1, using: &random) } }
+        }
+        func sum(_ parts: [[[Float]]]) -> [[Float]] {
+            parts.dropFirst().reduce(parts[0]) { zip($0, $1).map { vDSP.add($0, $1) } }
+        }
+        let drums = part(0.1), guitar = part(0.4), silence = part(0), rest = part(0.02)
+        let mix = sum([drums, guitar, rest])
+        let twice = AccurateSeparation.fit(of: [drums, guitar, guitar.map { vDSP.multiply(0.9, $0) }, silence], to: mix)
+        report(twice > 20, String(format: "accurate stems: one guitar in two stems rebuilds the song (%.1f dB)", twice))
+        let missing = AccurateSeparation.fit(of: [drums, silence, silence], to: mix)
+        let wrong = AccurateSeparation.fit(of: (0 ..< 12).map { _ in part(0.2) }, to: mix)
+        report(missing < 5 && wrong < 5, String(format: "accurate stems: wrong stems don't rebuild the song (%.1f and %.1f dB)", missing, wrong))
     }
 }
 
