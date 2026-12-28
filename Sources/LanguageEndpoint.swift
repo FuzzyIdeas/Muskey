@@ -31,7 +31,7 @@ struct LanguageEndpoint: Sendable, Equatable {
         /// The model that a new setup asks. An OpenAI-compatible server has no model that every server knows.
         var defaultModel: String {
             switch self {
-            case .gemini: "gemini-3.5-flash"
+            case .gemini: "gemini-helium"
             case .openAI: ""
             }
         }
@@ -763,7 +763,7 @@ final class LanguageSettings {
 
     #if os(iOS)
         /// The file that sets up the endpoint without Settings, copied into the app's container from a Mac:
-        /// `{"provider": "gemini", "url": "", "model": "gemini-3.5-flash", "key": "…"}`. Read at launch and each time
+        /// `{"provider": "gemini", "url": "", "model": "gemini-helium", "key": "…"}`. Read at launch and each time
         /// the app comes to the front, then deleted.
         static var importFile: URL {
             FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "language-endpoint-import.json")

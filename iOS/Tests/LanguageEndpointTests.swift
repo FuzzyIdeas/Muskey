@@ -14,8 +14,8 @@ final class LanguageEndpointTests: XCTestCase {
     }
 
     func testAnEndpointIsReadyWithAModelAndTheKeyItNeeds() {
-        XCTAssertFalse(LanguageEndpoint(provider: .gemini, server: "", model: "gemini-3.5-flash", key: "").ready, "Gemini needs a key")
-        XCTAssertTrue(LanguageEndpoint(provider: .gemini, server: "", model: "gemini-3.5-flash", key: "k").ready)
+        XCTAssertFalse(LanguageEndpoint(provider: .gemini, server: "", model: "gemini-helium", key: "").ready, "Gemini needs a key")
+        XCTAssertTrue(LanguageEndpoint(provider: .gemini, server: "", model: "gemini-helium", key: "k").ready)
         XCTAssertTrue(LanguageEndpoint(provider: .openAI, server: "localhost:11434/v1", model: "qwen3", key: "").ready, "a local server needs no key")
         XCTAssertFalse(LanguageEndpoint(provider: .openAI, server: "", model: "qwen3", key: "k").ready, "no server")
         XCTAssertFalse(LanguageEndpoint(provider: .openAI, server: "localhost:11434/v1", model: "", key: "").ready, "no model")
@@ -31,12 +31,14 @@ final class LanguageEndpointTests: XCTestCase {
     func testGeminiListsOnlyTheModelsThatWriteText() {
         let models: [LanguageEndpoint.GeminiModels.Model] = [
             .init(name: "models/gemini-3.5-flash", supportedGenerationMethods: ["generateContent", "countTokens"]),
+            .init(name: "models/gemini-helium", supportedGenerationMethods: ["generateContent", "countTokens"]),
             .init(name: "models/gemini-2.5-flash-preview-tts", supportedGenerationMethods: ["generateContent"]),
             .init(name: "models/gemini-embedding-001", supportedGenerationMethods: ["embedContent"]),
             .init(name: "models/imagen-4.0-generate-001", supportedGenerationMethods: ["predict"]),
             .init(name: "models/gemma-4-31b-it", supportedGenerationMethods: ["generateContent"]),
         ]
-        XCTAssertEqual(LanguageEndpoint.geminiChatModels(models), ["gemini-3.5-flash", "gemma-4-31b-it"])
+        XCTAssertEqual(LanguageEndpoint.geminiChatModels(models), ["gemini-3.5-flash", "gemini-helium", "gemma-4-31b-it"])
+        XCTAssertTrue(LanguageEndpoint.geminiChatModels(models).contains(LanguageEndpoint.Provider.gemini.defaultModel))
     }
 
     func testOpenAICompatibleModelsAreSortedWithoutSpeechAndImages() {
