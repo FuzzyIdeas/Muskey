@@ -1254,13 +1254,14 @@ html[data-song-title="cover"] .record .spindle { display: none; }
 .tempo-value.sliding { background: var(--fill); }
 
 /* Instruments, as the HUD's circles with a volume ring like its halo: a tap mutes, a slide up or down sets the volume */
-.stems { display: flex; justify-content: space-between; }
+/* On a narrow screen the circles get smaller, so that their volume rings, 45 px wide in a circle of 48, stay 4.4 px apart. */
+.stems { container-type: inline-size; display: flex; justify-content: space-between; }
 /* More than seven instruments, from the Mac's accurate separation: two rows of equal columns, the second one centred. */
 .stems.rows { flex-wrap: wrap; justify-content: center; row-gap: 8px; }
 .stems.rows .stem { width: calc(100% / var(--columns, 7)); }
-.stem { display: grid; justify-items: center; gap: 3px; width: 48px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-.stem .vbox { position: relative; width: 48px; height: 48px; display: grid; place-items: center; }
-.stem .vring { position: absolute; inset: 0; overflow: visible; }
+.stem { --side: min(48px, (100cqw / var(--columns, 7) - 4.4px) * 48 / 45); display: grid; justify-items: center; gap: 3px; width: var(--side); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.stem .vbox { position: relative; width: var(--side); height: var(--side); display: grid; place-items: center; }
+.stem .vring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .stem .track { fill: none; stroke: color-mix(in srgb, var(--ink) 10%, transparent); stroke-width: 3; stroke-linecap: round; }
 .stem .arc { fill: none; stroke: var(--ring-light); stroke-width: 3; stroke-linecap: round; transition: stroke-width 0.15s; }
 .stem .tick { stroke: color-mix(in srgb, var(--ink) 35%, transparent); stroke-width: 1.5; stroke-linecap: round; }
@@ -1268,8 +1269,8 @@ html[data-song-title="cover"] .record .spindle { display: none; }
    goes down and get brighter above 100%: the script sets --mix, --face and --glow from the volume. */
 .stem .disc {
     --tone: var(--tone-light);
-    width: 35px;
-    height: 35px;
+    width: calc(var(--side) * 35 / 48);
+    height: calc(var(--side) * 35 / 48);
     border-radius: 50%; corner-shape: round;
     display: grid;
     place-items: center;
@@ -1283,7 +1284,7 @@ html[data-song-title="cover"] .record .spindle { display: none; }
     transition: transform 0.15s, --press 140ms ease-out, --mix 0.15s, --face 0.15s, --glow 0.15s;
 }
 .stem:not(.muted):active .disc { --press: 1; }
-.stem .disc .icon { width: 16px; height: 16px; }
+.stem .disc .icon { width: calc(var(--side) / 3); height: calc(var(--side) / 3); }
 .stem .name { font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stem.adjusting .name { color: var(--honey-text); font-weight: 800; }
 .stem.adjusting .disc { transform: translateY(-2px) scale(1.06); }

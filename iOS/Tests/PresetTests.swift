@@ -136,7 +136,9 @@ final class PresetTests: XCTestCase {
         PresetArt.testFolder = folder.appending(path: "art")
         defer { PresetArt.testFolder = nil }
         let model = await measuredModel(40), mac = try XCTUnwrap(model.mac as? MockMac), painting = PresetPainting.shared
-        try XCTSkipIf(LanguageEndpointStore.current() != nil, "this simulator has a key")
+        #if !APPSTORE
+            try XCTSkipIf(LanguageEndpointStore.current() != nil, "this simulator has a key")
+        #endif
         await model.syncPresetArt()
         XCTAssertFalse(model.canPaintCovers)
         mac.paints = try jpeg(0.3)

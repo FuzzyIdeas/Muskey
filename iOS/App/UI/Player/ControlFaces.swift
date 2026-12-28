@@ -313,6 +313,8 @@ struct StemCircleFace<Glow: View>: View {
     /// A finger slides on it, or the Siri Remote changes its volume.
     var adjusting = false
     var pressed = false
+    /// The width of the circle with its volume ring, for a row that has no room for the full one.
+    var side: CGFloat = 48
     @ViewBuilder let glow: (_ color: Color, _ volume: Float) -> Glow
 
     var body: some View {
@@ -347,6 +349,8 @@ struct StemCircleFace<Glow: View>: View {
             .animation(.easeOut(duration: 0.15), value: muted)
             .padding(3)
             .frame(width: 48, height: 48)
+            .scaleEffect(side / 48)
+            .frame(width: side, height: side)
             Text(name(muted: muted))
                 .font(Theme.font(11, adjusting ? .heavy : .semibold))
                 .monospacedDigit()
@@ -357,7 +361,7 @@ struct StemCircleFace<Glow: View>: View {
                 // A name on two lines keeps its room while the volume shows.
                 .frame(height: look == nil ? nil : 28, alignment: .top)
         }
-        .frame(width: look == nil ? 48 : 62)
+        .frame(width: look == nil ? side : 62)
         .animation(.snappy(duration: 0.15), value: adjusting)
     }
 

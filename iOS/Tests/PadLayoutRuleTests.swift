@@ -113,4 +113,16 @@ final class PadLayoutRuleTests: XCTestCase {
             XCTAssertEqual(PadRailTint.screenHue(of: PadRailTint.painterHue(of: hue)), hue, accuracy: 0.001)
         }
     }
+
+    /// The volume rings of seven instruments never touch in the player's drawer, which leaves 28 points on each side.
+    func testInstrumentCirclesFitTheRow() {
+        for screen in [320, 375, 390, 393, 402, 440] as [CGFloat] {
+            let row = screen - 56, side = InstrumentsSection.side(width: row, columns: 7)
+            XCTAssertGreaterThanOrEqual(row / 7 - side * 45 / 48, 4.39, "\(screen) points")
+        }
+        XCTAssertEqual(InstrumentsSection.side(width: 319, columns: 7), 43.9, accuracy: 0.1, "a 375 point iPhone")
+        XCTAssertEqual(InstrumentsSection.side(width: 384, columns: 7), 48, "a 440 point iPhone")
+        XCTAssertEqual(InstrumentsSection.side(width: 319, columns: 5), 48)
+        XCTAssertEqual(InstrumentsSection.side(width: 0, columns: 7), 48, "before the row is measured")
+    }
 }

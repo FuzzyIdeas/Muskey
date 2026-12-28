@@ -10,11 +10,23 @@ struct InstrumentsSection: View {
     let ui: PlayerUI
     /// The question before the accurate separation starts, with the time that it takes.
     @State private var asking: AccurateQuestion?
+    /// The width of the row of circles.
+    @State private var width: CGFloat = 0
+
+    /// The circles as wide as a cell of the row lets them be, with room between their volume rings, which are 45 points
+    /// wide in a circle of 48. Seven of them only fit at their full size from a 402 point iPhone up.
+    static func side(width: CGFloat, columns: Int) -> CGFloat {
+        guard width > 0 else { return 48 }
+        return min(48, max(28, (width / CGFloat(columns) - 4.4) * 48 / 45))
+    }
 
     var body: some View {
         let player = model.player
         let changed = player.volumes.values.contains { abs($0 - 1) > 0.001 }
         let stems = player.shownStems
+        // The Mac's rule for its halos: one row up to seven instruments, then two rows of at least six columns, the
+        // second one centred under the first.
+        let columns = stems.count > 7 ? max(6, (stems.count + 1) / 2) : max(1, stems.count)
         VStack(spacing: 8) {
             // Beside Play all and Lock instruments, a 402 point iPhone has room for the pill's name only with the
             // gaps a little narrower, and a 375 point one has none: there the pill shows its glyph alone.
@@ -30,13 +42,12 @@ struct InstrumentsSection: View {
             .animation(.easeOut(duration: 0.2), value: player.instrumentsWaiting)
             .frame(minHeight: 30)
             .padding(.horizontal, 2)
-            // The Mac's rule for its halos: one row up to seven instruments, then two rows of at least six columns,
-            // the second one centred under the first.
-            StemRows(columns: stems.count > 7 ? max(6, (stems.count + 1) / 2) : max(1, stems.count)) {
+            StemRows(columns: columns) {
                 ForEach(stems) { stem in
-                    StemCircle(stem: stem)
+                    StemCircle(stem: stem, side: Self.side(width: width, columns: columns))
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .animation(.snappy(duration: 0.3), value: stems)
         }
         .task(id: accurateCheck) {
@@ -537,12 +548,13 @@ private struct SeparatingBar: View {
 private struct StemCircle: View {
     @Environment(AppModel.self) private var model
     let stem: Stem
+    let side: CGFloat
 
     var body: some View {
         let player = model.player
         let volume = player.volumes[stem] ?? 1
         InstrumentSlide(volume: volume, set: { player.setVolume($0, of: stem) }, tap: tap, reset: { player.setVolume(1, of: stem) }, hold: { player.solo(stem) }) { sliding, pressed in
-            StemCircleFace(stem: stem, volume: volume, waiting: player.instrumentsWaiting, adjusting: sliding, pressed: pressed) { color, volume in
+            StemCircleFace(stem: stem, volume: volume, waiting: player.instrumentsWaiting, adjusting: sliding, pressed: pressed, side: side) { color, volume in
                 // The levels only run while the dock is open, since the closed dock keeps the circles out of sight.
                 LevelGlow(stem: stem, color: color, volume: volume, live: player.isPlaying && model.dockOpen)
             }
