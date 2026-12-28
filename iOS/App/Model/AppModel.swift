@@ -1183,6 +1183,13 @@ final class Player {
         refresh()
     }
 
+    /// Plays the song on after a pause. A song of the Mac may not have reported its pause yet.
+    func playOn() {
+        guard song != nil else { return }
+        if streaming { model?.sendToMac(.play) } else if !engine.isPlaying { engine.play() }
+        refresh()
+    }
+
     func seek(to time: TimeInterval) {
         if streaming {
             model?.sendToMac(.seek(max(0, duration > 0 ? min(time, duration) : time)))
@@ -1953,6 +1960,9 @@ final class AppModel {
     /// How the songs sound, and the presets that pick songs by it (AppModel+Presets.swift).
     let sounds: SongSounds
     let presets: PresetStore
+    /// Thirty seconds of a song in the preset editor, with the player paused meanwhile (AppModel+Presets.swift).
+    let preview = SongPreview()
+    @ObservationIgnored var playedBefore = false
     /// The preset in front in the vinyl cabinet, which a scratch on the songs face plays.
     @ObservationIgnored var frontPreset: String?
     /// How far the Mac got with measuring its library, while Settings shows it.
@@ -2056,6 +2066,7 @@ final class AppModel {
         self.studio = studio
         studio?.macs = mac
         self.notes = notes
+        preparePreviews()
         artwork.sources = PhoneCoverSources(mac: mac, library: library)
         library.syncedRoots = { [weak self] in
             guard let mac = self?.mac, let picked = mac.syncMac else { return [:] }

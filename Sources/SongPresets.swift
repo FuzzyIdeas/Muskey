@@ -335,6 +335,29 @@ enum PresetMixer {
         return order.prefix(min(max(good, least), max(least, most))).map { library.ids[$0] }
     }
 
+    /// The songs that match a preset the best, for its editor, and whether Refresh has others to show.
+    struct Closest: Equatable {
+        var songs: [String] = []
+        var more = false
+    }
+
+    /// The songs that match the best, without the ones that the preset was made from and without `passed`, which Refresh took
+    /// off the list, by their marks. Once every song was passed, the list starts over. A song that the library has in several
+    /// albums comes once.
+    static func closest(to preset: SongPreset, in library: SoundLibrary, passed: inout Set<String>, most: Int = 12, sound: (String) -> String?) -> Closest {
+        var seen = Set(preset.examples.map { String($0.mark) })
+        let all = matches(preset, in: library).compactMap { id -> (id: String, mark: String)? in
+            guard let mark = sound(id).map({ String(SongSound.mark($0)) }), seen.insert(mark).inserted else { return nil }
+            return (id, mark)
+        }
+        var left = all.filter { !passed.contains($0.mark) }
+        if left.isEmpty, !passed.isEmpty {
+            passed = []
+            left = all
+        }
+        return Closest(songs: left.prefix(most).map(\.id), more: all.count > min(left.count, most))
+    }
+
     /// The fewest songs without an instrument that a preset with that instrument off is happy with.
     private static let fewestWithout = 10
 

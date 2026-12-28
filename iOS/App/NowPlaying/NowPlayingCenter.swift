@@ -65,7 +65,7 @@ final class NowPlayingCenter {
     /// and an active session with no song keeps an empty card there. The player activates the session again when it
     /// plays, and the studio when it records or plays.
     func releaseIfIdle() {
-        guard let model, model.player.song == nil, !model.player.isPlaying,
+        guard let model, model.player.song == nil, !model.player.isPlaying, !model.preview.isActive,
               !model.recordingScreen || model.studio?.engineRunning == false,
               model.recorder?.isRecording != true else { return }
         infoCenter.nowPlayingInfo = nil
@@ -181,6 +181,11 @@ final class NowPlayingCenter {
         command.isEnabled = true
         let target = command.addTarget { [weak self] _ in
             MainActor.assumeIsolated {
+                // The play button of the headphones ends a preview, which is all that is heard.
+                if let preview = self?.model?.preview, preview.startedAt != nil {
+                    preview.stop(resumes: false)
+                    return .success
+                }
                 guard let player = self?.model?.player, player.song != nil else { return .noActionableNowPlayingItem }
                 return action(player)
             }

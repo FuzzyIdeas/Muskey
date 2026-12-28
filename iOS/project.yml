@@ -138,6 +138,8 @@ targets:
         group: Mac
       - path: ../Sources/PresetArt.swift
         group: Mac
+      - path: ../Sources/SongPreview.swift
+        group: Mac
       - path: ../Sources/PresetPainter.swift
         group: Mac
       - path: ../Sources/RecordSleeve.swift

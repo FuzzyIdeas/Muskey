@@ -42,16 +42,6 @@ struct PresetDraft: Equatable {
         if isNew, name.isEmpty { preset.name = "Like \(quotedName(example.title))" }
         return true
     }
-
-    /// The songs of the library that match the preset the best, without the ones that it was made from. A song that the
-    /// library has in several albums comes once.
-    func closest(in library: SoundLibrary, most: Int = 12, sound: (String) -> String?) -> [String] {
-        var seen = Set(preset.examples.map { String($0.mark) }), closest: [String] = []
-        for id in PresetMixer.matches(preset, in: library) where closest.count < most {
-            if let sound = sound(id), seen.insert(String(SongSound.mark(sound))).inserted { closest.append(id) }
-        }
-        return closest
-    }
 }
 
 /// The preset that the sheet edits, the songs to add to it, and the songs that wait to be measured.
@@ -86,6 +76,10 @@ struct PresetDraft: Equatable {
     @Published private(set) var instruments: [SongTrait: Double] = [:]
     let scroll = ScrollFeel()
     @Published private(set) var closest: [Song] = []
+    /// Refresh has other songs to show.
+    @Published private(set) var moreClosest = false
+    /// The songs that Refresh took off the list, by the marks of their measures.
+    private var passed: Set<String> = []
     /// Songs picked before they were measured, which join the preset once they are.
     @Published private(set) var waiting: [Song] = []
     /// The song of `waiting` that is measured now.
@@ -183,6 +177,7 @@ struct PresetDraft: Equatable {
 
     private func search() {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        defer { keepPreview() }
         guard let library, !text.isEmpty else { return found = [] }
         found = library.index.search(text, limits: JumpSearch.Limits(artists: 0, albums: 0, songs: 60, total: 60), sounds: library.sounds(presets)).compactMap { song(library.targets[$0.index]) }
     }
@@ -192,10 +187,38 @@ struct PresetDraft: Equatable {
         instruments = PresetMixer.instruments(of: draft.preset, in: presets.library)
         guard let library = presets.library, presets.ready, draft.preset.hasWishes else {
             common = []
+            moreClosest = false
             return closest = []
         }
         common = PresetMixer.telling(draft.preset, in: library).map { Common(trait: $0.trait, range: $0.range) }
-        closest = draft.closest(in: library) { presets.songs[$0]?.sound }.map { song($0) }
+        let found = PresetMixer.closest(to: draft.preset, in: library, passed: &passed) { presets.songs[$0]?.sound }
+        closest = found.songs.map { song($0) }
+        moreClosest = found.more
+        keepPreview()
+    }
+
+    /// The next songs that sound close, in place of the ones on the list.
+    func refreshClosest() {
+        passed.formUnion(closest.compactMap { presets.songs[$0.id].map { String(SongSound.mark($0.sound)) } })
+        refresh()
+    }
+
+    // MARK: Previews
+
+    /// Thirty seconds of a song, with the player paused meanwhile.
+    let preview = SongPreview()
+
+    func togglePreview(_ song: Song) {
+        let url = URL(fileURLWithPath: song.id), known = presets.songs[song.id].flatMap { SongSound(text: $0.sound)?.loudness }
+        let level = LoudnessCache.shared.level(for: song.id) ?? known.map { Float(pow(10, ReplayGain.playbackGain(loudness: $0, peak: nil) / 20)) } ?? 1
+        preview.toggle(song.id, level: level) { url }
+    }
+
+    /// A preview of a song that left the lists ends, since nothing would stop it.
+    private func keepPreview() {
+        guard let id = preview.id, !closest.contains(where: { $0.id == id }), !found.contains(where: { $0.id == id }), !waiting.contains(where: { $0.id == id }),
+              !draft.preset.examples.contains(where: { song(of: $0)?.id == id }) else { return }
+        preview.stop()
     }
 
     // MARK: Songs
@@ -393,6 +416,7 @@ struct PresetDraft: Equatable {
     func closed() {
         if !saved { PresetPainting.shared.cancel(draft.preset.id) }
         PresetPainting.shared.forget(draft.preset.id)
+        preview.stop()
         measures?.cancel()
         following?.cancel()
         watches = []
@@ -577,12 +601,12 @@ struct PresetSheetView: View {
             title("Songs").padding(.horizontal, 8).padding(.bottom, 4)
             ForEach(preset.examples, id: \.sound) { example in
                 let song = model.song(of: example)
-                PresetSongRow(title: example.title, artist: example.artist, album: song?.album, covers: model.covers, palette: palette) {
+                PresetSongRow(title: example.title, artist: example.artist, album: song?.album, song: song, model: model, covers: model.covers, palette: palette) {
                     RowButton(symbol: "minus.circle", label: "Remove \(quotedName(example.title))", palette: palette) { model.remove(example) }
                 }
             }
             ForEach(model.waiting) { song in
-                PresetSongRow(title: song.title, artist: song.artist, album: song.album, dimmed: true, covers: model.covers, palette: palette) {
+                PresetSongRow(title: song.title, artist: song.artist, album: song.album, dimmed: true, song: song, model: model, covers: model.covers, palette: palette) {
                     if model.measuring == song.id || model.downloading {
                         ProgressView().controlSize(.mini)
                     } else {
@@ -649,7 +673,18 @@ struct PresetSheetView: View {
                     let first = model.found.first { !model.isPicked($0) }?.id
                     ForEach(model.found) { row($0, first: $0.id == first) }
                 } else if !model.closest.isEmpty {
-                    title("Closest songs").padding(.horizontal, 8).padding(.bottom, 4)
+                    HStack(spacing: 8) {
+                        title("Closest songs")
+                        Spacer(minLength: 0)
+                        if model.moreClosest {
+                            Button("Refresh") { withAnimation(.easeOut(duration: 0.2)) { model.refreshClosest() } }
+                                .buttonStyle(PillButtonStyle(palette: palette))
+                                .focusable(false)
+                        }
+                    }
+                    .frame(height: 18)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
                     ForEach(model.closest) { row($0) }
                 } else if !model.recent.isEmpty {
                     title("Recent").padding(.horizontal, 8).padding(.bottom, 4)
@@ -662,7 +697,7 @@ struct PresetSheetView: View {
     /// A song to add. `first` is the one that Return adds.
     private func row(_ song: PresetSheetModel.Song, first: Bool = false) -> some View {
         let picked = model.isPicked(song), measured = model.isMeasured(song)
-        return PresetSongRow(title: song.title, artist: song.artist, album: song.album, dimmed: !measured && !picked, covers: model.covers, palette: palette) {
+        return PresetSongRow(title: song.title, artist: song.artist, album: song.album, dimmed: !measured && !picked, song: song, model: model, covers: model.covers, palette: palette) {
             if first { Keycap(text: "↩", palette: palette, small: true) }
             if picked {
                 Image(systemName: "checkmark")
@@ -791,6 +826,9 @@ private struct PresetSongRow<Trailing: View>: View {
     let artist: String
     let album: MacAlbum?
     var dimmed = false
+    /// The song that a click on the cover previews. Nil for one that isn't in the library.
+    let song: PresetSheetModel.Song?
+    let model: PresetSheetModel
     @ObservedObject var covers: CabinetCovers
     let palette: Palette
     @ViewBuilder let trailing: Trailing
@@ -804,14 +842,13 @@ private struct PresetSongRow<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 9) {
             HStack(spacing: 9) {
-                picture
-                    .frame(width: Self.cover, height: Self.cover)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                cover
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: title)
                         .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(palette.ink)
-                    Text(verbatim: artist)
+                    let failure = song.flatMap { song in model.preview.failure.flatMap { $0.id == song.id ? $0.text : nil } }
+                    Text(verbatim: failure ?? artist)
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                         .foregroundStyle(palette.muted)
                 }
@@ -829,6 +866,30 @@ private struct PresetSongRow<Trailing: View>: View {
         .onTapGesture { action?() }
         .onHover { hovering = $0 }
         .onAppear { if let album { covers.requestTile(album) } }
+    }
+
+    /// The cover, with a play glyph while the pointer is over the row. A click on it previews the song.
+    @ViewBuilder private var cover: some View {
+        let plain = picture
+            .frame(width: Self.cover, height: Self.cover)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        if let song {
+            let on = model.preview.id == song.id, label = "\(on ? "Stop preview of" : "Preview") \(quotedName(title))"
+            Button { model.togglePreview(song) } label: {
+                plain
+                    .overlay {
+                        SongPreviewMark(preview: model.preview, id: song.id, side: Self.cover, idle: hovering)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help(label)
+            .accessibilityLabel(label)
+        } else {
+            plain
+        }
     }
 
     @ViewBuilder private var picture: some View {

@@ -32,6 +32,8 @@ enum MockServices {
                              sounds: SongSounds(folder: soundsFolder), presets: PresetStore(defaults: defaults))
         // Analyze finds only keys, unless a launch measures the songs.
         model.settings.soundModelDeclined = true
+        // The mock songs have no files.
+        model.preview.mute = true
         (model.player.engine as? MockEngine)?.shownSong = { [weak model] in model?.player.song?.id }
         // Every mock launch starts without the keys that Analyze found in another one.
         SongAnalysisStore.shared.reset()

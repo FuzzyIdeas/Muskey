@@ -297,6 +297,54 @@ final class PresetTests: XCTestCase {
         XCTAssertTrue(model.wantsSound(waiting))
     }
 
+    func testAPreviewPausesTheSongAndGivesItBack() async throws {
+        let model = await measuredModel()
+        model.preparePreviews()
+        let songs = model.library.localSongs
+        await model.player.play(songs[0], context: .artist(name: songs[0].artist))
+        XCTAssertTrue(model.player.isPlaying)
+        func heard() async { for _ in 0 ..< 100 where model.preview.startedAt == nil { try? await Task.sleep(for: .milliseconds(20)) } }
+
+        model.togglePreview(songs[1])
+        await heard()
+        XCTAssertEqual(model.preview.id, songs[1].id)
+        XCTAssertFalse(model.player.isPlaying)
+        // Another song takes its place, and the player stays paused.
+        model.togglePreview(songs[2])
+        await heard()
+        XCTAssertEqual(model.preview.id, songs[2].id)
+        XCTAssertFalse(model.player.isPlaying)
+        model.togglePreview(songs[2])
+        XCTAssertFalse(model.preview.isActive)
+        XCTAssertTrue(model.player.isPlaying)
+        XCTAssertEqual(model.player.song?.id, songs[0].id)
+
+        // A paused song stays paused after a preview, and a player that starts meanwhile ends it.
+        model.player.pause()
+        model.togglePreview(songs[1])
+        await heard()
+        model.preview.stop()
+        XCTAssertFalse(model.player.isPlaying)
+        model.endPreviewOncePlaying()
+        model.togglePreview(songs[1])
+        await heard()
+        model.player.playOn()
+        model.endPreviewOncePlaying()
+        XCTAssertFalse(model.preview.isActive)
+        XCTAssertTrue(model.player.isPlaying)
+    }
+
+    func testASongOfAMacThatIsAwayHasNoPreview() async {
+        let model = await measuredModel()
+        var away = song(200)
+        away.id = "mac:gone:a.m4a"
+        away.source = .mac(macID: "gone", songID: "a.m4a")
+        model.togglePreview(away)
+        for _ in 0 ..< 100 where model.preview.failure == nil { try? await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.preview.failure?.text, "Not reachable")
+        XCTAssertFalse(model.preview.isActive)
+    }
+
     func testMeasuresFollowAnEditOfTheTags() async {
         let model = await measuredModel()
         let old = model.library.localSongs[0]

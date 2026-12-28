@@ -13,6 +13,7 @@ enum NowPlayingHub {
         RecordingActivity.shared.attach(model)
         model.observers.append { model in
             NowPlayingCenter.shared.update(model)
+            model.endPreviewOncePlaying()
             CarPlayHub.shared.playerChanged(model)
             #if !APPSTORE
                 DashboardActivity.shared.playerChanged()

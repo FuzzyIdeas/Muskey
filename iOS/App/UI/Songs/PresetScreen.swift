@@ -23,8 +23,11 @@ struct PresetScreen: View {
         }
 
         var common: [Row] = []
-        var closest: [String] = []
+        var closest = PresetMixer.Closest()
     }
+
+    /// The songs that Refresh took off Closest songs, by the marks of their measures.
+    @State private var passed: Set<String> = []
 
     /// How much of each instrument the preset wants, as its circles show it.
     @State private var instruments: [SongTrait: Double] = [:]
@@ -49,7 +52,7 @@ struct PresetScreen: View {
                 if model.sounds.ready {
                     circles
                     if !found.common.isEmpty { common }
-                    if !found.closest.isEmpty { closest }
+                    if !found.closest.songs.isEmpty { closest }
                 } else {
                     analyze
                 }
@@ -71,6 +74,7 @@ struct PresetScreen: View {
         }
         .tint(Theme.honeyText)
         .onDisappear {
+            model.preview.stop()
             if !saved { PresetPainting.shared.cancel(preset.id) }
             PresetPainting.shared.forget(preset.id)
         }
@@ -267,7 +271,7 @@ struct PresetScreen: View {
 
     private var closest: some View {
         Section {
-            ForEach(found.closest.compactMap { model.library.song(id: $0) }) { song in
+            ForEach(found.closest.songs.compactMap { model.library.song(id: $0) }) { song in
                 PresetSongRow(song: song, title: song.title, artist: song.artist) {
                     Button { add(song) } label: {
                         Image(systemName: "plus.circle")
@@ -281,7 +285,18 @@ struct PresetScreen: View {
                 }
             }
         } header: {
-            SongsHeader("Closest songs")
+            SongsHeader("Closest songs") {
+                if found.closest.more {
+                    Button("Refresh") {
+                        Haptics.tap()
+                        passed.formUnion(found.closest.songs.compactMap(mark))
+                        refresh()
+                    }
+                    .font(Theme.font(13, .semibold))
+                    .foregroundStyle(Theme.honeyText)
+                    .accessibilityIdentifier("preset-closest-refresh")
+                }
+            }
         }
     }
 
@@ -361,38 +376,83 @@ struct PresetScreen: View {
         guard let library = model.sounds.library, model.sounds.ready, preset.hasWishes else { return found = Found() }
         var new = Found()
         new.common = PresetMixer.telling(preset, in: library).map { Found.Row(trait: $0.trait, range: $0.range) }
-        let own = Set(preset.examples.map(\.mark))
-        new.closest = PresetMixer.matches(preset, in: library).lazy.filter { id in
-            guard let song = model.library.song(id: id) else { return false }
-            return model.sounds.sound(of: song).map { !own.contains(SongSound.mark($0)) } ?? false
-        }.prefix(12).map { $0 }
+        new.closest = PresetMixer.closest(to: preset, in: library, passed: &passed) { id in model.library.song(id: id).flatMap(model.sounds.sound) }
         withAnimation(.easeOut(duration: 0.25)) { found = new }
+        // A preview of a song that left the lists ends, since nothing would stop it.
+        if let heard = model.preview.id, !new.closest.songs.contains(heard), !waiting.contains(where: { $0.id == heard }),
+           !preset.examples.contains(where: { song(of: $0)?.id == heard }) { model.preview.stop() }
+    }
+
+    private func mark(_ id: String) -> String? {
+        model.library.song(id: id).flatMap(model.sounds.sound).map { String(SongSound.mark($0)) }
     }
 }
 
-/// A song of the preset screen, with a control on the right.
+/// A song of the preset screen, with a control on the right. A tap on the song previews it, or only a tap on its cover where
+/// the rest of the row picks the song.
 private struct PresetSongRow<Trailing: View>: View {
     let song: Song?
     let title: String
     let artist: String
+    var picked = false
+    var pick: (() -> Void)?
     @ViewBuilder let trailing: Trailing
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        HStack(spacing: 12) {
-            SongsCover(song: song, size: 40, radius: 9)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: title)
-                    .font(Theme.font(16, .medium))
-                    .foregroundStyle(Theme.ink)
-                Text(verbatim: artist)
-                    .font(Theme.font(14, .medium))
-                    .foregroundStyle(Theme.muted.opacity(0.8))
+        HStack(spacing: 0) {
+            if let song, pick == nil {
+                previews(song) { HStack(spacing: 12) { cover; words } }
+                trailing
+            } else {
+                if let song { previews(song) { cover } } else { cover }
+                Button { pick?() } label: {
+                    HStack(spacing: 0) { words.padding(.leading, 12); trailing }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(SongsPressStyle())
+                .allowsHitTesting(pick != nil)
+                .accessibilityAddTraits(picked ? .isSelected : [])
+                .accessibilityIdentifier(pick == nil ? "" : "preset-pick.\(title)")
             }
-            .lineLimit(1)
-            Spacer(minLength: 8)
-            trailing
         }
         .listRowBackground(Theme.card)
+    }
+
+    private func previews(_ song: Song, @ViewBuilder _ label: () -> some View) -> some View {
+        Button {
+            Haptics.tap()
+            model.togglePreview(song)
+        } label: { label().contentShape(Rectangle()) }
+            .buttonStyle(SongsPressStyle())
+            .accessibilityLabel(pick == nil ? "\(title), \(artist)" : "Preview \(title)")
+            .accessibilityValue(model.preview.id == song.id ? "Preview playing" : "")
+            .accessibilityHint(pick == nil ? "Preview" : "")
+            .accessibilityIdentifier("preset-preview.\(title)")
+    }
+
+    private var cover: some View {
+        SongsCover(song: song, size: 40, radius: 9)
+            .overlay {
+                if let song {
+                    SongPreviewMark(preview: model.preview, id: song.id, side: 40).clipShape(.rect(cornerRadius: 9, style: .continuous))
+                }
+            }
+    }
+
+    private var words: some View {
+        let failure = song.flatMap { song in model.preview.failure.flatMap { $0.id == song.id ? $0.text : nil } }
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: title)
+                .font(Theme.font(16, .medium))
+                .foregroundStyle(Theme.ink)
+            Text(verbatim: failure ?? artist)
+                .font(Theme.font(14, .medium))
+                .foregroundStyle(failure == nil ? Theme.muted.opacity(0.8) : Theme.failedText)
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, 8)
     }
 }
 
@@ -445,24 +505,17 @@ private struct PresetSongPicker: View {
             ForEach(songs) { song in
                 let sound = model.sounds.sound(of: song)
                 let on = added.contains(song.id) || sound.map { sound in picked.contains { $0.mark == SongSound.mark(sound) } } == true
-                Button {
+                PresetSongRow(song: song, title: song.title, artist: song.artist, picked: on) {
                     guard !on else { return }
                     added.insert(song.id)
                     add(song)
-                } label: {
-                    PresetSongRow(song: song, title: song.title, artist: song.artist) {
-                        if on {
-                            Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.honeyText)
-                        } else if sound == nil {
-                            Text("Not analyzed").font(Theme.font(13, .medium)).foregroundStyle(Theme.muted.opacity(0.7))
-                        }
+                } trailing: {
+                    if on {
+                        Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.honeyText)
+                    } else if sound == nil {
+                        Text("Not analyzed").font(Theme.font(13, .medium)).foregroundStyle(Theme.muted.opacity(0.7))
                     }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(SongsPressStyle())
-                .listRowBackground(Theme.card)
-                .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("preset-pick.\(song.title)")
             }
         }
         .scrollContentBackground(.hidden)
@@ -471,6 +524,7 @@ private struct PresetSongPicker: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs")
         .autocorrectionDisabled()
+        .onDisappear { model.preview.stop() }
     }
 }
 

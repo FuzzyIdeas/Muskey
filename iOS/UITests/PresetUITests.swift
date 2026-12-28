@@ -74,6 +74,28 @@ final class PresetUITests: SongsFaceTestCase {
         for _ in 0 ..< 5 where !closest.waitForExistence(timeout: 1) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(closest.exists)
         shoot("preset-closest")
+        // A tap on a song previews it, another one takes its place, and Refresh ends the preview of a song that leaves the list.
+        let previews = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'preset-preview.'"))
+        func waits(_ row: XCUIElement, _ value: String) -> Bool {
+            for _ in 0 ..< 15 where row.value as? String ?? "" != value { usleep(200_000) }
+            return row.value as? String ?? "" == value
+        }
+        func shown() -> [String] { previews.allElementsBoundByIndex.map(\.identifier) }
+        let refresh = app.buttons["preset-closest-refresh"]
+        for _ in 0 ..< 3 where !refresh.isHittable { app.swipeUp(velocity: .slow) }
+        let before = shown(), row = app.buttons[before[before.count - 2]]
+        row.tap()
+        XCTAssertTrue(waits(row, "Preview playing"))
+        sleep(2)
+        shoot("preset-preview")
+        row.tap()
+        XCTAssertTrue(waits(row, ""))
+        row.tap()
+        refresh.tap()
+        sleep(1)
+        shoot("preset-refreshed")
+        XCTAssertNotEqual(shown(), before)
+        XCTAssertFalse(previews.allElementsBoundByIndex.contains { $0.value as? String == "Preview playing" })
         XCTAssertTrue(save.isEnabled)
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 5))

@@ -225,9 +225,10 @@ case "watch":
     parent.resume()
     RunLoop.main.run()
 
-case "playpause", "pause", "next", "previous":
+case "playpause", "play", "pause", "next", "previous":
     let sent = switch CommandLine.arguments[1] {
     case "pause": MediaRemote.pause()
+    case "play": MediaRemote.play()
     case "next": MediaRemote.skip(1)
     case "previous": MediaRemote.skip(-1)
     default: MediaRemote.togglePlayPause()

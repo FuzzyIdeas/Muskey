@@ -252,9 +252,27 @@ enum PresetsSelfTest {
         let sounds = Dictionary(uniqueKeysWithValues: songs.map { ($0.id, $0.sound.text) })
         guard let doubled = SoundLibrary(songs + [SoundLibrary.Song(id: "copy", sound: songs[11].sound, bpm: songs[11].bpm)]) else { return }
         let quiet = PresetDraft(SongPreset(name: "Quiet", examples: [0, 1, 10].map(example)))
-        let closest = quiet.closest(in: doubled, most: 40) { $0 == "copy" ? sounds["song-11"] : sounds[$0] }
+        func close(_ passed: inout Set<String>, most: Int) -> PresetMixer.Closest {
+            PresetMixer.closest(to: quiet.preset, in: doubled, passed: &passed, most: most) { $0 == "copy" ? sounds["song-11"] : sounds[$0] }
+        }
+        var passed: Set<String> = []
+        let closest = close(&passed, most: 40).songs
         report(closest.count == 40 && Set(closest).isDisjoint(with: ["song-0", "song-1", "song-10"]) && !Set(["copy", "song-11"]).isSubset(of: closest),
                "presets          the closest songs leave out the preset's own and list a copy once")
+        // Refresh goes through all of the songs that match, and then starts over.
+        let all = close(&passed, most: .max), first = close(&passed, most: 12)
+        var shown: [String] = [], rounds = 0
+        repeat {
+            let next = close(&passed, most: 12)
+            shown += next.songs
+            passed.formUnion(next.songs.compactMap { sounds[$0 == "copy" ? "song-11" : $0].map { String(SongSound.mark($0)) } })
+            rounds += 1
+        } while shown.count < all.songs.count && rounds < 50
+        report(first.more && !all.more && shown == all.songs && close(&passed, most: 12) == first && passed.isEmpty,
+               "presets          Refresh shows every song that matches once, then starts over (\(all.songs.count) songs)")
+        let long = SongPreview.part(of: 240), short = SongPreview.part(of: 21), middling = SongPreview.part(of: 46)
+        report(long.start == 80 && long.seconds == 30 && short.start == 0 && short.seconds == 21 && middling.start + middling.seconds <= 46,
+               "presets          a preview starts at a third of a song and stays inside it")
     }
 
     /// Presets in the library of the Mac: the songs of hidden albums stay out of them, the keys pick and play one, and a song's

@@ -2387,6 +2387,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showSongsPill(.songsFailed(reason))
             }
             albums.onEditPreset = { [weak self] preset in
+                preset.preview.hold = { [weak self] in
+                    await withCheckedContinuation { done in
+                        if let self { self.nowPlaying.pauseOthers { done.resume(returning: $0) } } else { done.resume(returning: false) }
+                    }
+                }
+                preset.preview.release = { [weak self] in self?.nowPlaying.playOn() }
                 PresetSheet.shared.show(preset, over: self?.libraryWindow?.isVisible == true ? self?.libraryWindow : nil)
             }
             albums.onPresetNote = { [weak self] note in self?.showSongsPill(.songsMoved(note, show: false)) }
@@ -4505,7 +4511,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         filePlayer.onPlaying = { [weak self] in self?.filePlays() }
         filePlayer.pauseOthers = { [weak self] done in
             guard let self else { return done() }
-            nowPlaying.pauseOthers(except: FilePlayer.bundleID, then: done)
+            nowPlaying.pauseOthers(except: FilePlayer.bundleID) { _ in done() }
         }
         activityPill.onRetry = { [weak self] in
             guard let self else { return }

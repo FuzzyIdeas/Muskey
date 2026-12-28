@@ -218,23 +218,29 @@ final class NowPlaying {
         try? stdinPipe.fileHandleForWriting.write(contentsOf: Data(String(format: "seekclient %d %.3f\n", pid, seconds).utf8))
     }
 
-    /// Pauses the song that another app plays, before Muskey Player starts one, then calls `done` on the main thread.
+    /// Pauses the song that another app plays, before Muskey Player starts one, then calls `done` on the main thread, with
+    /// true when something was paused. Without `bundleID`, Muskey Player is paused too.
     /// The helper is asked what plays when it isn't watching. `done` waits 0.3 seconds after the pause, so the pause
     /// reaches the other app before Muskey Player becomes the app that Now Playing names. Every step has a bound.
-    func pauseOthers(except bundleID: String, then done: @escaping () -> Void) {
+    func pauseOthers(except bundleID: String? = nil, then done: @escaping (_ paused: Bool) -> Void) {
         let other = { (track: Track?) in track.map { $0.playing && $0.bundleID != bundleID } ?? false }
         if let stdinPipe, track != nil {
-            guard other(track) else { return done() }
+            guard other(track) else { return done(false) }
             log.info("pausing \(self.track?.bundleID ?? "the other player", privacy: .public) before playing")
             try? stdinPipe.fileHandleForWriting.write(contentsOf: Data("pause\n".utf8))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: done)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { done(true) }
             return
         }
         Self.run(["get"]) { track in
-            guard other(track) else { return done() }
+            guard other(track) else { return done(false) }
             log.info("pausing \(track?.bundleID ?? "the other player", privacy: .public) before playing")
-            Self.run(["pause"]) { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: done) }
+            Self.run(["pause"]) { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { done(true) } }
         }
+    }
+
+    /// Plays the song on that `pauseOthers` paused.
+    func playOn() {
+        if stdinPipe != nil { play(true) } else { Self.run(["play"]) { _ in } }
     }
 
     /// Runs the helper once with `arguments`, and calls `done` on the main thread with the track that it printed, or

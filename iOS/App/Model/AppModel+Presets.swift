@@ -176,6 +176,39 @@ extension AppModel {
     }
 }
 
+// MARK: Previews
+
+extension AppModel {
+    func preparePreviews() {
+        preview.hold = { [weak self] in
+            guard let player = self?.player, player.isPlaying else { return false }
+            player.pause()
+            return true
+        }
+        preview.release = { [weak self] in self?.player.playOn() }
+        preview.silent = { NowPlayingCenter.shared.releaseIfIdle() }
+        preview.describe = { Player.unreachable($0) ? "Not reachable" : "Could not be played" }
+    }
+
+    /// Plays thirty seconds of a song, or stops them. A song of a Mac plays from its copy, which arrives first.
+    func togglePreview(_ song: Song) {
+        let level = settings.loudnessNormalization ? ReplayGain.level(of: song, playedIn: nil) ?? 1 : 1
+        preview.toggle(song.id, level: level) { [weak self] in
+            guard let self else { throw CancellationError() }
+            if let file = fileOnPhone(of: song) { return file }
+            guard let mac, macAnswers(song.macID) else { throw MacLink.Failure.unreachable(mac?.mac(id: song.macID)?.name ?? "") }
+            return try await mac.copy(song) { _ in }
+        }
+    }
+
+    /// The player started, from the headphones or the car, so the preview ends.
+    func endPreviewOncePlaying() {
+        let playing = player.isPlaying
+        if playing, !playedBefore, preview.startedAt != nil { preview.stop(resumes: false) }
+        playedBefore = playing
+    }
+}
+
 // MARK: Analyze library
 
 extension AppModel {
