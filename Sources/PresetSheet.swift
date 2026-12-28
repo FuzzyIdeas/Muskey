@@ -38,7 +38,7 @@ struct PresetDraft: Equatable {
     @discardableResult
     mutating func add(_ example: SongPreset.Example) -> Bool {
         guard !has(example.sound) else { return false }
-        preset.examples.append(example)
+        preset.add(example)
         if isNew, name.isEmpty { preset.name = "Like \(quotedName(example.title))" }
         return true
     }
@@ -217,7 +217,7 @@ struct PresetDraft: Equatable {
     /// A preview of a song that left the lists ends, since nothing would stop it.
     private func keepPreview() {
         guard let id = preview.id, !closest.contains(where: { $0.id == id }), !found.contains(where: { $0.id == id }), !waiting.contains(where: { $0.id == id }),
-              !draft.preset.examples.contains(where: { song(of: $0)?.id == id }) else { return }
+              !(draft.preset.examples + draft.preset.songs(.excluded) + liked).contains(where: { song(of: $0)?.id == id }) else { return }
         preview.stop()
     }
 
@@ -249,6 +249,26 @@ struct PresetDraft: Equatable {
     }
 
     func remove(_ song: Song) { waiting.removeAll { $0.id == song.id } }
+
+    // MARK: Excluded and liked songs
+
+    /// The liked songs that aren't examples, which are listed as such already.
+    var liked: [SongPreset.Example] { draft.preset.songs(.liked).filter { !draft.has($0.sound) } }
+
+    func isExcluded(_ song: Song) -> Bool { presets.songs[song.id].map { draft.preset.verdict(on: $0.sound) == .excluded } == true }
+
+    /// The minus of a song to add: it never plays in the preset, and songs that sound like it play less.
+    func exclude(_ song: Song) {
+        guard let example = presets.example(song.id) else { return }
+        draft.preset.judge(example, .excluded)
+        refresh()
+    }
+
+    /// Lets an excluded song in again, or takes a like back.
+    func forget(_ example: SongPreset.Example) {
+        draft.preset.judge(example, nil)
+        refresh()
+    }
 
     /// A click on a song that waits.
     func retry(_ song: Song) {
@@ -624,11 +644,29 @@ struct PresetSheetView: View {
                     .padding(.horizontal, 8)
                     .padding(.top, 6)
             }
+            judged("Excluded", preset.songs(.excluded), symbol: "arrow.uturn.backward", verb: "Allow")
+            judged("Liked", model.liked, symbol: "minus.circle", verb: "Remove")
         }
     }
 
-    private var notAnalyzed: some View {
-        Text("Not analyzed")
+    /// The songs that were excluded or liked, the newest first, with a button that takes that back.
+    @ViewBuilder private func judged(_ name: String, _ songs: [SongPreset.Example], symbol: String, verb: String) -> some View {
+        if !songs.isEmpty {
+            title(name).padding(.horizontal, 8).padding(.top, 14).padding(.bottom, 4)
+            ForEach(songs, id: \.sound) { example in
+                let song = model.song(of: example)
+                PresetSongRow(title: example.title, artist: example.artist, album: song?.album, song: song, model: model, covers: model.covers, palette: palette) {
+                    RowButton(symbol: symbol, label: "\(verb) \(quotedName(example.title))", palette: palette) { withAnimation(.easeOut(duration: 0.2)) { model.forget(example) } }
+                }
+            }
+        }
+    }
+
+    private var notAnalyzed: some View { state("Not analyzed") }
+
+    /// Why a song isn't in the preset, before its buttons.
+    private func state(_ text: String) -> some View {
+        Text(text)
             .font(.system(size: 11, weight: .medium, design: .rounded))
             .foregroundStyle(palette.muted.opacity(0.8))
             .fixedSize()
@@ -696,8 +734,8 @@ struct PresetSheetView: View {
 
     /// A song to add. `first` is the one that Return adds.
     private func row(_ song: PresetSheetModel.Song, first: Bool = false) -> some View {
-        let picked = model.isPicked(song), measured = model.isMeasured(song)
-        return PresetSongRow(title: song.title, artist: song.artist, album: song.album, dimmed: !measured && !picked, song: song, model: model, covers: model.covers, palette: palette) {
+        let picked = model.isPicked(song), measured = model.isMeasured(song), excluded = model.isExcluded(song)
+        return PresetSongRow(title: song.title, artist: song.artist, album: song.album, dimmed: !measured && !picked || excluded, song: song, model: model, covers: model.covers, palette: palette) {
             if first { Keycap(text: "↩", palette: palette, small: true) }
             if picked {
                 Image(systemName: "checkmark")
@@ -705,8 +743,13 @@ struct PresetSheetView: View {
                     .foregroundStyle(palette.muted)
                     .frame(width: RowButton.size, height: RowButton.size)
             } else {
-                if !measured { notAnalyzed }
+                if !measured { notAnalyzed } else if excluded { state("Excluded") }
                 RowButton(symbol: "plus.circle", label: "Add \(quotedName(song.title))", palette: palette) { model.pick(song) }
+                if measured, !excluded {
+                    RowButton(symbol: "minus.circle.fill", label: "Exclude \(quotedName(song.title))", red: true, palette: palette) {
+                        withAnimation(.easeOut(duration: 0.2)) { model.exclude(song) }
+                    }
+                }
             }
         } action: {
             if !picked { model.pick(song) }
@@ -910,15 +953,19 @@ private struct RowButton: View {
 
     let symbol: String
     let label: String
+    /// The filled minus that excludes a song.
+    var red = false
     let palette: Palette
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let red = StripColors.solid(.red, colorScheme).fill
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(hovering ? palette.ink : palette.muted.opacity(0.7))
+                .foregroundStyle(self.red ? AnyShapeStyle(red.opacity(hovering ? 1 : 0.8)) : AnyShapeStyle(hovering ? palette.ink : palette.muted.opacity(0.7)))
                 .frame(width: Self.size, height: Self.size)
                 .contentShape(Rectangle())
         }

@@ -12,8 +12,9 @@ import UIKit
 /// stands it on an album, counted from the first album of the top shelf, with the newest preset at -1 and the
 /// Recordings box before the presets, or at -1 without them, `--mock-flipped` turns the front cover over to its tracks
 /// with the third one highlighted, `--mock-sort-row` moves the focus down to the order under the flow, `--mock-grid`
-/// shows the grid, `--mock-play` plays the front album or preset, and `--mock-back=4` comes back to the library from Now
-/// Playing after 4 seconds, as the Back button does.
+/// shows the grid, `--mock-play` plays the front album or preset, `--mock-verdict=liked` (or `excluded`) shows the first
+/// song of that preset with its Like (or Dislike) on, and `--mock-back=4` comes back to the library from Now Playing after 4
+/// seconds, as the Back button does.
 enum TVMockLibrary {
     static let enabled = ProcessInfo.processInfo.arguments.contains("--mock-library")
     static let macID = "mock-mac"
@@ -134,6 +135,9 @@ enum TVMockLibrary {
         if argument("--mock-play") != nil, player.song == nil {
             if let preset = library.preset(at: flow.front) {
                 player.play(preset)
+                if let kind = argument("--mock-verdict").flatMap(SongPreset.Verdict.Kind.init(rawValue:)), let example = player.queue.first.flatMap(library.example) {
+                    library.presets.judge(example, kind, in: preset.id)
+                }
             } else if let album = library.album(at: flow.front) {
                 player.play(album, from: 0)
             }

@@ -359,6 +359,8 @@ final class HUDModel: ObservableObject {
     var onPlayPause: () -> Void = {}
     /// The previous (-1) or next (1) song, from the buttons beside the record.
     var onSkip: (Int) -> Void = { _ in }
+    /// What was said about the song that plays in a preset. Nil while no preset plays.
+    @Published var blendVerdict: BlendVerdict?
     /// A link in the HUD, like the credit under the lyrics, opens in the browser.
     var onLink: (URL) -> Void = { _ in }
     /// A file or a link is dragged over the HUD.
@@ -882,6 +884,7 @@ struct HUDView: View {
                                                     seek: { model.onSeekFraction($0) }, seekable: model.seekable, seekOff: model.seekOff,
                                                     seekWait: model.seekWait, restart: { model.onRestart() }, restartable: model.restartable))
         .environment(\.recordPlaying, model.playing)
+        .environment(\.blendVerdict, model.blendVerdict)
         .environment(\.recordingWave, model.recording.map { RecordingWave(analysis: $0, heard: model.recordingHeard, edit: model.onRecordingEdit) })
         .environment(\.songLoop, model.loop)
         .environment(\.songChords, model.chords.isEmpty ? nil : SongChords(marks: model.chords, shift: model.shift, capo: model.capo))
@@ -5215,7 +5218,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor private func syncPlayingPreset() {
         let loaded = loadedPreset
         if model.library.playingPreset != loaded { model.library.playingPreset = loaded }
+        let judged = judgedSong
+        guard judged?.kind != model.blendVerdict?.kind || (judged == nil) != (model.blendVerdict == nil) else { return }
+        model.blendVerdict = judged.map { BlendVerdict(kind: $0.kind) { [weak self] in _ = self?.judge($0) } }
+        updateHoverKeys()
     }
+
+    // MARK: Like and Dislike
+
+    /// The song that plays in a preset, as an example of it, and what was said about it there.
+    @MainActor private var judgedSong: (preset: String, song: SongPreset.Example, kind: SongPreset.Verdict.Kind?)? {
+        let presets = LibraryPresets.shared
+        guard let id = presetNow, let path = filePlayer.current?.path, let song = presets.example(path) else { return nil }
+        return (id, song, presets.list[id]?.verdict(on: song.sound))
+    }
+
+    /// Likes or dislikes the song that plays in its preset, or takes that back when it was said before. A disliked song is
+    /// excluded from the preset: the next one plays, and the rest of the queue is made again without what sounds like it.
+    /// Gives a reason when nothing can be said.
+    @MainActor @discardableResult
+    func judge(_ kind: SongPreset.Verdict.Kind) -> String? {
+        guard let judged = judgedSong, let path = filePlayer.current?.path else { return "No blend is playing" }
+        // A quick second press would take the exclusion back while the next song starts, or exclude that one too.
+        if let excludedAt, Date().timeIntervalSince(excludedAt) < 1 { return nil }
+        let presets = LibraryPresets.shared, back = judged.kind == kind
+        presets.change { $0.judge(judged.song, back ? nil : kind, in: judged.preset) }
+        log("presets: \(back ? "took back " : "")\(kind == .liked ? "a like" : "a dislike") of the song that plays")
+        guard kind == .excluded, !back, let preset = presets.list[judged.preset] else {
+            syncPlayingPreset()
+            return nil
+        }
+        excludedAt = Date()
+        let own = playingPreset?.files ?? [], place = filePlayer.queue.firstIndex { $0.id == filePlayer.currentID } ?? 0
+        let played = Set(filePlayer.queue.prefix(place + 1).map(\.url.path))
+        let songs = presets.queue(of: preset, recent: RecentSongs.load().map(\.url.path), after: path, without: played, oneKey: keptKey != nil)
+        // Songs that somebody put in the queue themselves stay in it.
+        if !songs.isEmpty { filePlayer.follow(with: songs.map { URL(fileURLWithPath: $0) }) { !own.contains($0.url.path) } }
+        playingPreset = (judged.preset, own.union(songs))
+        if filePlayer.hasNext { filePlayer.skip(1) }
+        syncPlayingPreset()
+        return nil
+    }
+
+    /// When Dislike last went on to another song.
+    private var excludedAt: Date?
+
+    @MainActor @objc private func likeFromMenu() { judge(.liked) }
+    @MainActor @objc private func dislikeFromMenu() { judge(.excluded) }
 
     // MARK: Command line
 
@@ -5240,6 +5289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebRemote.shared.loop = { [weak self] in self?.remoteLoop($0) }
         WebRemote.shared.shuffle = { [weak self] in self?.remoteShuffle() }
         WebRemote.shared.playPreset = { [weak self] id in self?.playPreset(id) ?? "Muskey is closing" }
+        WebRemote.shared.judge = { [weak self] kind in self.map { $0.judge(kind) } ?? "Muskey is closing" }
         WebRemote.shared.mic = { [weak self] in self?.remoteMic($0) }
         WebRemote.shared.volume = { [weak self] stem, volume in self?.setStemVolume(stem, (volume * 100).rounded() / 100) }
         WebRemote.shared.phoneStems = { [weak self] in self?.fadeForPhone = true }
@@ -5550,7 +5600,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return false
             }()),
             keepKey: keptKey != nil, keepTempo: keptSpeed != nil, keepInstruments: keptStems != nil,
-            album: track?.album, preset: presetNow
+            album: track?.album, preset: presetNow, judges: model.blendVerdict == nil ? nil : true, verdict: model.blendVerdict?.kind?.rawValue
         )
     }
 
@@ -7371,6 +7421,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if hasSong {
             if !model.lyricsFocus { item("Transcribe Notes…", #selector(notesFromMenu), key: "t", on: model.notesPicking != nil) }
             if keyed { item("Karaoke", #selector(karaokeFromMenu), key: "k", modifiers: .command, on: model.lyricsFocus) }
+            if let verdict = model.blendVerdict {
+                item("Like", #selector(likeFromMenu), key: "y", on: verdict.kind == .liked)
+                item("Dislike", #selector(dislikeFromMenu), key: "x", on: verdict.kind == .excluded)
+            }
             let playing = nowPlayingSubjects()
             let places = MainActor.assumeIsolated { libraryPlaces(playing, file: playingFile) }
             if let openIn = OutLinkMenu.item(playing, places: places) { menu.addItem(openIn) }
@@ -9238,6 +9292,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if model.lyricsShown, !model.karaokeKeys, !model.overRecord, !model.chords.isEmpty, !shift, code == kVK_LeftArrow || code == kVK_RightArrow {
             let step = code == kVK_RightArrow ? 1 : -1
             if option { setCapo(model.capo + step) } else { change(to: model.shift + step) }
+            return true
+        }
+        if let verdict = model.blendVerdict, !shift, !option, code == kVK_ANSI_Y || code == kVK_ANSI_X {
+            verdict.judge(code == kVK_ANSI_Y ? .liked : .excluded)
             return true
         }
         // Q turns the record over to the queue, in both layouts.
@@ -12151,6 +12209,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if keyed { keys += [kVK_ANSI_K, kVK_ANSI_L, kVK_ANSI_S].map { ($0, 0) } + [(kVK_ANSI_W, 0), (kVK_ANSI_W, optionKey)] }
         // After K, the second key of a lock: K, T or I, which karaoke takes too.
         if model.lockChord { keys += [kVK_ANSI_K, kVK_ANSI_T, kVK_ANSI_I].map { ($0, 0) } }
+        // Y likes and X dislikes the song that plays in a preset.
+        if model.blendVerdict != nil { keys += [kVK_ANSI_Y, kVK_ANSI_X].map { ($0, 0) } }
         if model.seekable || model.loop != nil { keys += [(kVK_ANSI_R, 0), (kVK_ANSI_R, optionKey), (kVK_ANSI_R, shiftKey)] }
         // Over the tab of an end of the region loop, the arrows nudge it.
         if model.loop != nil, model.wave.loopEnd != nil { keys += [kVK_LeftArrow, kVK_RightArrow].flatMap { [($0, 0), ($0, optionKey)] } }
@@ -13577,7 +13637,7 @@ extension EnvironmentValues {
     let dockedVariants: Set = ["-clean", "-option", "-shift", "-key-hover", "-labels", "-lyrics", "-lyrics-idle", "-lyrics-stems", "-lyrics-stems-button", "-stems", "-stems-accurate",
                                "-stems-idle", "-stems-button", "-stems-waiting", "-stems-failed", "-notes-picker", "-notes-picker-region", "-notes-outside",
                                "-waveform-off", "-waveform-strip", "-waveform-lanes", "-waveform-hover", "-loop", "-mic-recording", "-queue", "-album",
-                               "-tempo", "-lock", "-lock-hover", "-paused", "-arriving"]
+                               "-tempo", "-lock", "-lock-hover", "-paused", "-arriving", "-blend", "-blend-liked"]
     for (name, phase, result, progress, shift, picking, relative, keep) in states {
         for (suffix, song, artwork) in songs {
         for layout in ["", "-card", "-card-shortcuts", "-shortcuts", "-docked", "-docked-shortcuts"] {
@@ -13598,7 +13658,7 @@ extension EnvironmentValues {
         for variant in ["", "-clean", "-option", "-lyrics", "-lyrics-estimated", "-lyrics-heard", "-lyrics-downloading", "-lyrics-loading",
                         "-lyrics-missing", "-lyrics-instrumental", "-lyrics-failed", "-lyrics-nosong", "-stems", "-stems-solo", "-stems-volume", "-stems-waiting",
                         "-stems-accurate", "-stems-accurate-eight", "-stems-accurate-few", "-stems-accurate-idle",
-                        "-stems-failed", "-stems-button", "-stems-option", "-skip", "-skip-paused", "-tempo", "-tempo-return", "-lock", "-lock-off", "-lock-hover", "-lock-chord", "-saving", "-recording", "-mic", "-mic-fallback", "-mic-recording", "-mic-processing", "-lyrics-focus-skip", "-labels", "-lyrics-stems", "-lyrics-stems-button", "-lyrics-focus", "-lyrics-focus-stems", "-lyrics-focus-separate", "-lyrics-focus-keys", "-paused", "-lyrics-focus-paused", "-lyrics-waiting", "-lyrics-focus-waiting", "-lyrics-focus-rewind", "-lyrics-focus-restart", "-lyrics-focus-loading", "-lyrics-focus-ending", "-arriving", "-lyrics-focus-arriving", "-stems-idle", "-lyrics-idle", "-lyrics-focus-idle", "-key-hover", "-waveform-off", "-waveform-strip", "-waveform-zoom", "-waveform-lanes", "-waveform-streamed", "-waveform-stems", "-waveform-hover", "-waveform-hover-zoom", "-waveform-hover-loop-zoom", "-lanes-hover-loop-zoom", "-waveform-hover-loop", "-waveform-hover-stems", "-lanes-one", "-lanes-four", "-lanes-zoom", "-lanes-loop", "-lanes-loop-zoom", "-lanes-stems", "-lanes-loop-hover", "-lanes-separating", "-loop", "-loop-armed", "-loop-zoom", "-loop-hover", "-stems-loop-hover", "-lyrics-loop", "-lyrics-focus-loop", "-lyrics-chords", "-lyrics-chords-off", "-lyrics-focus-chords", "-lyrics-seek", "-lyrics-stems-seek", "-lyrics-stems-chords", "-queue", "-queue-labels", "-album", "-album-labels", "-turn", "-turn-album", "-record-hints", "-record-hints-album", "-queue-drop", "-queue-drop-next", "-queue-drop-now", "-drop-live", "-notes-picker", "-notes-picker-region", "-notes-picker-whole", "-notes-outside-region", "-notes-outside-region-whole", "-notes-download", "-notes-outside", "-notes-outside-none", "-notes-outside-long", "-shift", "-lyrics-fix", "-lyrics-fix-working", "-lyrics-fix-checking", "-lyrics-fix-found", "-lyrics-fix-applied", "-lyrics-fix-ontime", "-lyrics-fix-unknown", "-lyrics-fix-failed", "-lyrics-focus-fix-found", "-lyrics-fix-hover", "-lyrics-fix-found-hover", "-lyrics-fix-applied-hover", "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged", "-lyrics-focus-fix-found-hover"] {
+                        "-stems-failed", "-stems-button", "-stems-option", "-blend", "-blend-liked", "-blend-disliked", "-skip", "-skip-paused", "-tempo", "-tempo-return", "-lock", "-lock-off", "-lock-hover", "-lock-chord", "-saving", "-recording", "-mic", "-mic-fallback", "-mic-recording", "-mic-processing", "-lyrics-focus-skip", "-labels", "-lyrics-stems", "-lyrics-stems-button", "-lyrics-focus", "-lyrics-focus-stems", "-lyrics-focus-separate", "-lyrics-focus-keys", "-paused", "-lyrics-focus-paused", "-lyrics-waiting", "-lyrics-focus-waiting", "-lyrics-focus-rewind", "-lyrics-focus-restart", "-lyrics-focus-loading", "-lyrics-focus-ending", "-arriving", "-lyrics-focus-arriving", "-stems-idle", "-lyrics-idle", "-lyrics-focus-idle", "-key-hover", "-waveform-off", "-waveform-strip", "-waveform-zoom", "-waveform-lanes", "-waveform-streamed", "-waveform-stems", "-waveform-hover", "-waveform-hover-zoom", "-waveform-hover-loop-zoom", "-lanes-hover-loop-zoom", "-waveform-hover-loop", "-waveform-hover-stems", "-lanes-one", "-lanes-four", "-lanes-zoom", "-lanes-loop", "-lanes-loop-zoom", "-lanes-stems", "-lanes-loop-hover", "-lanes-separating", "-loop", "-loop-armed", "-loop-zoom", "-loop-hover", "-stems-loop-hover", "-lyrics-loop", "-lyrics-focus-loop", "-lyrics-chords", "-lyrics-chords-off", "-lyrics-focus-chords", "-lyrics-seek", "-lyrics-stems-seek", "-lyrics-stems-chords", "-queue", "-queue-labels", "-album", "-album-labels", "-turn", "-turn-album", "-record-hints", "-record-hints-album", "-queue-drop", "-queue-drop-next", "-queue-drop-now", "-drop-live", "-notes-picker", "-notes-picker-region", "-notes-picker-whole", "-notes-outside-region", "-notes-outside-region-whole", "-notes-download", "-notes-outside", "-notes-outside-none", "-notes-outside-long", "-shift", "-lyrics-fix", "-lyrics-fix-working", "-lyrics-fix-checking", "-lyrics-fix-found", "-lyrics-fix-applied", "-lyrics-fix-ontime", "-lyrics-fix-unknown", "-lyrics-fix-failed", "-lyrics-focus-fix-found", "-lyrics-fix-hover", "-lyrics-fix-found-hover", "-lyrics-fix-applied-hover", "-lyrics-fix-idle", "-lyrics-fix-idle-hover", "-lyrics-fix-nudged", "-lyrics-focus-fix-found-hover"] {
             // The stems once without a record too, where the key column sets the height of the wide glass.
             let noRecord = suffix.isEmpty && layout.isEmpty && ["-stems", "-stems-button"].contains(variant)
             // Karaoke's record once more with a long title, and with no cover.
@@ -13623,6 +13683,8 @@ extension EnvironmentValues {
             if variant.hasSuffix("-arriving") { model.songArriving = Date().addingTimeInterval(-2) ... Date().addingTimeInterval(4) }
             model.flipped = variant == "-option" || variant == "-stems-option"
             model.accidentals = variant == "-shift"
+            // Like and Dislike in the corners under the record and under the card's ring.
+            if variant.hasPrefix("-blend") { model.blendVerdict = BlendVerdict(kind: variant == "-blend-liked" ? .liked : variant == "-blend-disliked" ? .excluded : nil) { _ in } }
             // A song in another key can be saved, so its renders show the Save button.
             model.savable = shift != 0 && suffix == "-song"
             if variant.hasPrefix("-lyrics") {

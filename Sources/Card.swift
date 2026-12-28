@@ -834,6 +834,9 @@ struct HUDCard: View {
                 }
             }
             .frame(width: ring, height: ring)
+            .modifier(BlendVerdictCorners(palette: palette))
+            // The lyrics fill the corners too.
+            .environment(\.blendVerdict, model.lyricsShown || model.phase == .idle ? nil : model.blendVerdict)
 
             TitleLine(model: model, palette: palette, symbolSize: 22, keySize: 26, relativeSize: 15, listeningSize: 32)
                 .padding(.top, 8)

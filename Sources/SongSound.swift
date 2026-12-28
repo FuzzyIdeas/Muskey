@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// What Analyze measures of how a song sounds, kept in the song's tags beside its key, tempo and loudness, so every
@@ -61,6 +62,11 @@ struct SongSound: Equatable, Sendable {
     /// What two texts of one song have in common, also when only one of them has the stems: its fingerprint, which comes last.
     static func mark(_ text: String) -> Substring {
         text.range(of: "\"fingerprint\":", options: .backwards).map { text[$0.upperBound...] } ?? text[...]
+    }
+
+    /// A short name for the song with this text, the same on every device that has its fingerprint.
+    static func id(_ text: String) -> String {
+        SHA256.hash(data: Data(mark(text).utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     /// The text of the song's tags, or the one kept here when it says the same and has the stems too.

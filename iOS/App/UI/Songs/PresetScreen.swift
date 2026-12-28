@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// New preset and Edit preset: the preset's name, the songs that it was made from, what they have in common, and the songs of
-/// the library that sound the closest to them, each of which can join them. The ranges and the closest songs change with
-/// every song added or removed.
+/// the library that sound the closest to them, each of which can join them or be excluded. The ranges and the closest songs
+/// change with every song added, removed or excluded. Under them are the songs that were excluded and the ones that were liked
+/// while they played.
 struct PresetScreen: View {
     let state: SongsState
     let isNew: Bool
@@ -56,6 +57,8 @@ struct PresetScreen: View {
                 } else {
                     analyze
                 }
+                if !excluded.isEmpty { judged(excluded, .excluded) }
+                if !liked.isEmpty { judged(liked, .liked) }
                 if !isNew { delete }
             }
             .scrollContentBackground(.hidden)
@@ -83,6 +86,7 @@ struct PresetScreen: View {
             refresh()
         }
         .onChange(of: preset.examples) { refresh() }
+        .onChange(of: preset.verdicts) { refresh() }
         .onChange(of: preset.instruments) { follow() }
         .onChange(of: model.sounds.library?.count) {
             measureWaiting(asks: false)
@@ -199,7 +203,7 @@ struct PresetScreen: View {
                 }
             }
             NavigationLink {
-                PresetSongPicker(picked: preset.examples) { add($0) }
+                PresetSongPicker(preset: $preset, add: { add($0) }, exclude: { exclude($0) })
             } label: {
                 Label("Add songs", systemImage: "plus")
                     .font(Theme.font(16, .medium))
@@ -282,6 +286,7 @@ struct PresetScreen: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Add \(song.title) to blend")
+                    PresetExcludeButton(title: song.title) { exclude(song) }
                 }
             }
         } header: {
@@ -297,6 +302,42 @@ struct PresetScreen: View {
                     .accessibilityIdentifier("preset-closest-refresh")
                 }
             }
+        }
+    }
+
+    private var excluded: [SongPreset.Example] { preset.songs(.excluded) }
+
+    /// A liked song that became an example is under Songs.
+    private var liked: [SongPreset.Example] { preset.songs(.liked).filter { song in !preset.examples.contains { $0.mark == song.mark } } }
+
+    /// The excluded songs or the liked ones, the newest first, each with a button that takes that back.
+    private func judged(_ songs: [SongPreset.Example], _ kind: SongPreset.Verdict.Kind) -> some View {
+        let excluded = kind == .excluded
+        return Section {
+            ForEach(songs, id: \.sound) { example in
+                let label = excluded ? "Allow" : "Remove"
+                PresetSongRow(song: song(of: example), title: example.title, artist: example.artist) {
+                    Button {
+                        Haptics.tap()
+                        withAnimation { preset.judge(example, nil) }
+                    } label: {
+                        Image(systemName: excluded ? "arrow.uturn.backward" : "minus.circle")
+                            .font(.system(size: excluded ? 17 : 20, weight: .medium))
+                            .foregroundStyle(Theme.muted.opacity(0.7))
+                            .frame(width: 36, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(label) \(example.title)")
+                    .accessibilityIdentifier("preset-\(excluded ? "allow" : "unlike").\(example.title)")
+                }
+                .swipeActions(edge: .trailing) {
+                    Button(label, role: excluded ? nil : .destructive) { withAnimation { preset.judge(example, nil) } }
+                        .tint(excluded ? SongsTints.keep : SongsTints.remove)
+                }
+            }
+        } header: {
+            SongsHeader(excluded ? "Excluded" : "Liked")
         }
     }
 
@@ -341,9 +382,16 @@ struct PresetScreen: View {
         }
         guard !preset.examples.contains(where: { $0.mark == example.mark }) else { return }
         Haptics.tap()
-        withAnimation { preset.examples.append(example) }
+        withAnimation { preset.add(example) }
         // The first song names a preset that has no name yet, so that it can be saved at once.
         if name.isEmpty, isNew { preset.name = "Like \(quotedName(song.title))" }
+    }
+
+    /// Keeps a song out of the preset. It goes to Excluded, and another song takes its place under Closest songs.
+    private func exclude(_ song: Song) {
+        guard let example = model.example(song) else { return }
+        Haptics.tap()
+        withAnimation { preset.judge(example, .excluded) }
     }
 
     /// Adds the songs that were measured meanwhile, and measures the others.
@@ -380,11 +428,31 @@ struct PresetScreen: View {
         withAnimation(.easeOut(duration: 0.25)) { found = new }
         // A preview of a song that left the lists ends, since nothing would stop it.
         if let heard = model.preview.id, !new.closest.songs.contains(heard), !waiting.contains(where: { $0.id == heard }),
-           !preset.examples.contains(where: { song(of: $0)?.id == heard }) { model.preview.stop() }
+           !(preset.examples + excluded + liked).contains(where: { song(of: $0)?.id == heard }) { model.preview.stop() }
     }
 
     private func mark(_ id: String) -> String? {
         model.library.song(id: id).flatMap(model.sounds.sound).map { String(SongSound.mark($0)) }
+    }
+}
+
+/// The red minus at the end of a song's row, which keeps the song out of the preset.
+private struct PresetExcludeButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "minus.circle.fill")
+                .font(.system(size: 20, weight: .medium))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(Theme.redText, Theme.redTint)
+                .frame(width: 36, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Exclude \(title)")
+        .accessibilityIdentifier("preset-exclude.\(title)")
     }
 }
 
@@ -396,6 +464,8 @@ private struct PresetSongRow<Trailing: View>: View {
     let artist: String
     var picked = false
     var pick: (() -> Void)?
+    /// Keeps the song out of the preset, from a button after the part of the row that picks it.
+    var exclude: (() -> Void)?
     @ViewBuilder let trailing: Trailing
     @Environment(AppModel.self) private var model
 
@@ -414,6 +484,7 @@ private struct PresetSongRow<Trailing: View>: View {
                 .allowsHitTesting(pick != nil)
                 .accessibilityAddTraits(picked ? .isSelected : [])
                 .accessibilityIdentifier(pick == nil ? "" : "preset-pick.\(title)")
+                if let exclude { PresetExcludeButton(title: title, action: exclude) }
             }
         }
         .listRowBackground(Theme.card)
@@ -485,10 +556,12 @@ private struct PresetTraitBar: View {
     }
 }
 
-/// Add songs: the library's songs with a search bar, where each tap adds one.
+/// Add songs: the library's songs with a search bar, where each tap adds one, also one that was excluded, and the red minus
+/// excludes one.
 private struct PresetSongPicker: View {
-    let picked: [SongPreset.Example]
+    @Binding var preset: SongPreset
     let add: (Song) -> Void
+    let exclude: (Song) -> Void
     @State private var query = ""
     @State private var added: Set<String> = []
     @Environment(AppModel.self) private var model
@@ -504,14 +577,21 @@ private struct PresetSongPicker: View {
         List {
             ForEach(songs) { song in
                 let sound = model.sounds.sound(of: song)
-                let on = added.contains(song.id) || sound.map { sound in picked.contains { $0.mark == SongSound.mark(sound) } } == true
-                PresetSongRow(song: song, title: song.title, artist: song.artist, picked: on) {
+                let excluded = sound.flatMap(preset.verdict) == .excluded
+                // A song that isn't measured yet joins the preset later.
+                let on = sound.map { sound in preset.examples.contains { $0.mark == SongSound.mark(sound) } } ?? added.contains(song.id)
+                PresetSongRow(song: song, title: song.title, artist: song.artist, picked: on, pick: {
                     guard !on else { return }
                     added.insert(song.id)
                     add(song)
-                } trailing: {
+                }, exclude: on || excluded || sound == nil ? nil : { exclude(song) }) {
                     if on {
                         Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.honeyText)
+                    } else if excluded {
+                        HStack(spacing: 8) {
+                            Text("Excluded").font(Theme.font(13, .medium)).foregroundStyle(Theme.muted.opacity(0.7))
+                            Image(systemName: "plus.circle").font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.honeyText)
+                        }
                     } else if sound == nil {
                         Text("Not analyzed").font(Theme.font(13, .medium)).foregroundStyle(Theme.muted.opacity(0.7))
                     }

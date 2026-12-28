@@ -789,6 +789,47 @@ final class TVPlayer {
         return true
     }
 
+    // MARK: Like and Dislike
+
+    /// The preset whose queue the TV plays, with Like and Dislike for its songs. Nil while an iPhone hands the songs over.
+    var playedPreset: SongPreset? {
+        guard song != nil, queue.indices.contains(queueIndex), let preset = queuePresetID.flatMap({ library?.presets.list[$0] }), preset.removed != true
+        else { return nil }
+        return preset
+    }
+
+    /// What was said about the song that plays in its preset.
+    var verdict: SongPreset.Verdict.Kind? {
+        guard let preset = playedPreset, let sound = library?.presets.sound(of: queue[queueIndex].id) else { return nil }
+        return preset.verdict(on: sound)
+    }
+
+    /// When Dislike last went on to another song.
+    @ObservationIgnored private var excludedAt: Date?
+
+    /// Like or Dislike: a second press takes it back. A disliked song never plays in the preset again. The next song plays at
+    /// once, from a new rest of the queue, and Previous still goes back to the songs that played.
+    func judge(_ kind: SongPreset.Verdict.Kind) {
+        guard let library, let preset = playedPreset else { return }
+        // A quick second click would exclude the next song too.
+        if let excludedAt, Date.now.timeIntervalSince(excludedAt) < 1 { return }
+        let current = queue[queueIndex]
+        guard let example = library.example(current) else { return }
+        let new = preset.verdict(on: example.sound) == kind ? nil : kind
+        library.judge(example, new, in: preset.id)
+        guard new == .excluded, let taught = playedPreset else { return }
+        excludedAt = .now
+        let heard = Array(queue[...queueIndex])
+        let rest = library.newQueue(of: taught, after: current, without: Set(heard.map(\.id)))
+        if !rest.isEmpty {
+            queue = heard + rest
+            queueInOrder = queue
+            queueShuffled = false
+        }
+        wantsPlaying = true
+        nextSong()
+    }
+
     /// The album plays in its own order again after Shuffle, from the song that plays, on the TV or on the iPhone that
     /// drives it.
     func playInOrder() {

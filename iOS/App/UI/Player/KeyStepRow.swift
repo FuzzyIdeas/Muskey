@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The row under the title: Key down, the key that plays and Key up, as large round buttons that are easy to hit
 /// without looking. On the lyrics face, Back 30 seconds and Forward 30 seconds take the two ends of the row for singing
-/// along. On the record face their places stay empty, so the three key buttons don't move when the face turns.
+/// along. On the record face their places stay empty, so the three key buttons don't move when the face turns. While a
+/// preset plays, Dislike and Like take these two places there.
 ///
 /// Under the record the row is faint and a little smaller (`quiet`), since Now Playing reads best as the record and the
 /// title alone. A finger on any of its buttons brings it up at once, and it fades back 3 seconds after the last finger
@@ -60,14 +61,21 @@ struct KeyStepRow: View {
         // Without a song the record face shows no row at all, as the old key pill row showed nothing.
         let hidden = none && quiet && !singing
         let faint = quiet && !singing && !ui.keyRowAwake && !voiceOver
+        let judges = quiet && !singing && player.canJudge
         return HStack(spacing: 0) {
             Group {
-                seconds("gobackward.30", label: "Back 30 seconds", identifier: "back30", by: -30)
+                ZStack {
+                    seconds("gobackward.30", label: "Back 30 seconds", identifier: "back30", by: -30)
+                    if judges { verdict(.excluded).transition(.opacity) }
+                }
                 keyDown
                 KeyCircle(ui: ui, touched: touched)
                     .disabled(none)
                 keyUp
-                seconds("goforward.30", label: "Forward 30 seconds", identifier: "forward30", by: 30)
+                ZStack {
+                    seconds("goforward.30", label: "Forward 30 seconds", identifier: "forward30", by: 30)
+                    if judges { verdict(.liked).transition(.opacity) }
+                }
             }
             .frame(maxWidth: .infinity)
         }
@@ -80,8 +88,9 @@ struct KeyStepRow: View {
         .accessibilityHidden(hidden)
         .animation(.easeInOut(duration: 0.25), value: singing)
         .animation(.easeInOut(duration: 0.25), value: hidden)
-        // The places of the two outer buttons are empty under the record.
-        .scratchHole(width: singing ? 1 : 0.6)
+        .animation(.easeInOut(duration: 0.25), value: judges)
+        // The places of the two outer buttons are empty under the record, unless a preset plays.
+        .scratchHole(width: singing || judges ? 1 : 0.6)
     }
 
     /// Back 30 seconds or Forward 30 seconds, which only the lyrics face shows. The record face keeps its place empty.
@@ -91,6 +100,18 @@ struct KeyStepRow: View {
             .opacity(singing ? 1 : 0)
             .allowsHitTesting(singing)
             .accessibilityHidden(!singing)
+    }
+
+    /// Like or Dislike for the song that plays in a preset. Dislike goes on to the next song, with the record flying off as
+    /// for Next.
+    private func verdict(_ kind: SongPreset.Verdict.Kind) -> some View {
+        let liked = kind == .liked, on = model.player.verdict == kind
+        return SingButton(systemImage: (liked ? "hand.thumbsup" : "hand.thumbsdown") + (on ? ".fill" : ""), label: liked ? "Like" : "Dislike",
+                          identifier: liked ? "blend-like" : "blend-dislike", color: !on ? Theme.ink : liked ? Theme.honeyText : Theme.redText,
+                          fill: !on ? Theme.fill : liked ? Theme.honeyTint : Theme.redTint, touched: touched) {
+            model.player.judge(kind) { play in ui.fly(forward: true, of: model, play: play) }
+        }
+        .accessibilityValue(on ? "On" : "Off")
     }
 
     private func touched(_ down: Bool) {
@@ -261,6 +282,8 @@ private struct SingButton: View {
     let identifier: String
     /// − or + of the row under tall lyrics, without a circle.
     var cell = false
+    var color = Theme.ink
+    var fill = Theme.fill
     /// A finger went down on the button, or lifted from it, which wakes the faint row.
     let touched: (Bool) -> Void
     /// What a hold does after the press acted, which says whether it did anything.
@@ -278,7 +301,7 @@ private struct SingButton: View {
                 if cell {
                     LyricsCellGlyph(systemImage: systemImage)
                 } else {
-                    SingGlyph(systemImage: systemImage, enabled: enabled)
+                    SingGlyph(systemImage: systemImage, enabled: enabled, color: color, fill: fill)
                         .contentShape(.circle)
                 }
             }

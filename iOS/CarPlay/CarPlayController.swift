@@ -54,6 +54,7 @@ final class CarPlayController: NSObject {
     /// What the screens show from the player, to update only what changed (the player reports ten times a second).
     private struct Shown: Equatable {
         var songID: String?
+        var actions: [CarPlayAction]
         var buttons: [Bool]
         var vocals: VocalsBadge
         var upNext: Bool
@@ -86,7 +87,8 @@ final class CarPlayController: NSObject {
             ChangeWatcher({ [weak self] in _ = library.localSongs; _ = library.macSongs; _ = library.hidden; _ = library.shelfMarks; _ = settings.carPlayColumns; _ = self?.model.shownPresets; _ = PresetPictures.shared.arrivals; _ = library.recentIDs; _ = library.queueIDs; _ = self?.model.macStatuses }) { [weak self] in self?.scheduleRefresh() },
             ChangeWatcher({ _ = settings.lyricsScreen }) { [weak self] in self?.lyricsSettingChanged() },
             ChangeWatcher({ [weak self] in _ = self?.model.lyrics }) { [weak self] in self?.lyricsChanged() },
-            ChangeWatcher({ _ = player.repeatSong; _ = player.volumes; _ = player.stemsState; _ = player.separationProgress; _ = player.isShuffled; _ = player.canShuffle }) { [weak self] in self?.playerChanged() },
+            // What was said about the song on another device comes with the presets.
+            ChangeWatcher({ [weak self] in _ = self?.model.presets.list; _ = player.context; _ = player.repeatSong; _ = player.volumes; _ = player.stemsState; _ = player.separationProgress; _ = player.isShuffled; _ = player.canShuffle }) { [weak self] in self?.playerChanged() },
         ]
         playerChanged()
         // The app may have been in the background since the Macs were last asked, so the car's screen doesn't offer
@@ -111,14 +113,15 @@ final class CarPlayController: NSObject {
         syncModelAlert()
         let player = model.player
         let cursor = model.lyricsCursor
-        let now = Shown(songID: player.song?.id,
-                        buttons: CarPlayAction.shown.flatMap { [$0.isEnabled(player), $0.isSelected(player)] } + [player.semitones == 0],
+        let actions = CarPlayAction.shown(for: player)
+        let now = Shown(songID: player.song?.id, actions: actions,
+                        buttons: actions.flatMap { [$0.isEnabled(player), $0.isSelected(player)] } + [player.semitones == 0],
                         vocals: Self.vocalsBadge(player.shownStemsState),
                         upNext: Self.showsLyrics && model.settings.lyricsScreen && player.song != nil,
                         lyricLine: cursor.lineIndex, cursor: cursor)
         let before = shown
         shown = now
-        if before?.buttons != now.buttons || before?.vocals != now.vocals || before?.songID != now.songID { updateButtons() }
+        if before?.actions != now.actions || before?.buttons != now.buttons || before?.vocals != now.vocals || before?.songID != now.songID { updateButtons() }
         if before?.upNext != now.upNext { nowPlaying.isUpNextButtonEnabled = now.upNext }
         if before?.songID != now.songID {
             markPlaying()
@@ -153,7 +156,7 @@ final class CarPlayController: NSObject {
     private func updateButtons() {
         let player = model.player
         let badge = Self.vocalsBadge(player.shownStemsState)
-        let buttons = CarPlayAction.shown.map { action in
+        let buttons = CarPlayAction.shown(for: player).map { action in
             var image = CarPlayArt.button(symbol: action.symbol, label: action.label)
             if action == .vocals {
                 switch badge {

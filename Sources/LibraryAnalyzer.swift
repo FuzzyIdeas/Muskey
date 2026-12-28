@@ -419,11 +419,11 @@ final class LibraryPresets: ObservableObject {
 
     // MARK: Playing
 
-    /// A new queue of the preset, as the paths of its songs. It follows the song at the path `after`, when one plays. With
-    /// `oneKey`, every song plays in one key, and the keys say nothing about what follows well.
-    func queue(of preset: SongPreset, recent: [String], after: String? = nil, oneKey: Bool = false) -> [String] {
+    /// A new queue of the preset, as the paths of its songs. It follows the song at the path `after`, when one plays, and has
+    /// none of the songs `without`. With `oneKey`, every song plays in one key, and the keys say nothing about what follows well.
+    func queue(of preset: SongPreset, recent: [String], after: String? = nil, without: Set<String> = [], oneKey: Bool = false) -> [String] {
         guard let library, ready else { return [] }
-        let pool = PresetMixer.pool(preset, in: library) { FileManager.default.isReadableFile(atPath: $0) }
+        let pool = PresetMixer.pool(preset, in: library) { !without.contains($0) && FileManager.default.isReadableFile(atPath: $0) }
         var random = SystemRandomNumberGenerator()
         let item = { (path: String) -> SmartShuffle.Item? in
             var item = self.item(path)

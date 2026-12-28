@@ -2589,6 +2589,8 @@
                 tapped = null;
             }
             if (asked < bpmAt && state && next.title === state.title) next.bpm = state.bpm;
+            // The same for a Like or a Dislike that the Mac hasn't answered yet.
+            if ((judging || asked < judgedAt) && state && next.title === state.title && next.preset === state.preset) next.verdict = state.verdict;
             state = next;
             if (output === "phone" && state.recordingDenied) {
                 // The Mac can't hear its own sound, so the phone would play silence.
@@ -3050,6 +3052,7 @@
             songCover = source;
             drawCover(source);
         }
+        drawVerdict();
         drawTranscribePill();
         if ((state.separating ?? null) !== drawnSeparating || stemsKey() !== drawnStems) drawStems();
         syncAccurate();
@@ -3331,6 +3334,46 @@
         drawKeeps();
     }
 
+    // MARK: Like and Dislike
+
+    /** A Like or a Dislike is on its way to the Mac, and when the last one was answered. */
+    let judging = false;
+    let judgedAt = 0;
+
+    /** Like and Dislike show while the Mac plays a song of a blend that it can judge. */
+    function drawVerdict() {
+        for (const [id, verdict] of [["like", "liked"], ["dislike", "excluded"]]) {
+            $(id).hidden = !state?.judges;
+            $(id).setAttribute("aria-pressed", String(state?.verdict === verdict));
+        }
+    }
+
+    /** Likes or dislikes the song that plays in its blend, or takes that back. A disliked song never plays in the blend again,
+     * and the Mac goes on with other songs. The button shows it at once, and goes back when the Mac refuses. */
+    async function judge(verdict, button) {
+        if (judging || !state?.judges) return;
+        const { title, preset, verdict: before } = state;
+        judging = true;
+        navigator.vibrate?.(10);
+        button.classList.remove("failed");
+        state.verdict = before === verdict ? undefined : verdict;
+        drawVerdict();
+        try {
+            await api("/api/presets/judge", { verdict });
+        } catch (error) {
+            if (state?.title === title && state.preset === preset) state.verdict = before;
+            drawVerdict();
+            failIcon(button, error);
+        } finally {
+            judging = false;
+            judgedAt = performance.now();
+        }
+        refreshState();
+    }
+
+    $("like").onclick = () => judge("liked", $("like"));
+    $("dislike").onclick = () => judge("excluded", $("dislike"));
+
     // MARK: Key row
 
     /** Lock key moves the next songs to the key that plays, so it turns on only once the key changed, and off at any time. */
@@ -3349,7 +3392,7 @@
     function drawKeyRow() {
         const key = original();
         const changed = shift !== 0 || relative;
-        $("key-steps").hidden = !state?.title;
+        $("key-row").hidden = $("key-steps").hidden = !state?.title;
         $("key-down").disabled = shift <= -12;
         $("key-up").disabled = shift >= 12;
         const circle = $("key-circle");

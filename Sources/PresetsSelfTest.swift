@@ -99,11 +99,77 @@ enum PresetsSelfTest {
         b.merge(a)
         report(a == b && read != nil && !a.shown.contains { $0.id == quiet.id || $0.id == "muskey.sleep" } && a.shown.count == SongPreset.starters.count - 1,
                "presets          two devices end with the same presets")
+        verdicts(quiet, library, example, item: item, using: &random, report: report)
         report(PresetCover.draw(PresetCover.Look(quiet), name: quiet.name, pixels: 200)?.width == 200 && PresetCover.Look(quiet).energy < 0.4,
                "presets          a cover drawn from the examples")
         instruments(songs, library, example, using: &random, report: report)
         art(quiet, report: report)
         draft(songs, library, example, report: report)
+    }
+
+    /// Likes and exclusions: what they change in a queue, and how they travel between devices.
+    private static func verdicts(_ quiet: SongPreset, _ library: SoundLibrary, _ example: (Int) -> SongPreset.Example, item: (String) -> (item: SmartShuffle.Item, title: String)?,
+                                 using random: inout SmartShuffle.Seeded, report: (Bool, String) -> Void) {
+        let day = Date(timeIntervalSince1970: 1_000_000), before = PresetMixer.pool(quiet, in: library)
+        let out = before.best.prefix(3).map { Int($0.dropFirst(5))! }
+        var judged = quiet
+        for i in out { judged.judge(example(i), .excluded, now: day) }
+        let pool = PresetMixer.pool(judged, in: library), ids = Set(out.map { "song-\($0)" })
+        var passed: Set<String> = []
+        let closest = PresetMixer.closest(to: judged, in: library, passed: &passed) { id in Int(id.dropFirst(5)).map { example($0).sound } }
+        var seen: Set<String> = []
+        for _ in 0 ..< 20 { seen.formUnion(PresetMixer.queue(of: pool, song: item, using: &random)) }
+        let stay = Set(pool.best).intersection(before.best).count
+        report(ids.isDisjoint(with: pool.best + pool.more) && ids.isDisjoint(with: seen) && ids.isDisjoint(with: closest.songs) && !seen.isEmpty && !closest.songs.isEmpty,
+               "blend verdicts   excluded songs are in none of 20 queues, nor among the closest songs (\(stay) of \(before.best.count) matches stay)")
+
+        // One exclusion is about the song, two about the artist, and a like or an example speaks for the artist.
+        func by(_ artist: String, _ i: Int) -> SongPreset.Example { SongPreset.Example(title: "Take \(i)", artist: artist, duration: 200, sound: example(i).sound) }
+        var artists = SongPreset(name: "Artists")
+        artists.judge(by("Ada, A Guest", 1), .excluded, now: day)
+        let one = PresetMixer.favour(artists)
+        artists.judge(by("Ada", 2), .excluded, now: day)
+        artists.judge(by("Bo", 3), .liked, now: day)
+        let two = PresetMixer.favour(artists)
+        artists.judge(by("Ada", 4), .liked, now: day)
+        report(one.isEmpty && two["ada"]! < 0.2 && two["bo"]! > 1 && PresetMixer.favour(artists)["ada"] == nil, "blend verdicts   an artist plays less from the second excluded song on")
+
+        // An example that is excluded is none any more, and a plus lets it in again.
+        var preset = quiet
+        preset.judge(quiet.examples[0], .excluded, now: day)
+        let left = preset.examples.count
+        preset.add(quiet.examples[0])
+        report(left == quiet.examples.count - 1 && preset.examples.count == quiet.examples.count && preset.songs(.excluded).isEmpty && preset.verdict(on: quiet.examples[0].sound) == nil,
+               "blend verdicts   an excluded example leaves the songs, and comes back when it is added")
+
+        // A like on one device, an exclusion on another and a new name on a third all stay, in whatever order they meet, and
+        // also after a version that doesn't know them saved the preset.
+        var phone = SongPresetList(), mac = SongPresetList(), old = SongPresetList()
+        phone.save(quiet, now: day)
+        mac.merge(phone)
+        phone.judge(example(100), .liked, in: quiet.id, now: day.addingTimeInterval(30))
+        mac.judge(example(101), .excluded, in: quiet.id, now: day.addingTimeInterval(10))
+        var renamed = quiet
+        renamed.name = "Quieter"
+        old.save(renamed, now: day.addingTimeInterval(20))
+        phone.judge(example(1), .liked, in: "muskey.calm", now: day)
+        var one1 = phone, one2 = old
+        one1.merge(mac); one1.merge(old)
+        one2.merge(mac); one2.merge(phone)
+        let read = (try? JSONEncoder().encode(one1)).flatMap { try? JSONDecoder().decode(SongPresetList.self, from: $0) }
+        let end = one1[quiet.id]
+        report(one1 == one2 && read == one1 && end?.name == "Quieter" && end?.songs(.liked).count == 1 && end?.songs(.excluded).count == 1
+            && one1["muskey.calm"]?.songs(.liked).count == 1 && one1["muskey.calm"]?.ranges == SongPreset.starters.first { $0.id == "muskey.calm" }?.ranges,
+            "blend verdicts   what was said on two devices meets, with a name from a third")
+        one1.judge(example(101), nil, in: quiet.id, now: day.addingTimeInterval(40))
+        one1.merge(one2)
+        one2.merge(one1)
+        // An editor that was open before the like saves without it.
+        one2.save(renamed, now: day.addingTimeInterval(50))
+        report(one2[quiet.id]?.songs(.excluded).isEmpty == true && one2[quiet.id]?.songs(.liked).count == 1, "blend verdicts   an exclusion that was taken back stays so, and an open editor loses no like")
+        one2.remove(quiet.id, now: day.addingTimeInterval(60))
+        one2.merge(one1)
+        report(one2[quiet.id]?.removed == true && one2[quiet.id]?.verdicts.isEmpty == true, "blend verdicts   a deleted blend keeps nothing")
     }
 
     /// The instruments of the songs, and what a preset wants of them.

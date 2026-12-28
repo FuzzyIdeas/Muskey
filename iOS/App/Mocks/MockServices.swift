@@ -14,6 +14,21 @@ enum MockServices {
         }
     }
 
+    /// Plays Calm from a song that was judged, with three songs of its next queue excluded.
+    private static func playPreset(_ model: AppModel, _ kind: SongPreset.Verdict.Kind, id: String = "muskey.calm") {
+        model.face = .player
+        Task { @MainActor in
+            await model.sounds.refresh()
+            guard let preset = model.presets[id] else { return }
+            for song in model.newQueue(of: preset).suffix(3) { model.example(song).map { model.presets.judge($0, .excluded, in: id) } }
+            let songs = model.newQueue(of: model.presets[id] ?? preset)
+            guard let first = songs.first else { return }
+            model.example(first).map { model.presets.judge($0, kind, in: id) }
+            model.player.nextPreset(songs)
+            await model.player.play(first, context: .preset(id: id))
+        }
+    }
+
     static func model(scenario: String?) -> AppModel {
         let defaults = UserDefaults(suiteName: "mock")!
         defaults.removePersistentDomain(forName: "mock")
@@ -88,8 +103,12 @@ enum MockServices {
             }
         }
         // `--mock-presets` measures the mock songs, so Muskey's presets show. `--mock-presets=unmeasured` leaves out every fifth.
+        // `--mock-presets=playing` plays Calm from a liked song, with three other songs excluded, and `--mock-presets=excluded`
+        // plays it from a song that is excluded too. A queue needs 30 songs, so both go with `--scenario=library --albums=60`.
         if let presets = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--mock-presets") }) {
             measure(model, leavingSome: presets.hasSuffix("=unmeasured"))
+            if presets.hasSuffix("=playing") { playPreset(model, .liked) }
+            if presets.hasSuffix("=excluded") { playPreset(model, .excluded) }
             #if DEBUG
                 // The Studio Mac paints a new cover. `--preset-art=DIR` shows painted ones, and New cover gives one of them.
                 PresetArt.testFolder = FileManager.default.temporaryDirectory.appending(path: "preset-art")

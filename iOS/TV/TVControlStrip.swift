@@ -35,8 +35,11 @@ struct TVControlStrip: View {
         let instrumentsChanged = changes.instrumentsChanged
         let recording = player.playsRecording
         let compact = names != nil
-        let gap: CGFloat = compact ? 10 : 24
-        return HStack(spacing: compact ? 16 : 30) {
+        let judges = player.playedPreset != nil
+        // With Like, Dislike and Timing, the row only fits the screen with less space between its controls.
+        let crowded = judges && player.showsLyrics && !compact
+        let gap: CGFloat = compact || crowded ? 10 : 24
+        return HStack(spacing: compact ? 16 : crowded ? 20 : 30) {
             control(.previous, "Previous song", action: { player.previousSong(restart: true) }) {
                 RoundGlyph(systemImage: "backward.end")
             }
@@ -44,8 +47,14 @@ struct TVControlStrip: View {
                 RoundGlyph(systemImage: "forward.end")
             }
             .disabled(!player.songsAround.hasNext)
-            TVShuffleControl()
-                .focused(focus, equals: .shuffle)
+            // Under the enlarged lyrics, Dislike and Like take the places of Shuffle and Loop, so each side of the title keeps
+            // as many controls.
+            if !compact || !judges {
+                TVShuffleControl()
+                    .focused(focus, equals: .shuffle)
+            }
+            if judges { judge(.excluded) }
+            if judges, !compact { judge(.liked) }
             Spacer().frame(width: gap)
             // A recording has no lyrics, and the Mac separates no instruments from one.
             if !recording {
@@ -69,8 +78,12 @@ struct TVControlStrip: View {
                     .frame(width: Self.namesWidth)
                     .padding(.horizontal, 14)
             }
-            control(.loop, "Loop", action: player.pressLoop) {
-                LoopFace(on: changes.loopRange != nil, started: player.loopStart != nil)
+            if compact, judges {
+                judge(.liked)
+            } else {
+                control(.loop, "Loop", action: player.pressLoop) {
+                    LoopFace(on: changes.loopRange != nil, started: player.loopStart != nil)
+                }
             }
             Spacer().frame(width: gap)
             // A click up or down changes the key a semitone and the tempo 5 BPM here too, and Key and Tempo open their
@@ -91,6 +104,25 @@ struct TVControlStrip: View {
         }
         .disabled(player.song == nil)
         .environment(\.tvControlScale, compact ? Self.compactScale : TVControlStyle.scale)
+        // An album or an iPhone took over while Like or Dislike was focused: the focus goes to the control beside their place.
+        .onChange(of: judges) { _, shown in
+            guard !shown, remote.focus == .like || remote.focus == .dislike else { return }
+            Task { @MainActor in
+                // Shuffle and Loop are on the screen before the focus moves to one of them.
+                try? await Task.sleep(for: .milliseconds(60))
+                focus.wrappedValue = player.songsAround.canShuffle ? .shuffle : .loop
+            }
+        }
+    }
+
+    /// Like or Dislike for the song that plays in a preset, filled once it was pressed.
+    private func judge(_ kind: SongPreset.Verdict.Kind) -> some View {
+        let on = player.verdict == kind, name = kind == .liked ? "Like" : "Dislike"
+        return control(kind == .liked ? .like : .dislike, name, action: { player.judge(kind) }) {
+            RoundGlyph(systemImage: (kind == .liked ? "hand.thumbsup" : "hand.thumbsdown") + (on ? ".fill" : ""), tinted: on)
+        }
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// The controls' size while the lyrics are enlarged, and the room of the title between them.

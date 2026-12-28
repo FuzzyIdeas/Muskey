@@ -184,6 +184,67 @@ final class PresetPlacesUITests: SongsFaceTestCase {
         shoot("instruments-reset")
     }
 
+    /// The red minus of a closest song moves it to Excluded, and its arrow lets it in again.
+    func testExcludingAClosestSong() {
+        launch("library", ["--mock-presets", "--albums=60", "--album-view=grid"])
+        let tile = app.buttons["preset-tile.Calm"]
+        _ = tile.waitForExistence(timeout: 4)
+        for _ in 0 ..< 5 where !tile.exists || !tile.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        tile.press(forDuration: 0.8)
+        XCTAssertTrue(app.textFields["preset-name"].waitForExistence(timeout: 5))
+        let minuses = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'preset-exclude.'"))
+        for _ in 0 ..< 6 where !(minuses.firstMatch.exists && minuses.firstMatch.isHittable) { app.swipeUp(velocity: .slow) }
+        let minus = minuses.firstMatch
+        XCTAssertTrue(minus.isHittable)
+        XCTAssertGreaterThanOrEqual(minus.frame.height, 44)
+        shoot("preset-exclude")
+        let title = String(minus.identifier.dropFirst("preset-exclude.".count))
+        XCTAssertEqual(minus.label, "Exclude \(title)")
+        minus.tap()
+        XCTAssertTrue(app.buttons["preset-exclude.\(title)"].waitForNonExistence(timeout: 3))
+        let allow = app.buttons["preset-allow.\(title)"]
+        for _ in 0 ..< 6 where !(allow.exists && allow.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(allow.isHittable)
+        XCTAssertTrue(app.staticTexts["Excluded"].exists)
+        shoot("preset-excluded")
+        app.buttons["preset-save"].tap()
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        tile.press(forDuration: 0.8)
+        XCTAssertTrue(app.textFields["preset-name"].waitForExistence(timeout: 5))
+        for _ in 0 ..< 8 where !(allow.exists && allow.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(allow.isHittable, "Save keeps the exclusion")
+        allow.tap()
+        XCTAssertTrue(allow.waitForNonExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["Excluded"].exists)
+    }
+
+    /// Like and Dislike beside the key while a preset plays, and only then.
+    func testLikeAndDislikeOnTheRecord() {
+        // `launch` turns to the songs.
+        app = XCUIApplication.mock(["--scenario=library", "--mock-presets=playing", "--albums=60"])
+        app.launch()
+        let like = app.buttons["blend-like"], dislike = app.buttons["blend-dislike"]
+        XCTAssertTrue(like.waitForExistence(timeout: 10))
+        func becomes(_ element: XCUIElement, _ value: String) -> Bool {
+            for _ in 0 ..< 20 where element.value as? String != value { usleep(100_000) }
+            return element.value as? String == value
+        }
+        XCTAssertEqual(like.value as? String, "On")
+        XCTAssertEqual(dislike.value as? String, "Off")
+        shoot("blend-liked")
+        let key = app.descendants(matching: .any)["keyPill"].frame
+        like.tap()
+        XCTAssertTrue(becomes(like, "Off"))
+        let title = app.descendants(matching: .any)["title"], before = title.label
+        dislike.tap()
+        for _ in 0 ..< 30 where title.label == before { usleep(100_000) }
+        XCTAssertNotEqual(title.label, before, "Dislike goes on to the next song")
+        XCTAssertTrue(becomes(dislike, "Off"))
+        XCTAssertEqual(app.descendants(matching: .any)["keyPill"].frame.midX, key.midX, accuracy: 1)
+        shoot("blend-disliked")
+    }
+
     /// New cover on the preset's screen paints a picture, which stays with Save and can be removed.
     func testPaintingAPresetCover() {
         launch("library", ["--mock-presets", "--albums=60", "--album-view=grid", "--slow-paint"] + paintedCovers)

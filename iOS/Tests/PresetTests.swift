@@ -258,6 +258,155 @@ final class PresetTests: XCTestCase {
         XCTAssertTrue(navigation.topTemplate === controller.nowPlaying)
     }
 
+    // MARK: Like and Dislike
+
+    /// Plays a new queue of a preset from its first song.
+    private func playing(_ model: AppModel, _ id: String) async throws -> [Song] {
+        let songs = model.newQueue(of: try XCTUnwrap(model.presets[id]))
+        model.player.nextPreset(songs)
+        await model.player.play(try XCTUnwrap(songs.first), context: .preset(id: id))
+        return songs
+    }
+
+    func testDislikeSkipsTheSongAndKeepsItOut() async throws {
+        let model = await measuredModel(), player = model.player, id = "muskey.calm"
+        var shared = 0
+        model.presets.changedHere = { shared += 1 }
+        let songs = try await playing(model, id)
+        await player.next()
+        XCTAssertEqual(player.song?.id, songs[1].id)
+        XCTAssertTrue(player.canJudge)
+        XCTAssertNil(player.verdict)
+
+        player.judge(.excluded)
+        XCTAssertEqual(shared, 1, "the Mac gets it")
+        XCTAssertEqual(model.presets[id]?.changed, 0, "it isn't a change of the preset, which would win over a new name")
+        try await wait { player.song?.id != songs[1].id }
+        XCTAssertNil(player.verdict)
+        // The songs that played stay in front, and the new ones have none of them.
+        let list = player.contextSongs.map(\.id)
+        XCTAssertEqual(Array(list.prefix(2)), songs.prefix(2).map(\.id))
+        XCTAssertEqual(player.song?.id, list[2])
+        XCTAssertEqual(Set(list).count, list.count)
+        XCTAssertEqual(list.count, PresetMixer.length + 2)
+        for _ in 0 ..< 20 { XCTAssertFalse(model.newQueue(of: try XCTUnwrap(model.presets[id])).contains { $0.id == songs[1].id }) }
+        var passed: Set<String> = []
+        let closest = PresetMixer.closest(to: try XCTUnwrap(model.presets[id]), in: try XCTUnwrap(model.sounds.library), passed: &passed) { id in
+            model.library.song(id: id).flatMap(model.sounds.sound)
+        }
+        XCTAssertFalse(closest.songs.contains(songs[1].id))
+
+        // Previous goes back to it, and Dislike takes the exclusion back there without a skip.
+        await player.previous()
+        XCTAssertEqual(player.song?.id, songs[1].id)
+        XCTAssertEqual(player.verdict, .excluded)
+        player.excludedAt = nil
+        player.judge(.excluded)
+        XCTAssertNil(player.verdict)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(player.song?.id, songs[1].id)
+        XCTAssertEqual(player.contextSongs.map(\.id), list)
+        XCTAssertNil(model.presets[id]?.verdicts.values.first?.song)
+    }
+
+    /// The song stays for a moment while its record flies off, and a second press then doesn't take the exclusion back.
+    func testAQuickSecondDislikeDoesNothing() async throws {
+        let model = await measuredModel(), player = model.player, id = "muskey.calm"
+        let songs = try await playing(model, id)
+        var skips: [@MainActor () async -> Void] = []
+        player.judge(.excluded) { skips.append($0) }
+        player.judge(.excluded) { skips.append($0) }
+        XCTAssertEqual(skips.count, 1)
+        XCTAssertEqual(player.verdict, .excluded)
+        await skips[0]()
+        XCTAssertNotEqual(player.song?.id, songs[0].id)
+    }
+
+    func testLikeIsATogglePerPreset() async throws {
+        let model = await measuredModel(), player = model.player, id = "muskey.calm"
+        let songs = try await playing(model, id), list = player.contextSongs.map(\.id)
+        player.judge(.liked)
+        XCTAssertEqual(player.verdict, .liked)
+        XCTAssertEqual(model.presets[id]?.songs(.liked).map(\.title), [songs[0].title])
+        XCTAssertEqual(player.song?.id, songs[0].id)
+        XCTAssertEqual(player.contextSongs.map(\.id), list, "a like leaves the queue alone")
+        XCTAssertNil(model.presets["muskey.sleep"]?.verdict(on: try XCTUnwrap(model.sounds.sound(of: songs[0]))))
+        player.judge(.liked)
+        XCTAssertNil(player.verdict)
+        // Another list has nothing to like the song for.
+        await player.play(songs[0], context: .album(id: songs[0].albumID))
+        XCTAssertFalse(player.canJudge)
+        player.judge(.liked)
+        XCTAssertTrue(model.presets[id]?.songs(.liked).isEmpty == true)
+    }
+
+    /// The engine has the next song queued near the end of a song, and a Dislike replaces it.
+    func testDislikeReplacesTheSongQueuedForAGaplessStart() async throws {
+        let model = await measuredModel(), player = model.player, id = "muskey.calm"
+        let songs = try await playing(model, id)
+        player.judge(.excluded) { _ in }
+        let list = player.contextSongs.map(\.id)
+        XCTAssertEqual(list[0], songs[0].id)
+        XCTAssertEqual(list.count, PresetMixer.length + 1)
+        try XCTUnwrap((player.engine as? MockEngine)?.onEnd)()
+        try await wait { player.song?.id != songs[0].id }
+        XCTAssertEqual(player.song?.id, list[1], "the song that follows is the first of the new queue")
+    }
+
+    /// An editor that was open while a song was excluded keeps that with its Save, and a song that is added again plays again.
+    func testTheEditorKeepsWhatWasSaidMeanwhile() async throws {
+        let model = await measuredModel(), id = "muskey.calm"
+        var draft = try XCTUnwrap(model.presets[id])
+        let song = try XCTUnwrap(model.example(model.library.localSongs[3])), other = try XCTUnwrap(model.example(model.library.localSongs[4]))
+        model.presets.judge(song, .excluded, in: id)
+        draft.name = "Calmer"
+        draft.judge(other, .liked)
+        model.presets.save(draft)
+        let saved = try XCTUnwrap(model.presets[id])
+        XCTAssertEqual(saved.name, "Calmer")
+        XCTAssertEqual(saved.songs(.excluded).map(\.title), [song.title])
+        XCTAssertEqual(saved.songs(.liked).map(\.title), [other.title])
+        var again = saved
+        again.add(song)
+        XCTAssertEqual(again.examples.map(\.title), [song.title])
+        XCTAssertTrue(again.songs(.excluded).isEmpty)
+    }
+
+    /// In a preset, CarPlay has Like and Dislike in the places of Shuffle and Repeat song.
+    func testCarPlayLikesAndDislikes() async throws {
+        let model = await measuredModel(), id = "muskey.calm"
+        let controller = CarPlayController(model: model, navigation: OffscreenCarPlayNavigation())
+        defer { controller.invalidate() }
+        controller.start()
+        func labels() -> [String] { controller.nowPlaying.nowPlayingButtons.map { ($0 as? CPNowPlayingImageButton)?.image?.accessibilityLabel ?? "" } }
+        func selected(_ action: CarPlayAction) -> Bool? {
+            CarPlayAction.shown(for: model.player).firstIndex(of: action).map { controller.nowPlaying.nowPlayingButtons[$0].isSelected }
+        }
+        let songs = try await playing(model, id)
+        controller.playerChanged()
+        XCTAssertEqual(labels(), CarPlayAction.shown.map { $0 == .shuffle ? "Dislike" : $0 == .repeatSong ? "Like" : $0.label })
+        model.player.repeatSong = true
+        XCTAssertTrue(CarPlayAction.shown(for: model.player).contains(.repeatSong))
+        model.player.repeatSong = false
+        controller.playerChanged()
+        XCTAssertEqual(selected(.like), false)
+        controller.perform(.like)
+        XCTAssertEqual(selected(.like), true)
+        controller.perform(.dislike)
+        try await wait { model.player.song?.id != songs[0].id }
+        controller.playerChanged()
+        XCTAssertEqual(selected(.like), false)
+        XCTAssertEqual(selected(.dislike), false)
+        XCTAssertEqual(model.presets[id]?.songs(.excluded).map(\.title), [songs[0].title])
+        // A like that comes from another device lights the button.
+        let now = try XCTUnwrap(model.player.song)
+        model.presets.judge(try XCTUnwrap(model.example(now)), .liked, in: id)
+        try await wait { selected(.like) == true }
+        await model.player.play(songs[1], context: .album(id: songs[1].albumID))
+        controller.playerChanged()
+        XCTAssertEqual(labels(), CarPlayAction.shown.map(\.label))
+    }
+
     func testAPresetFromExamplesPicksSongsLikeThem() async throws {
         let model = await measuredModel(300)
         let library = try XCTUnwrap(model.sounds.library)

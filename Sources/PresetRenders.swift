@@ -122,6 +122,11 @@ import SwiftUI
             let made = PresetDraft(SongPreset(id: "edited", name: "Like “Night Ferry”", examples: examples([0, 1, 11, 20], presets)))
             write(PresetSheetView(model: editor(made)), "preset-editor", scheme, size: sheet)
             write(PresetSheetView(model: editor(made)), "preset-editor-live", scheme, size: sheet, live: true)
+            var judged = made
+            for (n, song) in examples([3, 45, 72], presets).enumerated() { judged.preset.judge(song, .excluded, now: Date(timeIntervalSince1970: Double(n))) }
+            for (n, song) in examples([0, 13, 24], presets).enumerated() { judged.preset.judge(song, .liked, now: Date(timeIntervalSince1970: Double(n))) }
+            write(PresetSheetView(model: editor(judged)), "preset-editor-judged", scheme, size: sheet)
+            write(PresetSheetView(model: editor(judged, query: "night fer")), "preset-editor-judged-search", scheme, size: sheet)
             var set = made
             set.preset.instruments = [.vocals: 0, .drums: 0.35, .piano: 1.5, .acousticGuitar: 1.3]
             let sliding = editor(set)
@@ -133,6 +138,10 @@ import SwiftUI
                   "preset-editor-waiting", scheme, size: sheet)
             write(PresetSheetView(model: editor(PresetDraft())), "preset-editor-new", scheme, size: sheet)
             if let sleep = presets.list["muskey.sleep"] {
+                var judged = PresetDraft(sleep)
+                for (n, song) in examples([3, 45], presets).enumerated() { judged.preset.judge(song, .excluded, now: Date(timeIntervalSince1970: Double(n))) }
+                for (n, song) in examples([13, 24], presets).enumerated() { judged.preset.judge(song, .liked, now: Date(timeIntervalSince1970: Double(n))) }
+                write(PresetSheetView(model: editor(judged)), "preset-editor-sleep-judged", scheme, size: sheet)
                 write(PresetSheetView(model: editor(PresetDraft(sleep))), "preset-editor-sleep", scheme, size: sheet)
                 PresetPainting.shared.preview(running: [sleep.id])
                 write(PresetSheetView(model: editor(PresetDraft(sleep))), "preset-editor-painting", scheme, size: sheet)

@@ -225,7 +225,8 @@ final class TVLibrary: CoverSupply, CoverSources {
         do {
             // Once the ones of the last launch are read, which would take the place of the Mac's.
             let version = await presets.version
-            try presets.take(list: await get("/api/presets", mac: mac), of: mac.id)
+            // What was said about a song while the Mac was away goes to it now.
+            if try presets.take(list: await get("/api/presets", mac: mac), of: mac.id) { await sendPresets(mac) }
             await loadPresetArt(mac)
             // An older Mac has none, and the queues go by the sound of the songs then.
             if let ties = try? await get("/api/presets/ties", mac: mac) { presets.take(ties: ties, of: mac.id) }
@@ -237,6 +238,34 @@ final class TVLibrary: CoverSupply, CoverSources {
         } catch {
             log.error("the presets didn't load: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    @ObservationIgnored private var presetsSending = false
+    @ObservationIgnored private var presetsAgain = false
+
+    /// Likes or excludes a song of a preset, here and on the Mac, which tells its other devices.
+    func judge(_ song: SongPreset.Example, _ kind: SongPreset.Verdict.Kind?, in id: String) {
+        presets.judge(song, kind, in: id)
+        guard let mac else { return }
+        Task { await sendPresets(mac) }
+    }
+
+    /// Sends the presets to the Mac, which keeps the newest of everything that was said about each song, and takes its list
+    /// back. While the Mac is away, they wait for the next refresh.
+    private func sendPresets(_ mac: MacInfo) async {
+        guard !TVMockLibrary.enabled else { return }
+        guard !presetsSending else {
+            presetsAgain = true
+            return
+        }
+        presetsSending = true
+        defer { presetsSending = false }
+        repeat {
+            presetsAgain = false
+            guard self.mac?.id == mac.id, let body = try? JSONEncoder().encode(presets.list),
+                  let answer = try? await send("/api/presets", body: body, mac: mac) else { return }
+            _ = try? presets.take(list: answer, of: mac.id)
+        } while presetsAgain
     }
 
     /// The painted covers of the presets, which stay in the caches. An older Mac has none.

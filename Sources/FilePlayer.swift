@@ -306,6 +306,16 @@ final class FilePlayer {
         queue = items
     }
 
+    /// Puts other songs after the one that plays, in place of the ones that waited there. The songs before it stay for
+    /// Previous. `keep` picks the songs of the rest that stay, right after the one that plays.
+    func follow(with urls: [URL], keep: (QueueItem) -> Bool = { _ in false }) {
+        let items = Self.playable(urls).map { QueueItem(url: $0, cached: $0.isFileURL ? nil : cache.song(for: $0)) }
+        let place = currentID == nil ? min(resume, queue.count) : index + 1
+        log.info("\(items.count, privacy: .public) other songs follow the one that plays")
+        queue = queue.prefix(place) + queue.dropFirst(place).filter(keep) + items
+        readDetails()
+    }
+
     /// Moves a song right after the one that plays.
     func playNext(_ id: UUID) {
         guard let item = queue.first(where: { $0.id == id }), id != currentID else { return }

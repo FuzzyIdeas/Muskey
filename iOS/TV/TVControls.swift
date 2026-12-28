@@ -6,7 +6,7 @@ import SwiftUI
 enum TVFocus: Hashable {
     case record, waveform
     // The row of controls.
-    case previous, next, shuffle, lyrics, timing, vocals, loop, key, tempo, instruments
+    case previous, next, shuffle, dislike, like, lyrics, timing, vocals, loop, key, tempo, instruments
     // The Key row.
     case keyDown, keyCircle, keyUp, lockKey
     // The Tempo row.
@@ -28,7 +28,7 @@ enum TVFocus: Hashable {
             self = .tempoStep(percent)
             return
         }
-        let all: [TVFocus] = [.record, .waveform, .previous, .next, .shuffle, .lyrics, .timing, .earlier, .timingValue, .later, .vocals, .loop, .key, .tempo, .instruments, .keyDown,
+        let all: [TVFocus] = [.record, .waveform, .previous, .next, .shuffle, .dislike, .like, .lyrics, .timing, .earlier, .timingValue, .later, .vocals, .loop, .key, .tempo, .instruments, .keyDown,
                               .keyCircle, .keyUp, .lockKey, .tempoValue, .lockTempo, .playAll, .lockInstruments]
         guard let focus = all.first(where: { "\($0)" == mock }) else { return nil }
         self = focus

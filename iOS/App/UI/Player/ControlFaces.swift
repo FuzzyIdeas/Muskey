@@ -72,13 +72,15 @@ struct SingGlyph: View {
     static let size: CGFloat = 58
     let systemImage: String
     var enabled = true
+    var color = Theme.ink
+    var fill = Theme.fill
 
     var body: some View {
         Image(systemName: systemImage)
             .font(.system(size: 22, weight: .semibold))
-            .foregroundStyle(Theme.ink.opacity(enabled ? 1 : 0.3))
+            .foregroundStyle(color.opacity(enabled ? 1 : 0.3))
             .frame(width: Self.size, height: Self.size)
-            .background(Theme.fill, in: .circle)
+            .background(fill, in: .circle)
     }
 }
 

@@ -24,6 +24,40 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
         var mark: Substring { SongSound.mark(sound) }
     }
 
+    /// What somebody said about a song while it played in the preset, or in the preset's editor.
+    struct Verdict: Codable, Equatable, Sendable {
+        enum Kind: String, Codable, Sendable {
+            /// The song never plays in the preset again, and songs that sound like it play less.
+            case excluded
+            /// The song and its artist play more. It counts for less than an example: the preset picked the song itself, so
+            /// ranges fitted to such songs would only get narrower.
+            case liked
+        }
+
+        /// Nil once it was taken back, which the other devices have to learn.
+        var kind: Kind?
+        /// In seconds since 1970. Each song keeps its newest verdict when two devices meet.
+        var at: Double
+        /// The song with its measures, which outlive the file. Nil once the verdict was taken back.
+        var song: Example?
+
+        init(_ kind: Kind?, _ song: Example, at: Double) {
+            self.kind = kind
+            self.at = at
+            self.song = kind == nil ? nil : song
+        }
+
+        private enum Key: String, CodingKey { case kind, at, song }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: Key.self)
+            at = try values.decode(Double.self, forKey: .at)
+            song = try values.decodeIfPresent(Example.self, forKey: .song)
+            // A verdict of a newer version says nothing here.
+            kind = song == nil ? nil : (try values.decodeIfPresent(String.self, forKey: .kind)).flatMap(Kind.init(rawValue:))
+        }
+    }
+
     var id: String
     var name: String
     var examples: [Example] = []
@@ -33,6 +67,8 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
     /// songs with it out of the queue, 1 says nothing about it, and more than 1 prefers the songs with a lot of it. The
     /// others are what the examples have in common.
     var instruments: [SongTrait: Double] = [:]
+    /// What was said about its songs, by `SongSound.id`.
+    private(set) var verdicts: [String: Verdict] = [:]
     /// When it was made and last changed, in seconds since 1970. Muskey's presets were made before every other.
     var made: Double
     var changed: Double
@@ -52,7 +88,7 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
         changed = made
     }
 
-    private enum Key: String, CodingKey { case id, name, examples, ranges, instruments, made, changed, removed, art }
+    private enum Key: String, CodingKey { case id, name, examples, ranges, instruments, verdicts, made, changed, removed, art }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
@@ -65,6 +101,7 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
         if let instruments = try values.decodeIfPresent([String: Double].self, forKey: .instruments) {
             self.instruments = Dictionary(uniqueKeysWithValues: instruments.compactMap { key, value in SongTrait(rawValue: key).map { ($0, value) } })
         }
+        verdicts = try values.decodeIfPresent([String: Verdict].self, forKey: .verdicts) ?? [:]
         made = try values.decodeIfPresent(Double.self, forKey: .made) ?? 0
         changed = try values.decodeIfPresent(Double.self, forKey: .changed) ?? made
         removed = try values.decodeIfPresent(Bool.self, forKey: .removed)
@@ -85,10 +122,49 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
         if !instruments.isEmpty || isStarter {
             try values.encode(Dictionary(uniqueKeysWithValues: instruments.map { ($0.key.rawValue, $0.value) }), forKey: .instruments)
         }
+        if !verdicts.isEmpty { try values.encode(verdicts, forKey: .verdicts) }
         try values.encode(made, forKey: .made)
         try values.encode(changed, forKey: .changed)
         try values.encodeIfPresent(removed, forKey: .removed)
         try values.encodeIfPresent(art, forKey: .art)
+    }
+
+    // MARK: Songs that were liked or excluded
+
+    func verdict(on sound: String) -> Verdict.Kind? { verdicts.isEmpty ? nil : verdicts[SongSound.id(sound)]?.kind }
+
+    /// The songs with a verdict, the newest first.
+    func songs(_ kind: Verdict.Kind) -> [Example] {
+        verdicts.filter { $0.value.kind == kind }.sorted { ($0.value.at, $0.key) > ($1.value.at, $1.key) }.compactMap(\.value.song)
+    }
+
+    /// Likes or excludes a song, or takes that back with nil.
+    mutating func judge(_ song: Example, _ kind: Verdict.Kind?, now: Date = Date()) {
+        let id = SongSound.id(song.sound), before = verdicts[id]
+        guard before?.kind != kind else { return }
+        verdicts[id] = Verdict(kind, song, at: max(now.timeIntervalSince1970, (before?.at ?? 0) + 0.001))
+        settle()
+    }
+
+    /// Takes the verdicts of another copy of the preset in, the newest of each song.
+    mutating func take(_ others: [String: Verdict]) {
+        verdicts.merge(others) { a, b in a.at == b.at ? (a.kind?.rawValue ?? "" >= b.kind?.rawValue ?? "" ? a : b) : a.at > b.at ? a : b }
+        settle()
+    }
+
+    mutating func forgetVerdicts() { verdicts = [:] }
+
+    /// Makes a song an example of the preset, which lets an excluded one in again.
+    mutating func add(_ example: Example) {
+        if verdict(on: example.sound) == .excluded { judge(example, nil) }
+        if !examples.contains(where: { $0.mark == example.mark }) { examples.append(example) }
+    }
+
+    /// An excluded song is no example of the preset, unless the preset has nothing else to pick songs by.
+    private mutating func settle() {
+        guard !examples.isEmpty, verdicts.values.contains(where: { $0.kind == .excluded }) else { return }
+        let left = examples.filter { verdict(on: $0.sound) != .excluded }
+        if !left.isEmpty || !ranges.isEmpty || !instruments.isEmpty { examples = left }
     }
 
     // MARK: Muskey's presets
@@ -149,7 +225,7 @@ struct SongPreset: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// The presets of a library, shared by its devices: each device keeps every change with its time, and the newer change of
-/// each preset wins when two lists meet.
+/// each preset wins when two lists meet. What was said about its songs is kept song by song.
 struct SongPresetList: Codable, Equatable, Sendable {
     /// The presets that were made, changed or deleted, by id. A preset of Muskey's is here only once it was changed.
     private(set) var presets: [String: SongPreset] = [:]
@@ -157,18 +233,34 @@ struct SongPresetList: Codable, Equatable, Sendable {
     /// The presets to show, the oldest first, with Muskey's before the others.
     var shown: [SongPreset] {
         let own = presets.values.filter { !$0.isStarter && $0.removed != true }.sorted { ($0.made, $0.id) < ($1.made, $1.id) }
-        return SongPreset.starters.compactMap { starter in presets[starter.id].map { $0.removed == true ? nil : $0 } ?? starter } + own
+        return SongPreset.starters.compactMap { starter in self[starter.id].flatMap { $0.removed == true ? nil : $0 } } + own
     }
 
     /// The painted pictures of the other presets, which a new one has to differ from.
     func arts(besides id: String) -> [SongPreset.Art] { shown.filter { $0.id != id }.compactMap(\.art) }
 
-    subscript(_ id: String) -> SongPreset? { presets[id] ?? SongPreset.starters.first { $0.id == id } }
+    subscript(_ id: String) -> SongPreset? {
+        guard let kept = presets[id] else { return SongPreset.starters.first { $0.id == id } }
+        // A preset of Muskey's that nobody changed is only here for what was said about its songs.
+        guard kept.changed == 0, kept.isStarter, var starter = SongPreset.starters.first(where: { $0.id == id }) else { return kept }
+        starter.take(kept.verdicts)
+        return starter
+    }
 
     mutating func save(_ preset: SongPreset, now: Date = Date()) {
         var preset = preset
         preset.changed = max(now.timeIntervalSince1970, (presets[preset.id]?.changed ?? 0) + 0.001)
+        // An editor that was open meanwhile doesn't know what was said about the songs that played.
+        if preset.removed != true, let kept = presets[preset.id] { preset.take(kept.verdicts) }
         presets[preset.id] = preset
+    }
+
+    /// Likes or excludes a song of a preset. It isn't a change of the preset, which would win over a new name or new songs
+    /// that another device gave it.
+    mutating func judge(_ song: SongPreset.Example, _ kind: SongPreset.Verdict.Kind?, in id: String, now: Date = Date()) {
+        guard var preset = self[id], preset.removed != true else { return }
+        preset.judge(song, kind, now: now)
+        presets[id] = preset
     }
 
     mutating func remove(_ id: String, now: Date = Date()) {
@@ -176,6 +268,7 @@ struct SongPresetList: Codable, Equatable, Sendable {
         preset.removed = true
         preset.examples = []
         preset.instruments = [:]
+        preset.forgetVerdicts()
         preset.art = nil
         save(preset, now: now)
     }
@@ -184,8 +277,15 @@ struct SongPresetList: Codable, Equatable, Sendable {
     @discardableResult
     mutating func merge(_ other: SongPresetList) -> Bool {
         var changed = false
-        for (id, preset) in other.presets where preset.changed > (presets[id]?.changed ?? -1) {
-            presets[id] = preset
+        for (id, preset) in other.presets {
+            let mine = presets[id]
+            var newer = preset.changed > (mine?.changed ?? -1) ? preset : mine!
+            if newer.removed != true {
+                newer.take(mine?.verdicts ?? [:])
+                newer.take(preset.verdicts)
+            }
+            guard newer != mine else { continue }
+            presets[id] = newer
             changed = true
         }
         return changed
@@ -308,6 +408,68 @@ enum PresetMixer {
         return (worth, barred)
     }
 
+    // MARK: What the likes and the exclusions teach
+
+    /// What was said about the preset's songs, for every song of the library.
+    struct Lessons {
+        /// How many standard deviations worse a song matches for sounding like the excluded ones, or better for being liked.
+        var worth: [Double]
+        var excluded: Set<Int> = [], liked: Set<Int> = []
+    }
+
+    /// Every song with a verdict, and every example, has a vote on the songs that sound like it. A song that sounds like the
+    /// excluded ones and like none of the others loses the most, and one that sounds like none of them loses nothing. The
+    /// songs that match best by `scores` have a small vote for each other, or a single excluded song would take everything
+    /// like it out of a preset without examples.
+    static func lessons(_ preset: SongPreset, in library: SoundLibrary, scores: [Double]) -> Lessons? {
+        guard preset.verdicts.values.contains(where: { $0.kind != nil }) else { return nil }
+        func count(_ direction: [Float], in votes: inout [Double], same: ((Int) -> Void)? = nil) {
+            for (i, likeness) in library.likeness(to: direction).enumerated() {
+                votes[i] += exp((Double(likeness) - 1) / hearing)
+                if likeness > sameSong { same?(i) }
+            }
+        }
+        let none = [Double](repeating: 0, count: library.count)
+        func votes(_ songs: [SongPreset.Example], same: ((Int) -> Void)? = nil) -> [Double] {
+            songs.reduce(into: none) { votes, song in
+                if let sound = SongSound(text: song.sound) { count(library.read(sound, bpm: song.bpm).direction, in: &votes, same: same) }
+            }
+        }
+        var lessons = Lessons(worth: [])
+        let against = votes(preset.songs(.excluded)) { lessons.excluded.insert($0) }
+        let liked = votes(preset.songs(.liked)) { lessons.liked.insert($0) }, wanted = votes(preset.examples)
+        let best = scores.indices.filter { !lessons.excluded.contains($0) }.sorted { (scores[$0], $1) > (scores[$1], $0) }.prefix(length * 2)
+        let crowd = best.reduce(into: none) { votes, i in library.direction(of: library.ids[i]).map { count($0, in: &votes) } }
+        lessons.worth = library.ids.indices.map { i in
+            let kept = liked[i] + wanted[i] + standing * crowd[i]
+            return -harm * max(against[i] - kept, 0) / (against[i] + kept + 0.08) + (lessons.liked.contains(i) ? 0.8 : 0)
+        }
+        return lessons
+    }
+
+    /// How alike two files of one song are at least. The files of two different songs are never this alike.
+    private static let sameSong: Float = 0.98
+    /// How fast a vote fades with the likeness of two songs.
+    private static let hearing = 0.18
+    /// The vote of each of the best matches, and how many standard deviations a song loses at most.
+    private static let standing = 0.05, harm = 2.0
+
+    /// How much more or less often the songs of an artist play, by their first name (`lead`). One excluded song is about the
+    /// song. From two on, it is about the artist, unless as many of their songs were liked or are examples.
+    static func favour(_ preset: SongPreset) -> [String: Double] {
+        var liked: [String: Int] = [:], excluded: [String: Int] = [:]
+        for song in preset.songs(.liked) { liked[lead(song.artist), default: 0] += 1 }
+        for song in preset.songs(.excluded) { excluded[lead(song.artist), default: 0] += 1 }
+        for song in preset.examples where excluded[lead(song.artist)] != nil { excluded[lead(song.artist)]! -= 1 }
+        return Dictionary(uniqueKeysWithValues: Set(liked.keys).union(excluded.keys).subtracting(nobody).map { name in
+            let sum = liked[name, default: 0] - max(excluded[name, default: 0], 0)
+            return (name, sum > 0 ? min(1 + 0.5 * Double(sum), 2.5) : sum < -1 ? max(pow(0.35, Double(-sum)), 0.02) : 1)
+        }).filter { $0.value != 1 }
+    }
+
+    /// The names of artists that say nothing about who plays.
+    private static let nobody: Set<String> = ["", "various artists", "various", "unknown artist"]
+
     /// The most of an instrument that a song without it is measured to have.
     private static let trace = 0.1
 
@@ -331,13 +493,21 @@ enum PresetMixer {
         /// The songs that come after them and are still over the library's mean, for the queue to have more by an artist whose
         /// other songs match well.
         var more: [String] = []
+        /// The songs that somebody liked, and how much more or less often an artist's songs play (`favour`).
+        var liked: Set<String> = []
+        var favour: [String: Double] = [:]
+
+        /// How much likelier a song is drawn for what was said about it and its artist.
+        func pull(_ id: String, by artist: String) -> Double { (liked.contains(id) ? 2 : 1) * (favour.isEmpty ? 1 : favour[PresetMixer.lead(artist)] ?? 1) }
     }
 
     static func pool(_ preset: SongPreset, in library: SoundLibrary, among allowed: (String) -> Bool = { _ in true }) -> Pool {
         let wishes = Self.wishes(preset, in: library)
         var scores = Self.scores(preset, in: library)
         if !preset.instruments.isEmpty { scores = standard(zip(scores, wishes.worth).map { $0 + $1 }) }
-        let open = library.ids.indices.filter { allowed(library.ids[$0]) }, clean = open.filter { wishes.barred[$0] <= 0 }
+        let lessons = lessons(preset, in: library, scores: scores)
+        if let lessons { scores = zip(scores, lessons.worth).map { $0 + $1 } }
+        let open = library.ids.indices.filter { lessons?.excluded.contains($0) != true && allowed(library.ids[$0]) }, clean = open.filter { wishes.barred[$0] <= 0 }
         let enough = clean.count >= fewestWithout
         if !enough { for i in open { scores[i] -= 20 * wishes.barred[i] } }
         let order = (enough ? clean : open).sorted { (scores[$0], library.ids[$1]) > (scores[$1], library.ids[$0]) }
@@ -348,7 +518,8 @@ enum PresetMixer {
         let most = min(library.count / 12, preset.instruments.isEmpty ? .max : length * 3)
         let count = min(max(good, least), max(least, most))
         return Pool(best: order.prefix(count).map { library.ids[$0] },
-                    more: order.dropFirst(count).prefix { scores[$0] > 0.4 }.prefix(count * 2).map { library.ids[$0] })
+                    more: order.dropFirst(count).prefix { scores[$0] > 0.4 }.prefix(count * 2).map { library.ids[$0] },
+                    liked: Set((lessons?.liked ?? []).map { library.ids[$0] }), favour: lessons == nil ? [:] : favour(preset))
     }
 
     /// The songs that match a preset the best, for its editor, and whether Refresh has others to show.
@@ -358,7 +529,7 @@ enum PresetMixer {
     }
 
     /// The songs that match the best, without the ones that the preset was made from and without `passed`, which Refresh took
-    /// off the list, by their marks. Once every song was passed, the list starts over. A song that the library has in several
+    /// off the list, by their marks, and never an excluded song. Once every song was passed, the list starts over. A song that the library has in several
     /// albums comes once.
     static func closest(to preset: SongPreset, in library: SoundLibrary, passed: inout Set<String>, most: Int = 12, sound: (String) -> String?) -> Closest {
         var seen = Set(preset.examples.map { String($0.mark) })
@@ -467,7 +638,7 @@ enum PresetMixer {
         func price(_ rank: Int) -> Double { fade * Double(rank) / Double(max(pool.best.count, 1)) }
         let all = (pool.best + pool.more).enumerated().compactMap { rank, id -> (item: SmartShuffle.Item, song: Candidate, rank: Int)? in
             guard id != after?.id, let (item, title) = song(id) else { return nil }
-            return (item, Candidate(id: item.id, names: Names(artist: item.artist, title: title), weight: exp(-price(rank)) * (seldom.contains(item.id) ? repeats : 1),
+            return (item, Candidate(id: item.id, names: Names(artist: item.artist, title: title), weight: exp(-price(rank)) * (seldom.contains(item.id) ? repeats : 1) * pool.pull(id, by: item.artist),
                                     direction: item.sound?.direction ?? []), rank)
         }
         let cast = cast(all.map(\.song), ties: ties, using: &random)
@@ -478,7 +649,7 @@ enum PresetMixer {
         let choice = SmartShuffle.Choice(
             // The same odds as in the draw, as costs. A song that mixes with everything would come back in every queue, so a
             // repeat costs twice as much here.
-            prices: songs.map { price($0.rank) + (seldom.contains($0.item.id) ? -2 * log(repeats) : 0) },
+            prices: songs.map { price($0.rank) + (seldom.contains($0.item.id) ? -2 * log(repeats) : 0) - log(pool.pull($0.item.id, by: $0.item.artist)) },
             titles: songs.map { song in
                 let key = key(song.song.names)
                 titles[key] = titles[key] ?? titles.count
@@ -512,7 +683,7 @@ enum PresetMixer {
     /// Whose song it is. Songs of a compilation without artists of their own have nothing in common, so each counts alone.
     private static func artist(_ names: Names) -> String {
         let name = lead(names.artist)
-        return ["", "various artists", "various", "unknown artist"].contains(name) ? name + "\u{1F}" + names.title.lowercased() : name
+        return nobody.contains(name) ? name + "\u{1F}" + names.title.lowercased() : name
     }
 
     /// The first artist of a song that several made together.

@@ -159,6 +159,7 @@ struct TurntableDeck: View {
                 .frame(width: Self.size, height: Self.size)
                 // On the rims, where the tonearm never passes.
                 .modifier(RecordControls(diameter: Self.size * 0.9, label: 0.66))
+                .modifier(BlendVerdictCorners(palette: palette))
             ZStack {
                 Details(track: track, ticking: spinning, palette: palette)
                     .id(song)

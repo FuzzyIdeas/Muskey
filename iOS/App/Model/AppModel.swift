@@ -824,6 +824,8 @@ final class Player {
     private(set) var shuffleOrder: [String]?
     /// The songs of the preset that plays, by id, in the order that they play.
     private(set) var presetSongs: [String] = []
+    /// When Dislike last went on to another song.
+    @ObservationIgnored var excludedAt: Date?
     /// The queue that the next `begin` of a preset takes.
     private var pendingPreset: [String]?
     /// The order that the next `begin` takes, from `shuffle`.
@@ -1571,6 +1573,22 @@ final class Player {
         orderSave = .idle
         refreshLevel()
         return true
+    }
+
+    /// The song that plays was excluded from its preset, which changes what the preset picks: a new queue follows the song.
+    /// The songs that played stay before it, so Previous goes back to it and Dislike can take the exclusion back there.
+    func leaveExcluded() {
+        guard case let .preset(id) = context, let song, let model, let preset = model.presets[id] else { return }
+        let played = presetSongs.firstIndex(of: song.id).map { Array(presetSongs[...$0]) } ?? [song.id]
+        var rest = model.newQueue(of: preset, after: song, without: Set(played)).map(\.id)
+        // No other song matches, so what was left of the queue plays on, without a copy of the song in another album.
+        if rest.isEmpty {
+            rest = presetSongs.dropFirst(played.count).filter { id in
+                library.song(id: id).flatMap(model.sounds.sound).map { preset.verdict(on: $0) != .excluded } ?? true
+            }
+        }
+        presetSongs = played + rest
+        updateUpcoming(now: true)
     }
 
     /// The list plays in its own order again, from the song that plays.

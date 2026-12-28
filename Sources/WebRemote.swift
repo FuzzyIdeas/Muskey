@@ -53,6 +53,8 @@ struct WebNotes: Encodable {
     var shuffle: () -> String? = { nil }
     /// Plays a preset by its id, and gives the reason when it can't.
     var playPreset: ((String) -> String?)?
+    /// Likes or dislikes the song that plays in its preset, or takes that back, and gives the reason when it can't.
+    var judge: (SongPreset.Verdict.Kind) -> String? = { _ in "Muskey is closing" }
     /// Sets an instrument's volume, from 0 to 1.5, as a scroll over its circle does in the HUD.
     var volume: (Stem, Double) -> Void = { _, _ in }
     /// The phone changes the instruments, before the change itself: the steps back of their stems fade.
@@ -179,6 +181,9 @@ struct WebNotes: Encodable {
         var album: String? = nil
         /// The preset whose queue Muskey Player plays, by its id.
         var preset: String? = nil
+        /// Like and Dislike work on the song that plays, and what was said about it: `liked` or `excluded`.
+        var judges: Bool? = nil
+        var verdict: String? = nil
 
         struct Loop: Encodable {
             let start: Double
@@ -273,6 +278,8 @@ struct WebNotes: Encodable {
         "pianokeys.inverse", "tuningfork", "bell.fill", "sparkles",
         // The Shuffling glyph of the record's long press.
         "shuffle",
+        // Like and Dislike while a preset plays.
+        "hand.thumbsup", "hand.thumbsup.fill", "hand.thumbsdown", "hand.thumbsdown.fill",
         // The count of a pasted list's unavailable songs, which opens the reasons for them.
         "info.circle",
     ]
@@ -1024,6 +1031,11 @@ struct WebNotes: Encodable {
             let refusal = await MainActor.run { () -> String? in shared.playPreset.map { $0(preset) } ?? "Muskey is closing" }
             if let refusal { return .text(refusal, status: 409) }
             return json(["ok": true])
+        case "api/presets" where request.method == "POST" && id == "judge":
+            guard let body = try? JSONDecoder().decode([String: String].self, from: request.body),
+                  let kind = body["verdict"].flatMap(SongPreset.Verdict.Kind.init(rawValue:)) else { return .text("No verdict", status: 400) }
+            if let refusal = await MainActor.run(body: { shared.judge(kind) }) { return .text(refusal, status: 409) }
+            return WebResponse(status: 204)
         case "api/presets" where reads && id == "ties":
             // How related the library's artists are, for the queues that the Apple TV makes.
             return json(ArtistTiesStore.shared.ties)

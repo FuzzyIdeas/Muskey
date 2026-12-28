@@ -27,6 +27,16 @@ final class PresetStore {
         changedHere?()
     }
 
+    /// Likes or excludes a song of a preset, or takes that back with nil.
+    func judge(_ song: SongPreset.Example, _ kind: SongPreset.Verdict.Kind?, in id: String) {
+        var judged = list
+        judged.judge(song, kind, in: id)
+        guard judged != list else { return }
+        list = judged
+        store()
+        changedHere?()
+    }
+
     func remove(_ id: String) {
         list.remove(id)
         store()
@@ -63,10 +73,10 @@ extension AppModel {
     var shownPresets: [SongPreset] { sounds.ready ? presets.list.shown : [] }
 
     /// A new queue of songs that match the preset, where each song leads into the next one. Different every time. It follows
-    /// the song `after`, when one plays on.
-    func newQueue(of preset: SongPreset, after: Song? = nil) -> [Song] {
+    /// the song `after`, when one plays on, and never has the songs of `without`, by id.
+    func newQueue(of preset: SongPreset, after: Song? = nil, without: Set<String> = []) -> [Song] {
         guard let measured = sounds.library, sounds.ready else { return [] }
-        let pool = PresetMixer.pool(preset, in: measured) { id in self.library.song(id: id).map(self.canPlay) == true }
+        let pool = PresetMixer.pool(preset, in: measured) { id in !without.contains(id) && self.library.song(id: id).map(self.canPlay) == true }
         var random = SystemRandomNumberGenerator()
         let seldom = Set(presets.lastQueue[preset.id] ?? []).union(library.recentIDs.prefix(PresetMixer.length))
         let queue = PresetMixer.queue(of: pool, song: { id in self.library.song(id: id).map { (self.shuffleItem($0), $0.title) } }, seldom: seldom,
@@ -173,6 +183,37 @@ extension AppModel {
                 throw PresetMacFailure(shown: reason)
             }
         }, done: done)
+    }
+}
+
+// MARK: Like and Dislike
+
+/// What somebody says about the song that plays in a preset, from Now Playing and from the car.
+extension Player {
+    /// The preset that plays, and the song that plays as an example of it. Nil for another list and for a deleted preset.
+    private var judged: (preset: SongPreset, song: SongPreset.Example)? {
+        guard case let .preset(id) = context, let song, let model, let preset = model.presets[id], preset.removed != true,
+              let example = model.example(song) else { return nil }
+        return (preset, example)
+    }
+
+    var canJudge: Bool { judged != nil }
+
+    /// What was said about the song in the preset that plays.
+    var verdict: SongPreset.Verdict.Kind? { judged.flatMap { $0.preset.verdict(on: $0.song.sound) } }
+
+    /// Like and Dislike: the second press of the same one takes it back. A song that is excluded gives way to the next one
+    /// of a new queue, through `skip`, which a view can animate.
+    func judge(_ kind: SongPreset.Verdict.Kind, skip: (@escaping @MainActor () async -> Void) -> Void = { play in Task { @MainActor in await play() } }) {
+        guard let judged else { return }
+        // A quick second press would take the exclusion back while the record flies off, or exclude the next song too.
+        if let excludedAt, Date.now.timeIntervalSince(excludedAt) < 1 { return }
+        let back = judged.preset.verdict(on: judged.song.sound) == kind
+        model?.presets.judge(judged.song, back ? nil : kind, in: judged.preset.id)
+        guard !back, kind == .excluded else { return }
+        excludedAt = .now
+        leaveExcluded()
+        if hasNext { skip { await self.next() } }
     }
 }
 

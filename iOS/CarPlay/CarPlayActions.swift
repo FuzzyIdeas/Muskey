@@ -3,7 +3,7 @@ import UIKit
 
 /// The custom buttons of CarPlay's Now Playing, in screen order.
 enum CarPlayAction: CaseIterable {
-    case keyDown, keyUp, vocals, shuffle, repeatSong, fromTheStart
+    case keyDown, keyUp, vocals, shuffle, repeatSong, fromTheStart, like, dislike
 
     /// The buttons that Now Playing shows: five at most, which is all that CarPlay shows. The build with Vocals leaves out
     /// From the start, since the Previous button also starts the song again after its first 3 seconds.
@@ -12,6 +12,14 @@ enum CarPlayAction: CaseIterable {
     #else
         static let shown: [CarPlayAction] = [.keyDown, .keyUp, .vocals, .shuffle, .repeatSong]
     #endif
+
+    /// The buttons for what plays. In a preset, Dislike and Like take the places of Shuffle, which only makes another queue of
+    /// it, and of Repeat song. A song that repeats keeps Repeat song, which turns it off.
+    @MainActor
+    static func shown(for player: Player) -> [CarPlayAction] {
+        guard player.canJudge else { return shown }
+        return shown.map { $0 == .shuffle ? .dislike : $0 == .repeatSong && !player.repeatSong ? .like : $0 }
+    }
 
     /// Accessibility label, from the copy draft.
     var label: String {
@@ -22,6 +30,8 @@ enum CarPlayAction: CaseIterable {
         case .shuffle: "Shuffle"
         case .repeatSong: "Repeat song"
         case .fromTheStart: "From the start"
+        case .like: "Like"
+        case .dislike: "Dislike"
         }
     }
 
@@ -34,6 +44,8 @@ enum CarPlayAction: CaseIterable {
         case .shuffle: "shuffle"
         case .repeatSong: "repeat.1"
         case .fromTheStart: "arrow.counterclockwise"
+        case .like: "hand.thumbsup"
+        case .dislike: "hand.thumbsdown"
         }
     }
 
@@ -48,17 +60,21 @@ enum CarPlayAction: CaseIterable {
         case .shuffle: if player.isShuffled { player.playInOrder() } else { player.reshuffle() }
         case .repeatSong: player.repeatSong.toggle()
         case .fromTheStart: player.fromTheStart()
+        case .like: player.judge(.liked)
+        case .dislike: player.judge(.excluded)
         }
     }
 
     /// Vocals shows as selected while the vocals are off, Shuffle while the list plays shuffled, Repeat song while it
-    /// repeats.
+    /// repeats, and Like and Dislike for what was said about the song.
     @MainActor
     func isSelected(_ player: Player) -> Bool {
         switch self {
         case .vocals: player.vocalsOff
         case .shuffle: player.isShuffled
         case .repeatSong: player.repeatSong
+        case .like: player.verdict == .liked
+        case .dislike: player.verdict == .excluded
         default: false
         }
     }
@@ -70,6 +86,7 @@ enum CarPlayAction: CaseIterable {
         case .keyDown: return player.semitones > -12
         case .keyUp: return player.semitones < 12
         case .shuffle: return player.isShuffled || player.canShuffle
+        case .like, .dislike: return player.canJudge
         default: return true
         }
     }

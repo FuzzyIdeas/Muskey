@@ -4,8 +4,9 @@ import os
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "TVPresets")
 
 /// The presets that the Mac shares with its devices (`/api/presets`) and how its songs sound (`/api/sounds`), which pick
-/// the songs of a preset. Both stay in the caches, so the presets show at launch before the Mac answers. The TV only
-/// plays the presets, which are made and changed on the Mac, the iPhone and the iPad.
+/// the songs of a preset. Both stay in the caches, so the presets show at launch before the Mac answers. The TV plays the
+/// presets and takes what somebody says about their songs (`judge`). They are made and changed on the Mac, the iPhone and
+/// the iPad.
 @MainActor @Observable
 final class TVPresets {
     /// The presets to show, Muskey's first and the newest last: none until enough songs are measured.
@@ -68,7 +69,10 @@ final class TVPresets {
                  ties: Self.read(ArtistTies.self, "ties", of: id))
             }.value
             guard macID == id else { return }
-            if let kept = kept.list { list = kept }
+            if var kept = kept.list {
+                kept.merge(list)
+                list = kept
+            }
             if let kept = kept.measures { measures = kept }
             if let kept = kept.ties { ties = ArtistTies.Index(kept) }
             compare()
@@ -76,13 +80,24 @@ final class TVPresets {
         }
     }
 
-    /// The Mac's list of presets, which already has the changes of its other devices.
-    func take(list data: Data, of id: String) throws {
+    /// The Mac's list of presets, which already has the changes of its other devices. True when the Mac doesn't know something
+    /// that was said here yet.
+    @discardableResult
+    func take(list data: Data, of id: String) throws -> Bool {
         let new = try JSONDecoder().decode(SongPresetList.self, from: data)
-        guard macID == id, new != list else { return }
-        list = new
-        show()
-        Self.keep(data, "presets", of: id)
+        guard macID == id else { return false }
+        var merged = list
+        if merged.merge(new) {
+            list = merged
+            show()
+            keepList()
+        }
+        return merged != new
+    }
+
+    private func keepList() {
+        guard let macID, !TVMockLibrary.enabled, let data = try? JSONEncoder().encode(list) else { return }
+        Self.keep(data, "presets", of: macID)
     }
 
     /// How related the artists of the Mac's library are.
@@ -99,6 +114,18 @@ final class TVPresets {
         compare()
         Self.keep(data, "sounds", of: id)
     }
+
+    // MARK: Likes and dislikes
+
+    /// Likes or excludes a song of a preset, or takes that back with nil. `TVLibrary` tells the Mac.
+    func judge(_ song: SongPreset.Example, _ kind: SongPreset.Verdict.Kind?, in id: String) {
+        list.judge(song, kind, in: id)
+        show()
+        keepList()
+    }
+
+    /// The measures of a song, by the library's id of it.
+    func sound(of id: String) -> String? { listed[id].flatMap { measures.songs?[$0.entry] } }
 
     // MARK: Songs
 
@@ -170,16 +197,23 @@ extension TVLibrary {
     var presetSongs: [Song] { albums.dropLast(hiddenCount).filter { !$0.session }.flatMap(\.songs) }
 
     /// A new queue of songs that match the preset, where each song leads into the next one. Different every time. It follows
-    /// the song `after`, when one plays.
-    func newQueue(of preset: SongPreset, after: Song? = nil) -> [Song] {
+    /// the song `after`, when one plays, and leaves out `heard`, the songs that played already.
+    func newQueue(of preset: SongPreset, after: Song? = nil, without heard: Set<String> = []) -> [Song] {
         guard let sounds = presets.sounds, sounds.count >= PresetMixer.fewest else { return [] }
         let songs = Dictionary(presetSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let pool = PresetMixer.pool(preset, in: sounds) { songs[$0] != nil }
+        let pool = PresetMixer.pool(preset, in: sounds) { songs[$0] != nil && !heard.contains($0) }
         var random = SystemRandomNumberGenerator()
         let queue = PresetMixer.queue(of: pool, song: { id in songs[id].map { (self.shuffleItem($0), $0.title) } },
                                       seldom: Set(presets.lastQueue[preset.id] ?? []), after: after.map(shuffleItem), ties: presets.ties.tie, using: &random)
         presets.lastQueue[preset.id] = queue
         return queue.compactMap { songs[$0] }
+    }
+
+    /// The song with its measures, as a preset keeps it. Nil for one that isn't measured.
+    func example(_ song: Song) -> SongPreset.Example? {
+        presets.sound(of: song.id).map {
+            SongPreset.Example(title: song.title, artist: song.artist, album: song.album.isEmpty ? nil : song.album, duration: song.duration, sound: $0, bpm: song.bpm)
+        }
     }
 
     /// What the smart shuffle orders a song by, with how it sounds.
