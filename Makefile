@@ -183,7 +183,8 @@ $(APP_BIN): $(DEV_FLAGS) $(FEEDBACK_KEY_SWIFT) Sources/*.swift Shared/*.swift So
 	@mkdir -p $(@D)
 	rm -rf $@ $@.dSYM
 	# With -g, swiftc writes a dSYM next to the binary, which Sentry needs to name the functions in a crash or a hang.
-	swiftc -O -g -target $(TARGET) $(DEV) -parse-as-library -import-objc-header Sources/bridge.h $(WHISPER_INCLUDES) -Xcc -I$(LAME)/include \
+	# Without -j, swiftc compiles one file after another.
+	swiftc -O -g -j8 -target $(TARGET) $(DEV) -parse-as-library -import-objc-header Sources/bridge.h $(WHISPER_INCLUDES) -Xcc -I$(LAME)/include \
 		-F $(SPARKLE) -F $(SENTRY) Sources/*.swift Shared/*.swift $(BUILD)/obj/ekshim.o $(BUILD)/obj/pitch.o $(BUILD)/obj/rubberband.o $(BUILD)/obj/xxhash.o $(ESSENTIA_LIB) $(WHISPER_LIBS) $(LAME_LIB) $(MPG123_LIB) \
 		-lc++ -framework Accelerate -framework Metal -framework MetalKit -framework Foundation -framework Sparkle -framework Sentry \
 		-Xlinker -rpath -Xlinker @executable_path/../Frameworks \
