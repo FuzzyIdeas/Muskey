@@ -150,6 +150,8 @@ targets:
       # The length of an album or a playlist in hours and days, the same as on the Mac.
       - path: ../Sources/ListLength.swift
         group: Mac
+      - path: ../Sources/ArtistTies.swift
+        group: Mac
       - path: ../Sources/ArtistGenres.swift
         group: Mac
       - path: ../Sources/ArtistPicture.swift
@@ -452,6 +454,8 @@ targets:
       - path: ../Sources/SongSound.swift
         group: Mac
       - path: ../Sources/SongTraits.swift
+        group: Mac
+      - path: ../Sources/ArtistTies.swift
         group: Mac
       - path: ../Sources/SongPresets.swift
         group: Mac

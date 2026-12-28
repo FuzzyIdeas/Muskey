@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// A kind of song to play, such as Sleep, or whatever a few songs picked as examples have in common. Playing it makes a
@@ -320,6 +321,19 @@ enum PresetMixer {
     /// differ, which is two queues of songs in a big library, and at most a twelfth of it. Songs with an instrument that is
     /// off only come when hardly any song is without it.
     static func matches(_ preset: SongPreset, in library: SoundLibrary, among allowed: (String) -> Bool = { _ in true }) -> [String] {
+        pool(preset, in: library, among: allowed).best
+    }
+
+    /// The songs that a queue is picked from, the best first.
+    struct Pool {
+        /// The songs that match (`matches`).
+        var best: [String] = []
+        /// The songs that come after them and are still over the library's mean, for the queue to have more by an artist whose
+        /// other songs match well.
+        var more: [String] = []
+    }
+
+    static func pool(_ preset: SongPreset, in library: SoundLibrary, among allowed: (String) -> Bool = { _ in true }) -> Pool {
         let wishes = Self.wishes(preset, in: library)
         var scores = Self.scores(preset, in: library)
         if !preset.instruments.isEmpty { scores = standard(zip(scores, wishes.worth).map { $0 + $1 }) }
@@ -332,7 +346,9 @@ enum PresetMixer {
         // Instruments split a library into the songs with and without them, and a whole half can be over the mean. The best songs
         // for three queues are enough of it.
         let most = min(library.count / 12, preset.instruments.isEmpty ? .max : length * 3)
-        return order.prefix(min(max(good, least), max(least, most))).map { library.ids[$0] }
+        let count = min(max(good, least), max(least, most))
+        return Pool(best: order.prefix(count).map { library.ids[$0] },
+                    more: order.dropFirst(count).prefix { scores[$0] > 0.4 }.prefix(count * 2).map { library.ids[$0] })
     }
 
     /// The songs that match a preset the best, for its editor, and whether Refresh has others to show.
@@ -367,20 +383,65 @@ enum PresetMixer {
         var title: String
     }
 
-    /// A new queue: songs drawn from the matches, the better ones more often, few by one artist, no song in two versions,
-    /// and the songs of the last queue and the ones played lately seldom. `queue` puts them in order.
-    static func draw<R: RandomNumberGenerator>(_ matches: [String], names: (String) -> Names?, seldom: Set<String> = [], using random: inout R) -> [String] {
-        var left = matches.enumerated().map { rank, id in
-            (id: id, weight: exp(-fade * Double(rank) / Double(max(matches.count, 1))) * (seldom.contains(id) ? repeats : 1))
-        }
-        var picked: [String] = [], artists: [String: Int] = [:], titles: Set<String> = []
-        // An artist with most of the matches still fills the queue once nobody else is left.
-        var most = mostByOne(matches, names: names)
-        while picked.count < length, !left.isEmpty {
-            let open = left.indices.filter { i in
-                guard let names = names(left[i].id) else { return false }
-                return artists[names.artist.lowercased(), default: 0] < most && !titles.contains(key(names))
+    /// A song that a queue can have: how likely it is drawn, by how well it matches and whether it played lately, and how it
+    /// sounds.
+    struct Candidate {
+        var id: String
+        var names: Names
+        var weight: Double
+        var direction: [Float] = []
+    }
+
+    /// An artist of the candidates: how well their songs match together, how many a queue can have, and how they sound.
+    private struct Artist {
+        var name: String
+        var strength = 0.0, songs = 0
+        var direction: [Float] = []
+    }
+
+    /// The artists of a queue, as someone who puts a playlist together picks them: one to start with, and then others that sound
+    /// like the ones already there, until their songs fill the queue. An artist with several songs that match is likelier. `ties`
+    /// says how related two artists are, from 0 to 1, or nil when that isn't known, and then only their sound counts.
+    static func cast<R: RandomNumberGenerator>(_ songs: [Candidate], ties: (String, String) -> Double? = { _, _ in nil }, using random: inout R) -> Set<String> {
+        var artists = Dictionary(grouping: songs) { artist($0.names) }.map { name, songs -> Artist in
+            var artist = Artist(name: name), titles: Set<String> = []
+            for song in songs.sorted(by: { $0.weight > $1.weight }) where titles.insert(key(song.names)).inserted && artist.songs < mostByOne {
+                artist.songs += 1
+                artist.strength += song.weight
+                if artist.direction.isEmpty { artist.direction = song.direction } else if artist.direction.count == song.direction.count {
+                    vDSP.add(artist.direction, song.direction, result: &artist.direction)
+                }
             }
+            let size = vDSP.sumOfSquares(artist.direction).squareRoot()
+            if size > 0 { artist.direction = vDSP.divide(artist.direction, size) }
+            return artist
+        }.sorted { $0.name < $1.name }
+        // Artists with a single song that matches would make a queue of many artists.
+        func strength(_ artist: Artist) -> Double { artist.strength * pow(Double(artist.songs), several) }
+        var cast: [Artist] = [], room = 0
+        while room < length + spare, !artists.isEmpty {
+            let odds = artists.map { artist -> Double in
+                guard !cast.isEmpty else { return strength(artist) }
+                // Alike with all of them, so the last artist still belongs with the first.
+                let alike = cast.map { other in
+                    SmartShuffle.likeness(other.direction, artist.direction) + (ties(other.name, artist.name).map { related * ($0 - strangers) } ?? 0)
+                }
+                return strength(artist) * exp(company * (alike.reduce(0, +) / Double(alike.count) + alike.min()!) / 2)
+            }
+            var target = Double.random(in: 0 ..< max(odds.reduce(0, +), .leastNormalMagnitude), using: &random)
+            let i = odds.firstIndex { target -= $0; return target < 0 } ?? odds.count - 1
+            room += artists[i].songs
+            cast.append(artists.remove(at: i))
+        }
+        return Set(cast.map(\.name))
+    }
+
+    /// A new queue: songs drawn from the candidates, the likelier ones more often, no song in two versions, and at most
+    /// `mostByOne` by one artist, as long as others are left.
+    static func draw<R: RandomNumberGenerator>(_ songs: [Candidate], using random: inout R) -> [String] {
+        var left = songs, picked: [String] = [], artists: [String: Int] = [:], titles: Set<String> = [], most = mostByOne
+        while picked.count < length, !left.isEmpty {
+            let open = left.indices.filter { artists[artist(left[$0].names), default: 0] < most && !titles.contains(key(left[$0].names)) }
             guard !open.isEmpty else {
                 if most >= length { break }
                 most += 1
@@ -390,55 +451,83 @@ enum PresetMixer {
             let i = open.first { target -= left[$0].weight; return target < 0 } ?? open[open.count - 1]
             let song = left.remove(at: i)
             picked.append(song.id)
-            if let names = names(song.id) {
-                artists[names.artist.lowercased(), default: 0] += 1
-                titles.insert(key(names))
-            }
+            artists[artist(song.names), default: 0] += 1
+            titles.insert(key(song.names))
         }
         return picked
     }
 
-    /// A new queue of the preset in the order that it plays in. The songs are drawn from the matches first (`draw`), and then
-    /// the smart shuffle swaps some for other matches that lead better from one song to the next. `after` is the song that
-    /// plays, which the queue follows.
-    static func queue<R: RandomNumberGenerator>(of matches: [String], song: (String) -> (item: SmartShuffle.Item, title: String)?, seldom: Set<String> = [],
-                                                after: SmartShuffle.Item? = nil, using random: inout R) -> [String] {
-        let songs = matches.enumerated().compactMap { rank, id in
-            id == after?.id ? nil : song(id).map { (item: $0.item, names: Names(artist: $0.item.artist, title: $0.title), rank: rank) }
+    /// A new queue of the preset in the order that it plays in. A few artists that belong together are picked first (`cast`), then
+    /// their songs are drawn (`draw`), the songs of the last queue and the ones played lately, `seldom`, less often. The smart
+    /// shuffle then swaps some for other songs of the same artists that lead better from one song to the next. `after` is the
+    /// song that plays, which the queue follows. `ties` says how related two artists are (`cast`).
+    static func queue<R: RandomNumberGenerator>(of pool: Pool, song: (String) -> (item: SmartShuffle.Item, title: String)?, seldom: Set<String> = [],
+                                                after: SmartShuffle.Item? = nil, ties: (String, String) -> Double? = { _, _ in nil }, using random: inout R) -> [String] {
+        /// What a song costs for matching less well, in the odds of a draw.
+        func price(_ rank: Int) -> Double { fade * Double(rank) / Double(max(pool.best.count, 1)) }
+        let all = (pool.best + pool.more).enumerated().compactMap { rank, id -> (item: SmartShuffle.Item, song: Candidate, rank: Int)? in
+            guard id != after?.id, let (item, title) = song(id) else { return nil }
+            return (item, Candidate(id: item.id, names: Names(artist: item.artist, title: title), weight: exp(-price(rank)) * (seldom.contains(item.id) ? repeats : 1),
+                                    direction: item.sound?.direction ?? []), rank)
         }
-        let names = Dictionary(songs.map { ($0.item.id, $0.names) }, uniquingKeysWith: { first, _ in first })
-        let drawn = draw(songs.map(\.item.id), names: { names[$0] }, seldom: seldom, using: &random)
+        let cast = cast(all.map(\.song), ties: ties, using: &random)
+        let songs = all.filter { cast.contains(artist($0.song.names)) }
+        let drawn = draw(songs.map(\.song), using: &random)
         let place = Dictionary(songs.enumerated().map { ($1.item.id, $0) }, uniquingKeysWith: { first, _ in first })
         var titles: [String: Int] = [:]
         let choice = SmartShuffle.Choice(
             // The same odds as in the draw, as costs. A song that mixes with everything would come back in every queue, so a
             // repeat costs twice as much here.
-            prices: songs.map { fade * Double($0.rank) / Double(max(matches.count, 1)) + (seldom.contains($0.item.id) ? -2 * log(repeats) : 0) },
+            prices: songs.map { price($0.rank) + (seldom.contains($0.item.id) ? -2 * log(repeats) : 0) },
             titles: songs.map { song in
-                let key = key(song.names)
+                let key = key(song.song.names)
                 titles[key] = titles[key] ?? titles.count
                 return titles[key]!
             },
-            start: drawn.compactMap { place[$0] }, most: mostByOne(songs.map(\.item.id)) { names[$0] })
-        return SmartShuffle.queue(of: songs.map(\.item), choice, after: after, using: &random)
+            start: drawn.compactMap { place[$0] }, most: mostByOne)
+        return SmartShuffle.queue(of: songs.map { song in
+            // A song with a guest counts as the artist's own.
+            var item = song.item
+            item.artist = lead(item.artist)
+            return item
+        }, choice, after: after, using: &random)
     }
 
-    /// The most songs by one artist in a queue: two, or three when the matches are by so few artists that two queues in a row
-    /// would play mostly the same songs.
-    private static func mostByOne(_ matches: [String], names: (String) -> Names?) -> Int {
-        let counts = Dictionary(grouping: matches.compactMap { names($0)?.artist.lowercased() }) { $0 }.values.map(\.count)
-        return counts.reduce(0) { $0 + min($1, 2) } >= length * 5 / 3 ? 2 : 3
-    }
+    /// The most songs by one artist in a queue, unless its artists have too few songs, and how many more songs than the queue
+    /// takes its artists should have, for the shuffle to choose from.
+    static let mostByOne = 7
+    private static let spare = 10
+
+    /// How much likelier an artist who sounds like the others joins them, as the power of e, than one who sounds nothing like them.
+    private static let company = 18.0
+    /// How much a tie counts next to the sound, and the tie of two artists that is neither for nor against them.
+    private static let related = 1.0, strangers = 0.15
+    /// How much likelier an artist with several songs is than their songs alone make them, as a power of the number of songs.
+    private static let several = 1.0
 
     /// How much less often the last match is drawn than the best one, as the power of e, and how often a song of the last
     /// queue is drawn next to the others.
     private static let fade = 1.4, repeats = 0.2
+
+    /// Whose song it is. Songs of a compilation without artists of their own have nothing in common, so each counts alone.
+    private static func artist(_ names: Names) -> String {
+        let name = lead(names.artist)
+        return ["", "various artists", "various", "unknown artist"].contains(name) ? name + "\u{1F}" + names.title.lowercased() : name
+    }
+
+    /// The first artist of a song that several made together.
+    static func lead(_ artist: String) -> String {
+        let name = artist.lowercased()
+        let ends = [",", " feat", " ft.", " ft ", " featuring "].compactMap { name.range(of: $0)?.lowerBound }
+        let first = name[..<(ends.min() ?? name.endIndex)].trimmingCharacters(in: .whitespaces)
+        return first.isEmpty ? name : first
+    }
 
     /// The song's name without what comes in brackets or after a dash, so a live take and its studio version count as one.
     private static func key(_ names: Names) -> String {
         let title = names.title.lowercased()
         let end = title.firstIndex { "([".contains($0) } ?? title.endIndex
         let bare = title[..<end].components(separatedBy: " - ")[0].trimmingCharacters(in: .whitespaces)
-        return (bare.isEmpty ? title : bare) + "\u{1F}" + (names.artist.lowercased().components(separatedBy: ",").first ?? "")
+        return (bare.isEmpty ? title : bare) + "\u{1F}" + lead(names.artist)
     }
 }

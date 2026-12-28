@@ -262,7 +262,7 @@ struct WebNotes: Encodable {
         "backward.fill", "forward.fill", "backward.end", "forward.end", "repeat.1", "hand.tap", "lock.fill", "lock.open",
         "magnifyingglass", "person.fill", "square.stack", "square.stack.fill", "arrow.up.right", "line.3.horizontal", "photo", "photo.stack", "square.dashed",
         // The features of Noiseblend integration in Settings.
-        "metronome", "tag", "calendar", "guitars", "arrow.up.right.square", "person.crop.square",
+        "metronome", "tag", "calendar", "guitars", "person.2", "arrow.up.right.square", "person.crop.square",
         // The wand of the tag editor that cleans up titles and artists, and the arrow that puts back what it replaced.
         "wand.and.sparkles", "arrow.uturn.backward",
         // The key's menu on the ring.
@@ -1024,6 +1024,9 @@ struct WebNotes: Encodable {
             let refusal = await MainActor.run { () -> String? in shared.playPreset.map { $0(preset) } ?? "Muskey is closing" }
             if let refusal { return .text(refusal, status: 409) }
             return json(["ok": true])
+        case "api/presets" where reads && id == "ties":
+            // How related the library's artists are, for the queues that the Apple TV makes.
+            return json(ArtistTiesStore.shared.ties)
         case "api/presets" where reads && id == "shown":
             return json(await MainActor.run { LibraryPresets.shared.shown.map { WebPreset($0) } })
         case "api/presets" where reads && id == "cover":

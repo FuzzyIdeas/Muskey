@@ -285,6 +285,7 @@ html.offline #output-button.phone { color: var(--failed); background: color-mix(
 .chip[data-symbol="tag"] .icon { --symbol: url(/api/symbol/tag); }
 .chip[data-symbol="calendar"] .icon { --symbol: url(/api/symbol/calendar); }
 .chip[data-symbol="guitars"] .icon { --symbol: url(/api/symbol/guitars); }
+.chip[data-symbol="person.2"] .icon { --symbol: url(/api/symbol/person.2); }
 .chip[data-symbol="person.crop.square"] .icon { --symbol: url(/api/symbol/person.crop.square); }
 .chip[data-symbol="arrow.up.right.square"] .icon { --symbol: url(/api/symbol/arrow.up.right.square); }
 @media (prefers-reduced-motion: no-preference) {

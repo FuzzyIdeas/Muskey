@@ -16,6 +16,8 @@ enum NoiseblendFeature: CaseIterable, Identifiable {
     case years
     /// `ArtistGenres`: the genres that Smart order mixes similar albums by.
     case genres
+    /// `ArtistTies`: which artists belong together, for the queues of the blends.
+    case ties
     /// `OnlineLinks`: the Spotify page in Open in, in place of a search.
     case spotify
     /// `ArtistPicture`: the artist's picture as the cover of Singles and Live songs without cover art.
@@ -24,14 +26,14 @@ enum NoiseblendFeature: CaseIterable, Identifiable {
     var id: Self { self }
 
     /// The fields of a song that the requests carry: title, artist, album and length for a song, the album and its
-    /// artist for a year, and the names of the library's artists for genres.
+    /// artist for a year, and the names of the library's artists for genres and for related artists.
     static let sent = "Song title · Artist · Album · Length"
 
     /// Noiseblend's site, which the arrow beside the switch opens.
     static let site = URL(string: "https://noiseblend.com")!
 
     /// The features that the iPhone asks Noiseblend for itself. Keys and tempos come only from a Mac's lookups.
-    static let onIPhone: [Self] = [.tags, .years, .genres, .spotify, .pictures]
+    static let onIPhone: [Self] = [.tags, .years, .genres, .ties, .spotify, .pictures]
 
     var name: String {
         switch self {
@@ -40,6 +42,7 @@ enum NoiseblendFeature: CaseIterable, Identifiable {
         case .tags: "Tag suggestions"
         case .years: "Album years"
         case .genres: "Artist genres"
+        case .ties: "Related artists"
         case .spotify: "Spotify pages"
         case .pictures: "Artist pictures"
         }
@@ -52,6 +55,7 @@ enum NoiseblendFeature: CaseIterable, Identifiable {
         case .tags: "tag"
         case .years: "calendar"
         case .genres: "guitars"
+        case .ties: "person.2"
         case .spotify: "arrow.up.right.square"
         case .pictures: "person.crop.square"
         }
@@ -64,6 +68,7 @@ enum NoiseblendFeature: CaseIterable, Identifiable {
         case .tags: "Suggest Noiseblend's match of a song in the tag editor"
         case .years: "Write the release year into the tags of downloaded albums"
         case .genres: "Mix similar albums that were never played into Smart order"
+        case .ties: "Pick artists that belong together for the queue of a blend"
         case .spotify: "Open the Spotify page of a song in Open in, instead of a search"
         case .pictures: "Use the artist's picture as the cover of Singles and Live songs without cover art"
         }

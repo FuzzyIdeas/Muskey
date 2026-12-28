@@ -66,11 +66,11 @@ extension AppModel {
     /// the song `after`, when one plays on.
     func newQueue(of preset: SongPreset, after: Song? = nil) -> [Song] {
         guard let measured = sounds.library, sounds.ready else { return [] }
-        let matches = PresetMixer.matches(preset, in: measured) { id in self.library.song(id: id).map(self.canPlay) == true }
+        let pool = PresetMixer.pool(preset, in: measured) { id in self.library.song(id: id).map(self.canPlay) == true }
         var random = SystemRandomNumberGenerator()
         let seldom = Set(presets.lastQueue[preset.id] ?? []).union(library.recentIDs.prefix(PresetMixer.length))
-        let queue = PresetMixer.queue(of: matches, song: { id in self.library.song(id: id).map { (self.shuffleItem($0), $0.title) } }, seldom: seldom,
-                                      after: after.map(shuffleItem), using: &random)
+        let queue = PresetMixer.queue(of: pool, song: { id in self.library.song(id: id).map { (self.shuffleItem($0), $0.title) } }, seldom: seldom,
+                                      after: after.map(shuffleItem), ties: ArtistTiesStore.shared.index.tie, using: &random)
         presets.lastQueue[preset.id] = queue
         return queue.compactMap { library.song(id: $0) }
     }

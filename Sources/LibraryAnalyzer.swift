@@ -365,7 +365,11 @@ final class LibraryPresets: ObservableObject {
                 wasRead = true
                 if self === Self.shared {
                     let list = list
-                    Task.detached(priority: .background) { PresetArt.tidy(keeping: list) }
+                    let artists = measured.map(\.artist)
+                    Task.detached(priority: .background) {
+                        PresetArt.tidy(keeping: list)
+                        await ArtistTiesStore.shared.fill(artists)
+                    }
                 }
             } while again
             reading = nil
@@ -419,15 +423,15 @@ final class LibraryPresets: ObservableObject {
     /// `oneKey`, every song plays in one key, and the keys say nothing about what follows well.
     func queue(of preset: SongPreset, recent: [String], after: String? = nil, oneKey: Bool = false) -> [String] {
         guard let library, ready else { return [] }
-        let matches = PresetMixer.matches(preset, in: library) { FileManager.default.isReadableFile(atPath: $0) }
+        let pool = PresetMixer.pool(preset, in: library) { FileManager.default.isReadableFile(atPath: $0) }
         var random = SystemRandomNumberGenerator()
         let item = { (path: String) -> SmartShuffle.Item? in
             var item = self.item(path)
             if oneKey { item?.key = nil }
             return item
         }
-        let queue = PresetMixer.queue(of: matches, song: { path in item(path).map { ($0, self.songs[path]?.title ?? "") } },
-                                      seldom: Set(last[preset.id] ?? []).union(recent.prefix(PresetMixer.length)), after: after.flatMap(item), using: &random)
+        let queue = PresetMixer.queue(of: pool, song: { path in item(path).map { ($0, self.songs[path]?.title ?? "") } },
+                                      seldom: Set(last[preset.id] ?? []).union(recent.prefix(PresetMixer.length)), after: after.flatMap(item), ties: ArtistTiesStore.shared.index.tie, using: &random)
         last[preset.id] = queue
         return queue
     }

@@ -39,6 +39,7 @@ final class TVPresets {
     @ObservationIgnored private var compared: Compared?
     @ObservationIgnored private var comparing: Task<Void, Never>?
     @ObservationIgnored private var macID: String?
+    @ObservationIgnored private(set) var ties = ArtistTies.Index()
     @ObservationIgnored private var reading: Task<Void, Never>?
 
     /// The version of the measures that the TV has, once the ones of the last launch are read.
@@ -58,15 +59,18 @@ final class TVPresets {
         macID = id
         list = SongPresetList()
         measures = Measures()
+        ties = ArtistTies.Index()
         lastQueue = [:]
         compare()
         reading = Task {
             let kept = await Task.detached(priority: .userInitiated) {
-                (list: Self.read(SongPresetList.self, "presets", of: id), measures: Self.read(Measures.self, "sounds", of: id))
+                (list: Self.read(SongPresetList.self, "presets", of: id), measures: Self.read(Measures.self, "sounds", of: id),
+                 ties: Self.read(ArtistTies.self, "ties", of: id))
             }.value
             guard macID == id else { return }
             if let kept = kept.list { list = kept }
             if let kept = kept.measures { measures = kept }
+            if let kept = kept.ties { ties = ArtistTies.Index(kept) }
             compare()
             show()
         }
@@ -79,6 +83,13 @@ final class TVPresets {
         list = new
         show()
         Self.keep(data, "presets", of: id)
+    }
+
+    /// How related the artists of the Mac's library are.
+    func take(ties data: Data, of id: String) {
+        guard macID == id, let new = try? JSONDecoder().decode(ArtistTies.self, from: data) else { return }
+        ties = ArtistTies.Index(new)
+        Self.keep(data, "ties", of: id)
     }
 
     func take(measures data: Data, of id: String) async throws {
@@ -163,10 +174,10 @@ extension TVLibrary {
     func newQueue(of preset: SongPreset, after: Song? = nil) -> [Song] {
         guard let sounds = presets.sounds, sounds.count >= PresetMixer.fewest else { return [] }
         let songs = Dictionary(presetSongs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let matches = PresetMixer.matches(preset, in: sounds) { songs[$0] != nil }
+        let pool = PresetMixer.pool(preset, in: sounds) { songs[$0] != nil }
         var random = SystemRandomNumberGenerator()
-        let queue = PresetMixer.queue(of: matches, song: { id in songs[id].map { (self.shuffleItem($0), $0.title) } },
-                                      seldom: Set(presets.lastQueue[preset.id] ?? []), after: after.map(shuffleItem), using: &random)
+        let queue = PresetMixer.queue(of: pool, song: { id in songs[id].map { (self.shuffleItem($0), $0.title) } },
+                                      seldom: Set(presets.lastQueue[preset.id] ?? []), after: after.map(shuffleItem), ties: presets.ties.tie, using: &random)
         presets.lastQueue[preset.id] = queue
         return queue.compactMap { songs[$0] }
     }

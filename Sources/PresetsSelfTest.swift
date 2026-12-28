@@ -42,14 +42,47 @@ enum PresetsSelfTest {
         let telling = PresetMixer.telling(quiet, in: library)
         report(telling.contains { $0.trait == .energy && $0.range.middle < 0.3 }, "presets          the four songs have their low energy in common")
 
-        let names: (String) -> PresetMixer.Names? = { id in
-            Int(id.dropFirst(5)).map { PresetMixer.Names(artist: "Artist \($0 % 97)", title: $0 % 7 == 0 ? "Encore (Live \($0))" : "Song \($0)") }
+        // Every artist plays one kind of song: quiet ones, loud ones or the ones between. A queue stays with a few of them that
+        // sound alike.
+        let pool = PresetMixer.pool(quiet, in: library)
+        func artist(_ id: String) -> String { let i = Int(id.dropFirst(5))!; return "Artist \(i % 10)-\(i / 10 % 12)" }
+        func item(_ id: String) -> (item: SmartShuffle.Item, title: String)? {
+            guard let i = Int(id.dropFirst(5)) else { return nil }
+            return (SmartShuffle.Item(id: id, artist: artist(id) + (i % 9 == 0 ? ", A Guest" : ""), album: "", sound: library.heard(id)), i % 70 == 0 ? "Encore (Live \(i))" : "Song \(i)")
         }
-        let first = PresetMixer.draw(matches, names: names, using: &random)
-        let second = PresetMixer.draw(matches, names: names, seldom: Set(first), using: &random)
-        let artists = Dictionary(grouping: first) { names($0)!.artist }.values.map(\.count).max() ?? 0
-        report(first.count == PresetMixer.length && Set(first).count == first.count && artists <= 3, "presets          a queue has \(first.count) songs, at most \(artists) by one artist")
+        let first = PresetMixer.queue(of: pool, song: item, using: &random)
+        let second = PresetMixer.queue(of: pool, song: item, seldom: Set(first), using: &random)
+        let artists = Dictionary(grouping: first, by: artist).mapValues(\.count)
+        report(first.count == PresetMixer.length && Set(first).count == first.count && artists.count <= 10 && artists.values.max()! <= PresetMixer.mostByOne,
+               "presets          a queue has \(first.count) songs by \(artists.count) artists, at most \(artists.values.max()!) by one")
         report(Set(first).intersection(second).count < PresetMixer.length * 2 / 3, "presets          the next queue shares \(Set(first).intersection(second).count) songs with it")
+        report(first.count { item($0)!.title.hasPrefix("Encore") } <= 1, "presets          a song in several versions plays once")
+
+        // Two artists that sound the same and one that doesn't: the odd one out hardly ever joins.
+        func candidates(_ name: String, _ songs: Int, _ direction: [Float]) -> [PresetMixer.Candidate] {
+            (0 ..< songs).map { PresetMixer.Candidate(id: "\(name) \($0)", names: .init(artist: name, title: "\(name) \($0)"), weight: 1, direction: direction) }
+        }
+        let crowd = (0 ..< 6).flatMap { candidates("Alike \($0)", 7, [1, 0.2]) } + (0 ..< 6).flatMap { candidates("Other \($0)", 7, [-0.2, 1]) }
+        let casts = (0 ..< 50).map { _ in PresetMixer.cast(crowd, using: &random) }
+        let mixed = casts.filter { Set($0.map { $0.prefix(5) }).count > 1 }.count
+        report(mixed <= 2 && Set(casts.compactMap { $0.first?.prefix(5) }).count == 2, "presets          the artists of a queue sound alike (\(mixed) of 50 were mixed)")
+
+        // What Noiseblend knows parts artists that sound the same, and one that it doesn't know goes by the sound.
+        let answer = #"{"artists":[{"genres":["folk"],"playlists":3},{"genres":["folk"],"playlists":90},null,{"genres":["metal"],"playlists":90},{"genres":[],"playlists":1}],"pairs":[[0,1,0.4,0.02],[1,3,0,0.03],[1,9,1,1]]}"#
+        let names = ["ada", "bo", "cy", "dee", "eve"], day0 = Date(timeIntervalSince1970: 1_000_000)
+        let ties = ArtistTies.parse(Data(answer.utf8), names: names, at: day0) ?? ArtistTies(), index = ArtistTies.Index(ties)
+        report(index.tie("ada", "bo") == 0.8 && index.tie("bo", "ada") == 0.8 && index.tie("ada", "dee") == 0 && index.tie("bo", "dee") == 0.1 && index.tie("ada", "cy") == nil
+            && index.tie("ada", "eve") == nil && ArtistTies.parse(Data(answer.utf8), names: ["ada"], at: day0) == nil
+            && (try? JSONDecoder().decode(ArtistTies.self, from: JSONEncoder().encode(ties))) == ties,
+            "artist ties      genres and playlists relate two artists, and nothing is known of the others")
+        report(ArtistTies.asked(["Bo feat. Cy", "Ada, Bo", "bo", "Various Artists", ""]) == ["ada", "bo"] && !ties.isDue(for: ["ada"], at: day0.addingTimeInterval(86400 * 20))
+            && ties.isDue(for: ["ada", "new"], at: day0.addingTimeInterval(86400 * 2)) && !ties.isDue(for: ["new"], at: day0.addingTimeInterval(3600)) && ties.isDue(for: ["ada"], at: day0.addingTimeInterval(86400 * 31)),
+            "artist ties      the first artists of the songs are asked about once a month, or a day later for new ones")
+        let twins = (0 ..< 12).flatMap { candidates($0 < 6 ? "folk \($0)" : "metal \($0)", 7, [1, 0.2]) }
+        let tied = (0 ..< 50).filter { _ in
+            Set(PresetMixer.cast(twins, ties: { $0.prefix(4) == $1.prefix(4) ? 1 : 0 }, using: &random).map { $0.prefix(4) }).count > 1
+        }.count
+        report(tied <= 2, "artist ties      artists that sound the same but don't belong together stay apart (\(tied) of 50 were mixed)")
 
         // Two devices with changes of their own end with the same list, and a deleted preset stays deleted.
         var a = SongPresetList(), b = SongPresetList()
@@ -337,7 +370,7 @@ enum PresetsSelfTest {
         model.add([songs[1]], to: presets.list["Older"]!)
         model.add([songs[5]], to: presets.list["Older"]!)
         report(presets.list["Older"]?.examples.count == 5 && notes == ["Added 3 songs to “Older”", "Already in “Older”", "Added “Song 15” to “Older”"],
-               "presets          Add to preset adds the songs picked, each of them once")
+               "presets          Add to blend adds the songs picked, each of them once")
         model.add([songs[7], albums[39].songs[9]], to: presets.list["Older"]!)
         report(edited?.waiting.map(\.id) == [albums[39].songs[9].url.path] && edited?.draft.preset.examples.count == 6 && presets.list["Older"]?.examples.count == 5,
                "presets          a song without measures opens the preset, where it waits for them")

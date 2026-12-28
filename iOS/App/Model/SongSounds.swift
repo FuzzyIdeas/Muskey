@@ -156,6 +156,8 @@ final class SongSounds {
         let mark = hasher.finalize()
         guard mark != built else { return }
         built = mark
+        let artists = songs.map(\.artist)
+        Task.detached(priority: .background) { await ArtistTiesStore.shared.fill(artists) }
         let started = Date()
         library = await Task.detached(priority: .userInitiated) {
             SoundLibrary(found.compactMap { song in SongSound(text: song.sound).map { SoundLibrary.Song(id: song.id, sound: $0, bpm: song.bpm) } })
