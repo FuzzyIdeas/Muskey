@@ -705,7 +705,8 @@ actor WebLibrary {
     struct Sounds: Encodable, Sendable {
         /// Changes whenever a song was measured, came or went. A device that has this version gets no songs.
         let version: String
-        /// The measures by the song's id in the listing.
+        /// The measures by the song's id in the listing. An empty one says that the song can't be measured, such as a silent
+        /// one, so a device doesn't count it as a song to analyze.
         var songs: [String: String]?
     }
 
@@ -713,9 +714,10 @@ actor WebLibrary {
         load()
         var hasher = SHA256(), songs: [String: String] = [:]
         for song in index.songs {
-            guard let tag = tags[song.url.path], let sound = tag.sound else { continue }
+            guard let tag = tags[song.url.path], let sound = tag.sound ?? (tag.soundFailed != nil && tag.soundFailed == tag.hash ? "" : nil) else { continue }
             songs[song.id] = sound
-            hasher.update(data: Data("\(song.id)\(tag.hash ?? "")\n".utf8))
+            // With the measure itself, which changes without the file while the tags aren't written.
+            hasher.update(data: Data("\(song.id)\(tag.hash ?? "")\(sound)\n".utf8))
         }
         let current = hasher.finalize().prefix(8).map { String(format: "%02x", $0) }.joined()
         return Sounds(version: current, songs: current == version ? nil : songs)

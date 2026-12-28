@@ -279,6 +279,24 @@ final class PresetTests: XCTestCase {
         XCTAssertEqual(model.sounds.measured, 119)
     }
 
+    func testSongsThatCannotBeMeasuredAreNotCounted() async {
+        let model = await measuredModel()
+        var short = song(120), silent = song(121), waiting = song(122)
+        short.duration = 8
+        silent.source = .mac(macID: "studio", songID: "Silence.m4a")
+        silent.id = "mac:studio:Silence.m4a"
+        waiting.title = "Waiting"
+        model.library.localSongs += [short, silent, waiting]
+        // The Mac answers with an empty measure for a song that it found silent.
+        model.sounds.take(SongSounds.MacSounds(version: "v1", songs: ["Silence.m4a": ""]), from: "studio")
+        await model.sounds.refresh()
+        XCTAssertEqual(model.sounds.measured, 120)
+        XCTAssertEqual(model.sounds.total, 121)
+        XCTAssertFalse(model.wantsSound(short))
+        XCTAssertFalse(model.wantsSound(silent))
+        XCTAssertTrue(model.wantsSound(waiting))
+    }
+
     func testMeasuresFollowAnEditOfTheTags() async {
         let model = await measuredModel()
         let old = model.library.localSongs[0]

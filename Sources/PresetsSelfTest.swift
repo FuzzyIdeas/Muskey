@@ -379,6 +379,13 @@ enum PresetsSelfTest {
             let again = Date()
             for url in files { _ = await WebLibrary.shared.measure(url, instruments: ear) { $0.map { _ in nil } } }
             print(String(format: "%d files, a second run took %.2f s", files.count, Date().timeIntervalSince(again)))
+            // What a device gets: the measures, and an empty one for each song that can't be measured, which nobody counts.
+            let index = FolderIndex(roots: [0], folders: [FolderIndex.Folder(path: root.path, id: "f0", name: root.lastPathComponent, parent: nil)],
+                                    songs: files.enumerated().map { i, url in
+                                        FolderIndex.Song(url: url, id: "s\(i)", name: url.lastPathComponent, search: url.lastPathComponent.lowercased(), added: .distantPast, folder: 0)
+                                    }, newest: [], songIDs: [:], folderIDs: [:], full: false)
+            let count = await WebLibrary.shared.unmeasured(index), sent = await WebLibrary.shared.sounds(index, since: nil)
+            print("\(count.total - count.left.count) of \(count.total) songs measured, \(sent.songs?.values.count { $0.isEmpty } ?? 0) sent as not measurable")
             await WebLibrary.shared.saveNow()
             exit(failures)
         }

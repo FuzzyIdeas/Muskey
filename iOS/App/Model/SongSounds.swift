@@ -10,7 +10,8 @@ private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Analyze
 final class SongSounds {
     /// The measured songs, by the ids of the library's songs. Nil before the first song is measured.
     private(set) var library: SoundLibrary?
-    /// How many songs the presets can pick from, and how many of them are measured.
+    /// How many songs the presets can pick from (`measured`), and how many it would be after Analyze library: a song that is
+    /// too short, silent or a stream is never measured, so it counts in neither.
     private(set) var measured = 0
     private(set) var total = 0
 
@@ -19,7 +20,7 @@ final class SongSounds {
 
     @ObservationIgnored weak var model: AppModel?
 
-    /// The measures of a Mac's songs, by their paths there.
+    /// The measures of a Mac's songs, by their paths there. An empty one says that the Mac couldn't measure the song.
     struct MacSounds: Codable, Sendable {
         var version = ""
         var songs: [String: String] = [:]
@@ -143,8 +144,8 @@ final class SongSounds {
         // Each song once, as the albums list them: hidden songs and the Mac's copies of the iPhone's songs are left out.
         let songs = model.library.artists.flatMap(\.albums).filter { !$0.session }.flatMap(\.songs)
         let found = songs.compactMap { song in sound(of: song).map { (id: song.id, sound: $0, bpm: song.bpm) } }
-        let unmeasurable = songs.count { failed($0) }
-        if total != songs.count - unmeasurable { total = songs.count - unmeasurable }
+        let all = found.count + songs.count { model.wantsSound($0) }
+        if total != all { total = all }
         if measured != found.count { measured = found.count }
         var hasher = Hasher()
         for song in found {
