@@ -375,7 +375,7 @@ struct JumpRow: Identifiable, Equatable {
             let bottom = JumpView.margin + JumpView.fieldHeight
             point = NSPoint(x: JumpView.margin + 18, y: view.isFlipped ? bottom : view.bounds.height - bottom)
         }
-        OutLinkMenu.popUp(OpenIn.target(target, in: library), at: point, in: view)
+        OutLinkMenu.popUp(OpenIn.target(target, in: library), places: OutLinkMenu.places(target, in: library), at: point, in: view)
     }
 
     func close() {
@@ -634,6 +634,11 @@ struct JumpView: View {
         return OpenIn.target(library.targets[row.id], in: library)
     }
 
+    private func places(_ row: JumpRow) -> [LibraryPlace] {
+        guard let library = model.library, library.targets.indices.contains(row.id) else { return [] }
+        return OutLinkMenu.places(library.targets[row.id], in: library)
+    }
+
     private func row(_ row: JumpRow, highlighted: Bool, pointer: Bool) -> some View {
         HStack(spacing: 10) {
             cover(row)
@@ -648,7 +653,7 @@ struct JumpView: View {
             .lineLimit(1)
             Spacer(minLength: 8)
             if pointer, !subjects(row).isEmpty {
-                OpenInButton(palette: palette) { subjects(row) }
+                OpenInButton(palette: palette, places: { places(row) }) { subjects(row) }
             }
             if !row.values.isEmpty {
                 Text(row.values)

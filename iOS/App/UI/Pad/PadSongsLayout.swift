@@ -269,6 +269,7 @@ private struct PadSleeveBack: View {
                     .listRowInsets(rows)
             }
             .listStyle(.plain)
+            .songsRevealed(in: album, state: state)
             .songsTwoFingerPick(state: state)
             .onDisappear { if state.albumSelecting == album.id { state.stopSelecting() } }
             .animation(.snappy(duration: 0.25), value: state.albumSelecting)

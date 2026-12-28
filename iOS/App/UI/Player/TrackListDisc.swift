@@ -213,7 +213,7 @@ struct TrackListDisc: View {
             }
             Spacer(minLength: 0)
             // Level with the text of Analyze and the length beside it.
-            OpenInButton(subjects: list.subjects)
+            OpenInButton(subjects: list.subjects, places: { list.album.map { model.libraryPlaces(of: $0) } ?? list.artistName.map(model.libraryPlaces(ofArtist:)) ?? [] })
                 .alignmentGuide(.lastTextBaseline) { $0[VerticalAlignment.center] + 4 }
             SongsAnalyzeButton(songs: list.songs)
             if let total {
@@ -311,7 +311,10 @@ struct TrackListDisc: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .contextMenu { OpenInMenu(subjects: OpenIn.song(song)) }
+        .contextMenu {
+            OpenInLibraryMenu { model.libraryPlaces(of: song) }
+            OpenInMenu(subjects: OpenIn.song(song), places: { model.openInPlaces(of: song) })
+        }
         .accessibilityAddTraits(current ? [.isSelected] : [])
         .accessibilityIdentifier("track-\(song.title)")
     }
@@ -357,6 +360,9 @@ private struct TrackList {
     var showsArtist: Bool
     /// The album or the artist that the list names, for Open in. Nothing for the queue, Recents and folders.
     var subjects: [LinkSubject] = []
+    /// The same album or artist, for the library.
+    var album: Album?
+    var artistName: String?
 
     @MainActor
     init(player: Player, library: Library) {
@@ -370,9 +376,11 @@ private struct TrackList {
             artist = album?.artist ?? player.song?.albumOwner
             showsArtist = album?.severalArtists == true
             subjects = album.map { OpenIn.album($0) } ?? []
+            self.album = album
         case let .artist(artist):
             name = artist
             subjects = OpenIn.artist(artist)
+            artistName = artist
         case .queue:
             name = "Queue"
             showsArtist = true
@@ -394,6 +402,7 @@ private struct TrackList {
                 showsArtist = album.severalArtists
                 context = .album(id: album.id)
                 subjects = OpenIn.album(album)
+                self.album = album
             } else {
                 name = player.song?.album ?? ""
             }

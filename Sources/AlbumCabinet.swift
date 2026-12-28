@@ -1342,7 +1342,8 @@ struct LibraryArtist: Identifiable, Equatable {
         if !recording {
             menu.addItem(.separator())
             menu.addItem(presetItem(for: album))
-            if let openIn = OutLinkMenu.item(OpenIn.album(album)) { menu.addItem(openIn) }
+            let subjects = OpenIn.album(album)
+            if let openIn = OutLinkMenu.item(subjects, places: OutLinkMenu.places(subjects, besides: album)) { menu.addItem(openIn) }
         }
         // A hidden album leaves Albums and Artists for Hidden, until it is shown again, and only Unhide Album takes it
         // from there.
@@ -2978,7 +2979,7 @@ private struct AlbumGrid: View {
             cover(album)
         } corner: {
             if over, !renderingPreview, !OpenIn.album(album).isEmpty {
-                OpenInButton(palette: palette, size: 24, overCover: true) { OpenIn.album(album) }
+                OpenInButton(palette: palette, size: 24, overCover: true, places: { OutLinkMenu.places(OpenIn.album(album), besides: album) }) { OpenIn.album(album) }
             }
         } names: {
             Text(album.title)
@@ -4242,7 +4243,7 @@ private struct CabinetBackContent: View, Equatable {
         .focusable(false)
         .overlay(alignment: .trailing) {
             if openIn {
-                OpenInButton(palette: palette) { OpenIn.song(song, in: album) }
+                OpenInButton(palette: palette, places: { OutLinkMenu.places(OpenIn.song(song, in: album), file: song.url, besides: album) }) { OpenIn.song(song, in: album) }
                     .padding(.trailing, Self.rowInset)
             }
         }
@@ -4252,7 +4253,9 @@ private struct CabinetBackContent: View, Equatable {
                 // A Mac menu shows a label's icon only with this style.
                 Group {
                     menu.items(at: index)
-                    OpenInMenu(subjects: OpenIn.song(song, in: album))
+                    let subjects = OpenIn.song(song, in: album)
+                    OpenInLibraryMenu { OutLinkMenu.places(subjects, file: song.url, besides: album) }
+                    OpenInMenu(subjects: subjects, places: { OutLinkMenu.places(subjects, file: song.url, besides: album) })
                 }
                 .labelStyle(.titleAndIcon)
             }

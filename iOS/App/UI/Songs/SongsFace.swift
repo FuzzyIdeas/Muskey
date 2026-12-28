@@ -253,6 +253,14 @@ struct SongsList: View {
                 // on the grid's width, so this also runs on appear and once the width is known.
                 .onChange(of: state.revealAlbumID, initial: true) { revealAlbum() }
                 .onChange(of: rowWidth) { revealAlbum() }
+                // A song that Open in library asked for, once its album is open under its row.
+                .onChange(of: state.revealSongID, initial: true) { _, id in
+                    guard let id, !state.showsCabinet, let song = library.song(id: id) else { return }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(450))
+                        withAnimation(.snappy(duration: 0.35)) { proxy.scrollTo(song.albumRowID, anchor: .center) }
+                    }
+                }
                 .onChange(of: state.scrollTarget) { _, target in
                     guard let target else { return }
                     state.scrollTarget = nil
@@ -476,7 +484,8 @@ struct SongsRecentRecord: View {
                 Button { state.keep(song) } label: { Label("Keep on iPhone", systemImage: "arrow.down.circle") }
             }
             Button { state.editTags(song, in: model.library.recents) } label: { Label("Edit", systemImage: "pencil") }
-            OpenInMenu(subjects: OpenIn.song(song))
+            OpenInLibraryMenu { model.libraryPlaces(of: song) }
+            OpenInMenu(subjects: OpenIn.song(song), places: { model.openInPlaces(of: song) })
             Button { state.hide(.song(song)) } label: { Label("Hide", systemImage: "eye.slash") }
             Button(role: .destructive) { state.askDelete([song], name: song.title, from: .song(song.id)) } label: {
                 Label("Delete", systemImage: "trash")
@@ -538,9 +547,9 @@ struct SongsSearchSections: View {
                          kind: "Album", hue: hit.kind.hue, cover: album.coverSong, round: false) { state.playAlbum(album) }
                 .contextMenu {
                     Button { state.queueAlbum(album) } label: { Label("Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }
-                    Button { state.reveal(album) } label: { Label("Show in Library", systemImage: "square.stack") }
+                    OpenInLibraryMenu { model.libraryPlaces(of: album) }
                     Button { state.editTags(album) } label: { Label("Edit Album", systemImage: "pencil") }
-                    OpenInMenu(subjects: OpenIn.album(album))
+                    OpenInMenu(subjects: OpenIn.album(album), places: { model.libraryPlaces(of: album) })
                 }
                 .accessibilityIdentifier("search-album.\(album.title)")
                 .listRowBackground(Theme.card)
@@ -548,10 +557,8 @@ struct SongsSearchSections: View {
             SongsJumpRow(title: name, subtitle: albums.count == 1 ? "1 album" : "\(albums.count) albums", kind: "Artist", hue: hit.kind.hue,
                          cover: albums.first?.coverSong, round: true) { state.playArtist(name) }
                 .contextMenu {
-                    if let first = albums.first {
-                        Button { state.reveal(first) } label: { Label("Show in Library", systemImage: "square.stack") }
-                    }
-                    OpenInMenu(subjects: OpenIn.artist(name))
+                    OpenInLibraryMenu { model.libraryPlaces(ofArtist: name) }
+                    OpenInMenu(subjects: OpenIn.artist(name), places: { model.libraryPlaces(ofArtist: name) })
                 }
                 .accessibilityIdentifier("search-artist.\(name)")
                 .listRowBackground(Theme.card)

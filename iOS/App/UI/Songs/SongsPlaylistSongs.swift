@@ -256,7 +256,7 @@ extension SongsState {
 
 // MARK: Menu
 
-/// The menu of a song row's long press: Edit Song, Select in an album, Take Out of Playlist, Add to Playlist, Move to
+/// The menu of a song row's long press: Edit Song, Open in library, Select in an album, Take Out of Playlist, Add to Playlist, Move to
 /// Playlist and Add to preset.
 struct SongsSongMenu: View {
     let song: Song
@@ -265,6 +265,11 @@ struct SongsSongMenu: View {
 
     var body: some View {
         Button { state.editTags(song) } label: { Label("Edit Song", systemImage: "pencil") }
+        OpenInLibraryMenu {
+            var shown: String?
+            if case let .album(id) = context { shown = id }
+            return state.model.libraryPlaces(of: song, in: shown)
+        }
         if case let .album(id) = context, let album = state.library.album(id: id) {
             Button { state.startSelecting(album, with: song) } label: { Label("Select", systemImage: "checkmark.circle") }
         }

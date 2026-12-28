@@ -153,7 +153,7 @@ struct AlbumView: View {
                 Spacer(minLength: 0)
                 // The album and its artist on other sites, which the pill of Close album covers too.
                 if !albumSubjects.isEmpty {
-                    OpenInButton(palette: palette) { albumSubjects }
+                    OpenInButton(palette: palette, library: true) { albumSubjects }
                         .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                         .opacity(closeHovered || labelsShown ? 0 : 1)
                         .animation(.easeOut(duration: 0.15), value: closeHovered || labelsShown)
@@ -230,7 +230,7 @@ struct AlbumView: View {
         .buttonStyle(.plain)
         .overlay(alignment: .trailing) {
             if openIn {
-                OpenInButton(file: song.file, palette: palette) { OpenIn.item(song) }
+                OpenInButton(file: song.file, palette: palette, library: true) { OpenIn.item(song) }
                     .padding(.trailing, 4)
                     .transition(.opacity)
             }
@@ -246,7 +246,8 @@ struct AlbumView: View {
             let openIn = OpenIn.item(song)
             if !openIn.isEmpty {
                 Divider()
-                OpenInMenu(subjects: openIn)
+                OpenInLibraryMenu { OutLinkMenu.places(openIn, song.file) }
+                OpenInMenu(subjects: openIn, places: { OutLinkMenu.places(openIn, song.file) })
             }
             if let editTags, song.file != nil {
                 Divider()

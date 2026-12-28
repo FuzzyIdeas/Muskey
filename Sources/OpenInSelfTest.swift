@@ -50,6 +50,33 @@ enum OpenInSelfTest {
                "open in alone    \(alone.count) \(untagged.count) \(query)")
 
         // A folder without tags has nothing, Singles and Live only their artist, a nameless artist nothing.
+        // The Library rows: each in the section of its kind, and a playlist and a shelf in sections of their own.
+        func row(_ kind: LibraryPlace.Kind, _ title: String) -> LibraryPlace { LibraryPlace(kind: kind, title: title) {} }
+        let groups = OpenIn.groups(OpenIn.sections(song, links: offline), places: [row(.song, "Lantern Song"), row(.album, "Harbour Lights"), row(.playlist, "Evenings"), row(.artist, "Mira Vale")])
+        let singles = OpenIn.groups(OpenIn.sections(OpenIn.album("Singles", artist: "Mira Vale", shelf: true), links: offline), places: [row(.album, "Singles"), row(.artist, "Mira Vale")])
+        report(groups.map(\.header) == ["Open “Lantern Song” in…", "Open “Harbour Lights” in…", "Open “Evenings” in…", "Open “Mira Vale” in…"]
+            && groups.allSatisfy { $0.place != nil } && groups[2].section == nil && singles.map(\.header) == ["Open “Singles” in…", "Open “Mira Vale” in…"],
+            "open in          the library has a row for the song, its album, its playlist and its artist (\(groups.map(\.header)))")
+        func made(_ title: String, _ songs: [(String, String)], source: String? = nil) -> MacAlbum {
+            let files = songs.enumerated().map { i, song in
+                MacAlbum.Song(url: URL(fileURLWithPath: "/music/\(title)/\(i) \(song.0).m4a"), title: song.0, track: i + 1, disc: 1, duration: 200, keyName: [song.0, song.1, title])
+            }
+            let artist = source == nil ? songs[0].1 : "Various"
+            return MacAlbum(id: MacAlbum.id(artist: artist, album: title), title: title, artist: artist, songs: files, untagged: false, added: .distantPast, source: source)
+        }
+        let library = [made("Evenings", [("Paper Boats", "June Harlow"), ("Lantern Song", "Mira Vale")], source: "https://www.youtube.com/playlist?list=PLmuskeyselftest02"),
+                       made("Harbour Lights", [("Harbour Lights", "Mira Vale"), ("Lantern Song", "Mira Vale")]), made("Open Water", [("Low Tide", "Mira Vale")])]
+        func find(_ subjects: [LinkSubject], _ file: String? = nil) -> LibraryPlaces.Found {
+            LibraryPlaces.find(song: subjects.first { $0.kind == .song }, album: subjects.first { $0.kind == .album }, artist: subjects.first { $0.kind == .artist },
+                               file: file.map { URL(fileURLWithPath: $0) }, in: library)
+        }
+        let byNames = find(song), filed = find(song, "/music/Evenings/1 Lantern Song.m4a"), whole = find(OpenIn.album("open water", artist: "Mira Vale"))
+        let missing = find(OpenIn.song("Unknown", artist: "Nobody", album: "Nothing"))
+        report(byNames.albums.map(\.title) == ["Harbour Lights", "Evenings"] && byNames.song?.url.path == "/music/Harbour Lights/1 Lantern Song.m4a" && byNames.artist == "Mira Vale"
+            && filed.albums.first?.title == "Evenings" && filed.song?.url.path == "/music/Evenings/1 Lantern Song.m4a" && whole.albums.map(\.title) == ["Open Water"] && whole.song == nil
+            && missing.albums.isEmpty && missing.song == nil && missing.artist == nil,
+            "open in          a song is found in the library by its file or by its names, in its album and in its playlists")
+
         let folder = OpenIn.album("Field Notes", artist: "Field Notes", untagged: true)
         let shelf = OpenIn.album("Singles", artist: "Mira Vale", shelf: true)
         report(folder.isEmpty && shelf == [.artist("Mira Vale")] && OpenIn.artist("  ").isEmpty && OpenIn.song(" ", artist: "Mira Vale", album: nil).isEmpty,

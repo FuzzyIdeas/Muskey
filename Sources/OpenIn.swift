@@ -11,6 +11,49 @@ struct OpenInSection: Identifiable, Hashable, Sendable {
     var id: String { subject.kind.rawValue + "\u{1F}" + header }
 }
 
+/// Where a song, its album, its playlist or its artist is in the library, for the Library row of the Open in menus and for
+/// Open in library.
+struct LibraryPlace: Identifiable {
+    /// In the order of the menus.
+    enum Kind: Int, Comparable {
+        case song, album, playlist, artist
+
+        static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+
+        init(_ kind: LinkSubject.Kind) {
+            self = switch kind {
+            case .song: .song
+            case .album: .album
+            case .artist: .artist
+            }
+        }
+
+        var name: String {
+            switch self {
+            case .song: "Song"
+            case .album: "Album"
+            case .playlist: "Playlist"
+            case .artist: "Artist"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .song: "music.note"
+            case .album: "square.stack"
+            case .playlist: "music.note.list"
+            case .artist: "music.mic"
+            }
+        }
+    }
+
+    let kind: Kind
+    let title: String
+    let open: @MainActor () -> Void
+
+    var id: String { "\(kind.rawValue)\u{1F}\(title)" }
+}
+
 /// What the Open in controls offer for each song, album and artist that Muskey lists, on the Mac, the iPhone and the
 /// web remote: a song's menu has the song, its album and its artist, an album's menu has the album and its artist, and
 /// an artist's menu has the artist. Every rule about what can be searched for is here, so each control only names its
@@ -75,6 +118,34 @@ enum OpenIn {
         return sections
     }
 
+    /// A section of a menu with the row that opens its item in the library, when it is there.
+    struct Group: Identifiable {
+        let header: String
+        var section: OpenInSection?
+        var place: LibraryPlace?
+
+        var id: String { section?.id ?? place?.id ?? header }
+    }
+
+    /// The sections with the places in the library: one with a section of its kind goes into it, and another, such as a
+    /// playlist or Singles, gets a section of its own in the order of the kinds.
+    static func groups(_ sections: [OpenInSection], places: [LibraryPlace]) -> [Group] {
+        var groups = sections.map { Group(header: $0.header, section: $0) }
+        var kinds = sections.map { LibraryPlace.Kind($0.subject.kind) }
+        var used = Set(sections.filter { !$0.subject.title.isEmpty }.map { $0.subject.title.lowercased() })
+        for place in places {
+            if let i = kinds.firstIndex(of: place.kind), groups[i].place == nil {
+                groups[i].place = place
+                continue
+            }
+            let header = used.insert(place.title.lowercased()).inserted ? "Open “\(place.title)” in…" : "Open \(place.kind.name.lowercased()) in…"
+            let at = kinds.firstIndex { $0 > place.kind } ?? groups.count
+            groups.insert(Group(header: header, place: place), at: at)
+            kinds.insert(place.kind, at: at)
+        }
+        return groups
+    }
+
     static func kindName(_ kind: LinkSubject.Kind) -> String {
         switch kind {
         case .song: "Song"
@@ -103,16 +174,50 @@ enum OpenIn {
 /// The sections of an Open in menu, as the items of a SwiftUI menu.
 struct OpenInMenuSections: View {
     let sections: [OpenInSection]
+    /// Asked once the menu opens.
+    var places: () -> [LibraryPlace] = { [] }
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        ForEach(sections) { section in
-            Section(section.header) {
-                ForEach(section.links) { link in
-                    Button { OpenIn.open(link, for: section.subject, with: openURL) } label: {
-                        Label(link.title, systemImage: OpenIn.symbol(link))
+        ForEach(OpenIn.groups(sections, places: places())) { group in
+            Section(group.header) {
+                if let place = group.place {
+                    Button(action: place.open) { Label("Library", systemImage: "square.stack") }
+                }
+                if let section = group.section {
+                    ForEach(section.links) { link in
+                        Button { OpenIn.open(link, for: section.subject, with: openURL) } label: {
+                            Label(link.title, systemImage: OpenIn.symbol(link))
+                        }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Open in library in a right-click menu or a long-press menu: the place itself, or a submenu of the album, the playlists
+/// and the artist of an item that has several. Nothing for an item that the library doesn't have.
+struct OpenInLibraryMenu: View {
+    /// Asked once the menu opens.
+    let places: () -> [LibraryPlace]
+
+    var body: some View {
+        // The song's row would lead to the album that has a row of its own.
+        let all = places(), places = all.contains { $0.kind == .album || $0.kind == .playlist } ? all.filter { $0.kind != .song } : all
+        if places.count == 1, let place = places.first {
+            Button(action: place.open) { Label("Open in library", systemImage: "square.stack") }
+        } else if !places.isEmpty {
+            Menu {
+                ForEach(places) { place in
+                    Button(action: place.open) {
+                        Text(place.title)
+                        Text(place.kind.name)
+                        Image(systemName: place.kind.symbol)
+                    }
+                }
+            } label: {
+                Label("Open in library", systemImage: "square.stack")
             }
         }
     }
@@ -121,12 +226,13 @@ struct OpenInMenuSections: View {
 /// The Open in submenu of a right-click menu or a long-press menu. Nothing for an item without links.
 struct OpenInMenu: View {
     let subjects: [LinkSubject]
+    var places: () -> [LibraryPlace] = { [] }
 
     var body: some View {
         let sections = OpenIn.sections(subjects)
         if !sections.isEmpty {
             Menu {
-                OpenInMenuSections(sections: sections)
+                OpenInMenuSections(sections: sections, places: places)
             } label: {
                 Label("Open in", systemImage: "arrow.up.right")
             }

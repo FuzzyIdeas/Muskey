@@ -34,10 +34,12 @@ struct OpenInButton: View {
     let subjects: [LinkSubject]
     var style = Style.heading
     var song: Song?
+    /// Where the item is in the library.
+    var places: () -> [LibraryPlace] = { [] }
 
     var body: some View {
         if let song, song.session != nil || SessionSourceButton.savedName(of: song) != nil {
-            SessionSourceButton(song: song, style: style, subjects: subjects)
+            SessionSourceButton(song: song, style: style, subjects: subjects, places: places)
         } else {
             links
         }
@@ -49,7 +51,7 @@ struct OpenInButton: View {
             switch style {
             case .heading:
                 Menu {
-                    OpenInMenuSections(sections: sections)
+                    OpenInMenuSections(sections: sections, places: places)
                 } label: {
                     Self.glyph(.heading)
                 }
@@ -60,7 +62,7 @@ struct OpenInButton: View {
                 .accessibilityIdentifier("open-in")
             case .glass:
                 Menu {
-                    OpenInMenuSections(sections: sections)
+                    OpenInMenuSections(sections: sections, places: places)
                 } label: {
                     Self.glyph(.glass)
                 }
@@ -98,6 +100,7 @@ private struct SessionSourceButton: View {
     let song: Song
     let style: OpenInButton.Style
     let subjects: [LinkSubject]
+    let places: () -> [LibraryPlace]
     @State private var recording: String?
     @Environment(AppModel.self) private var model
 
@@ -120,7 +123,7 @@ private struct SessionSourceButton: View {
                 case .glass: button.faceGlass(.regular.interactive(), in: .circle)
                 }
             } else {
-                OpenInButton(subjects: subjects, style: style)
+                OpenInButton(subjects: subjects, style: style, places: places)
             }
         }
         .task(id: song.id) { recording = await Self.recording(of: song) }

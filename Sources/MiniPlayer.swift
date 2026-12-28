@@ -386,6 +386,8 @@ final class MiniState: ObservableObject {
     var onSettings: () -> Void = {}
     /// The song that plays, its album and its artist, for Open in.
     var openIn: () -> [LinkSubject] = { [] }
+    /// Where the song that plays is in the library.
+    var places: () -> [LibraryPlace] = { [] }
 }
 
 /// The floating mini player: the record, with the song beside it on the side that the screen has room for, and the
@@ -571,7 +573,8 @@ struct MiniPlayerView: View {
             Divider()
             let openIn = mini.openIn()
             if !openIn.isEmpty {
-                OpenInMenu(subjects: openIn)
+                OpenInLibraryMenu { mini.places() }
+                OpenInMenu(subjects: openIn, places: { mini.places() })
                 Divider()
             }
             Button("Hide Mini Player") { mini.onHide() }

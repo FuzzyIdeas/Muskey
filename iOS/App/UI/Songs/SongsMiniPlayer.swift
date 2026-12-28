@@ -40,7 +40,10 @@ struct SongsMiniPlayer: View {
                         .contentShape(.circle)
                 }
                 .buttonStyle(SongsPressStyle())
-                .contextMenu { OpenInMenu(subjects: OpenIn.song(song)) }
+                .contextMenu {
+                    OpenInLibraryMenu { model.libraryPlaces(of: song) }
+                    OpenInMenu(subjects: OpenIn.song(song), places: { model.openInPlaces(of: song) })
+                }
                 .accessibilityLabel("Now Playing")
                 .accessibilityValue(song.title)
                 .accessibilityIdentifier("miniPlayer")

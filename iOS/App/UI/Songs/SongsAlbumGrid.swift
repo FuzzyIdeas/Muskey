@@ -303,7 +303,7 @@ struct SongsAlbumActions: View {
                     shuffleControls
                 }
                 if has(.openIn) && !openInMore {
-                    OpenInButton(subjects: OpenIn.album(album))
+                    OpenInButton(subjects: OpenIn.album(album), places: { model.libraryPlaces(of: album, here: true) })
                 }
                 if has(.more) {
                     moreMenu
@@ -362,7 +362,7 @@ struct SongsAlbumActions: View {
                 }
             }
             if openInMore {
-                OpenInMenu(subjects: OpenIn.album(album))
+                OpenInMenu(subjects: OpenIn.album(album), places: { model.libraryPlaces(of: album, here: true) })
             }
             if queueInMore || openInMore {
                 Divider()
@@ -634,6 +634,7 @@ struct SongsAlbumSheet: View {
         .listRowSpacing(-1)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 40)
+        .songsRevealed(in: album, state: state)
         .songsTwoFingerPick(state: state)
         .animation(.snappy(duration: 0.25), value: state.albumSelecting)
         .overlay(alignment: .bottom) { SongsToastView(state: state) }
@@ -787,7 +788,7 @@ struct SongsAlbumSongs: View {
         let shown = songs
         // Only a list on a card keeps room at its ends.
         let ends = rowBackground == .clear ? (first: nil, last: nil) : (first: shown.first?.id, last: shown.last?.id)
-        ForEach(shown) { song in
+        ForEach(shown, id: \.albumRowID) { song in
             // A track of a session album shows its length, tempo and marks under its name.
             let file = song.source.path.map { ($0 as NSString).lastPathComponent } ?? ""
             let selecting = state.albumSelecting == album.id
@@ -801,7 +802,7 @@ struct SongsAlbumSongs: View {
                 .padding(.bottom, song.id == ends.last ? 12 : 0)
                 .songsSwipes(song, state: state)
                 .songsPickFrame(song, album: album, state: state)
-                .listRowBackground(rowBackground)
+                .listRowBackground(rowBackground.overlay { Theme.honeyTint.opacity(state.revealSongID == song.id ? 1 : 0) })
                 .listRowInsets(.vertical, 0)
                 .listRowSeparator(.hidden)
                 // Only the first row loads the marks of a session album's tracks, and the cover for the tint.

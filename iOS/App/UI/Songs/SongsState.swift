@@ -311,6 +311,8 @@ final class SongsState {
     var syncOnAdd: Set<URL> = []
     /// The album that the grid or the vinyl cabinet brings into view next, after it was added.
     var revealAlbumID: String?
+    /// The song that Open in library brings into view in its album's list, which it lights for a moment.
+    var revealSongID: String?
     var nowPlaying: Song?
     var keeping: Set<String> = []
     /// Songs whose Mac Retry asks whether it answers again, by song id.
@@ -1948,7 +1950,7 @@ final class SongsState {
 
     /// Brings an album into view on the songs face, as the Album view setting shows the albums: first in a Smart or
     /// Random order, in front of the vinyl cabinet, and open under its row in the grid, which scrolls to it.
-    func reveal(_ album: Album) {
+    func reveal(_ album: Album, song: Song? = nil) {
         query = ""
         searching = false
         path = []
@@ -1961,8 +1963,26 @@ final class SongsState {
             drawnAlbums.insert(album.id, at: 0)
             draws += 1
         }
-        if !showsCabinet { expandedAlbumID = album.id }
+        if padColumns {
+            padSidebar = nil
+            padAlbumID = album.id
+            padPickedAt = Date()
+        } else if !showsCabinet {
+            expandedAlbumID = album.id
+        }
         revealAlbumID = album.id
+        revealSongID = nil
+        guard let song else { return }
+        Task { @MainActor in
+            // The sleeve comes to the front, and then its songs open over the vinyl cabinet.
+            if showsCabinet, !padColumns {
+                try? await Task.sleep(for: .milliseconds(600))
+                expandedAlbumID = album.id
+            }
+            revealSongID = song.id
+            try? await Task.sleep(for: .seconds(2.5))
+            if revealSongID == song.id { withAnimation(.easeOut(duration: 0.5)) { revealSongID = nil } }
+        }
     }
 
     /// After a launch: an add that the Mac still runs is followed again, and one that the iPhone ran stopped when

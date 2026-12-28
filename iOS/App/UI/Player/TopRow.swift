@@ -51,7 +51,8 @@ struct TopRow: View {
             }
             .frame(maxWidth: .infinity)
             // Its place stays taken without a song, as Share's does, so the title doesn't move when one loads.
-            OpenInButton(subjects: model.player.song.map { OpenIn.song($0) } ?? [], style: .glass, song: model.player.song)
+            OpenInButton(subjects: model.player.song.map { OpenIn.song($0) } ?? [], style: .glass, song: model.player.song,
+                         places: { model.player.song.map(model.openInPlaces) ?? [] })
                 .frame(width: 44, height: 44)
             ZStack {
                 if singing {

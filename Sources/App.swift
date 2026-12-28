@@ -2400,6 +2400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             albums.close = { [weak self] in self?.closeLibrary() }
             albums.menuShown = { [weak self] shown in self?.dialogOpen = shown }
             OutLinkMenu.shown = { [weak self] shown in self?.dialogOpen = shown }
+            OutLinkMenu.places = { [weak self] subjects, file in self?.libraryPlaces(subjects, file: file) ?? [] }
             setUpTagEditor()
             model.onLibraryClose = { [weak self] in self?.closeLibrary() }
             model.onLibraryRecentPlay = { [weak self] song in self?.model.onRecentPlay(song) }
@@ -2685,6 +2686,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             showLibrary(reveal: url)
+        }
+    }
+
+    /// Where a song, its album, its playlists and its artist are in the library: by the song's file, or by the names of a song
+    /// that another player plays. Before the library was read once, a file of the music folders leads there as well.
+    @MainActor private func libraryPlaces(_ subjects: [LinkSubject], file: URL?) -> [LibraryPlace] {
+        let song = subjects.first { $0.kind == .song }, album = subjects.first { $0.kind == .album }, artist = subjects.first { $0.kind == .artist }
+        let found = LibraryPlaces.find(song: song, album: album, artist: artist, file: file, in: model.library.libraryAlbums)
+        var places: [LibraryPlace] = []
+        if !model.library.libraryAlbums.isEmpty {
+            if let song = found.song { places.append(LibraryPlace(kind: .song, title: song.title) { [weak self] in self?.showInLibrary(song.url) }) }
+            for album in found.albums {
+                guard let url = album.songs.first?.url else { continue }
+                places.append(LibraryPlace(kind: PlaylistSongs.isPlaylist(album.source) ? .playlist : .album, title: album.title) { [weak self] in self?.showInLibrary(url) })
+            }
+            if let name = found.artist { places.append(artistPlace(name)) }
+        } else if let file, prefs.remoteFolders.contains(where: { realPath(file.path).hasPrefix(realPath($0) + "/") }) {
+            if let song { places.append(LibraryPlace(kind: .song, title: song.title) { [weak self] in self?.showInLibrary(file) }) }
+            if let album { places.append(LibraryPlace(kind: .album, title: album.title) { [weak self] in self?.showInLibrary(file) }) }
+            if let artist { places.append(artistPlace(artist.title)) }
+        }
+        return places
+    }
+
+    @MainActor private func artistPlace(_ name: String) -> LibraryPlace {
+        LibraryPlace(kind: .artist, title: name) { [weak self] in
+            self?.showLibrary()
+            self?.model.library.revealArtist(name.lowercased())
         }
     }
 
@@ -4294,6 +4323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mini.onLibrary = { [weak self] in self?.showLibrary() }
         mini.onShowHUD = { [weak self] in self?.pickKey() }
         mini.openIn = { [weak self] in self?.nowPlayingSubjects() ?? [] }
+        mini.places = { [weak self] in self.map { $0.libraryPlaces($0.nowPlayingSubjects(), file: $0.playingFile) } ?? [] }
         mini.onSettings = { [weak self] in
             SettingsRoute.shared.pane = .mini
             self?.settingsWindow.show()
@@ -7341,7 +7371,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if hasSong {
             if !model.lyricsFocus { item("Transcribe Notes…", #selector(notesFromMenu), key: "t", on: model.notesPicking != nil) }
             if keyed { item("Karaoke", #selector(karaokeFromMenu), key: "k", modifiers: .command, on: model.lyricsFocus) }
-            if let openIn = OutLinkMenu.item(nowPlayingSubjects()) { menu.addItem(openIn) }
+            let playing = nowPlayingSubjects()
+            let places = MainActor.assumeIsolated { libraryPlaces(playing, file: playingFile) }
+            if let openIn = OutLinkMenu.item(playing, places: places) { menu.addItem(openIn) }
             menu.addItem(.separator())
         }
         item("Waveform", #selector(toggleWaveformFromMenu), key: "w", on: model.waveformShown)

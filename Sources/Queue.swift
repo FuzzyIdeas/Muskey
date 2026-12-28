@@ -261,7 +261,8 @@ struct QueueView: View {
                     let openIn = OpenIn.item(song)
                     if !openIn.isEmpty {
                         Divider()
-                        OpenInMenu(subjects: openIn)
+                        OpenInLibraryMenu { OutLinkMenu.places(openIn, song.file) }
+                        OpenInMenu(subjects: openIn, places: { OutLinkMenu.places(openIn, song.file) })
                         Divider()
                     }
                 }
@@ -280,7 +281,7 @@ struct QueueView: View {
         return SongRow(song: song, playing: song.id == current, waiting: !song.analysed, compact: compact, accessoryHidden: lit, accessoryWidth: 20, palette: palette)
             .overlay(alignment: .trailing) {
                 if lit {
-                    OpenInButton(file: song.file, palette: palette) { OpenIn.item(song) }
+                    OpenInButton(file: song.file, palette: palette, library: true) { OpenIn.item(song) }
                         .padding(.trailing, 4)
                         .transition(.opacity)
                 }
@@ -555,7 +556,7 @@ struct RecentsView: View {
             if lit(song) {
                 HStack(spacing: 2) {
                     if !OpenIn.item(song).isEmpty {
-                        OpenInButton(file: song.file, palette: palette) { OpenIn.item(song) }
+                        OpenInButton(file: song.file, palette: palette, library: true) { OpenIn.item(song) }
                     }
                     removeButton(song)
                 }
@@ -578,7 +579,8 @@ struct RecentsView: View {
             let openIn = OpenIn.item(song)
             if !openIn.isEmpty {
                 Divider()
-                OpenInMenu(subjects: openIn)
+                OpenInLibraryMenu { OutLinkMenu.places(openIn, song.file) }
+                OpenInMenu(subjects: openIn, places: { OutLinkMenu.places(openIn, song.file) })
             }
             Divider()
             Button("Remove from Recents") { remove(song) }

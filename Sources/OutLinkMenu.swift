@@ -7,11 +7,36 @@ import SwiftUI
 enum OutLinkMenu {
     /// Told when a menu pops up and when it closes, so the keys over the HUD don't take the letters typed in it.
     @MainActor static var shown: (Bool) -> Void = { _ in }
+    /// Where a song, by its names or its file, its album, its playlists and its artist are in the library.
+    @MainActor static var places: (_ subjects: [LinkSubject], _ file: URL?) -> [LibraryPlace] = { _, _ in [] }
 
-    /// The sections of the subjects at the end of `menu`.
-    static func add(_ sections: [OpenInSection], to menu: NSMenu) {
-        for section in sections {
-            menu.addItem(.sectionHeader(title: section.header))
+    /// The places of an item of the library besides `album`, whose songs show already: its artist, and the playlists that
+    /// have the song too.
+    @MainActor static func places(_ subjects: [LinkSubject], file: URL? = nil, besides album: MacAlbum) -> [LibraryPlace] {
+        let own: LibraryPlace.Kind = PlaylistSongs.isPlaylist(album.source) ? .playlist : .album
+        return places(subjects, file).filter { $0.kind != .song && !($0.kind == own && $0.title == album.title) }
+    }
+
+    /// The places of a result of Jump to.
+    @MainActor static func places(_ target: JumpLibrary.Target, in library: JumpLibrary) -> [LibraryPlace] {
+        var file: URL?
+        if case .song = target { file = library.urls(target).first }
+        return places(OpenIn.target(target, in: library), file)
+    }
+
+    /// The sections of the subjects at the end of `menu`, each with the row that opens its item in the library.
+    static func add(_ sections: [OpenInSection], places: [LibraryPlace] = [], to menu: NSMenu) {
+        for group in OpenIn.groups(sections, places: places) {
+            menu.addItem(.sectionHeader(title: group.header))
+            if let place = group.place {
+                let target = LibraryPlaceTarget(place)
+                let item = NSMenuItem(title: "Library", action: #selector(LibraryPlaceTarget.open(_:)), keyEquivalent: "")
+                item.target = target
+                item.representedObject = target
+                item.image = NSImage(systemSymbolName: "square.stack", accessibilityDescription: nil)
+                menu.addItem(item)
+            }
+            guard let section = group.section else { continue }
             for link in section.links {
                 let target = OutLinkTarget(link: link, subject: section.subject)
                 let item = NSMenuItem(title: link.title, action: #selector(OutLinkTarget.open(_:)), keyEquivalent: "")
@@ -31,19 +56,19 @@ enum OutLinkMenu {
         add([OpenInSection(subject: subject, header: header, links: links)], to: menu)
     }
 
-    /// The menu of the subjects, nil when none has a link.
-    static func menu(_ subjects: [LinkSubject]) -> NSMenu? {
+    /// The menu of the subjects, nil when none has a link or a place in the library.
+    static func menu(_ subjects: [LinkSubject], places: [LibraryPlace] = []) -> NSMenu? {
         let sections = OpenIn.sections(subjects)
-        guard !sections.isEmpty else { return nil }
+        guard !sections.isEmpty || !places.isEmpty else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        add(sections, to: menu)
+        add(sections, places: places, to: menu)
         return menu
     }
 
     /// The Open in item of a right-click menu, with the subjects' links in its submenu. Nil when none has a link.
-    static func item(_ subjects: [LinkSubject]) -> NSMenuItem? {
-        guard let submenu = menu(subjects) else { return nil }
+    static func item(_ subjects: [LinkSubject], places: [LibraryPlace] = []) -> NSMenuItem? {
+        guard let submenu = menu(subjects, places: places) else { return nil }
         let item = NSMenuItem(title: "Open in", action: nil, keyEquivalent: "")
         item.image = NSImage(systemSymbolName: "arrow.up.right", accessibilityDescription: nil)
         item.submenu = submenu
@@ -51,8 +76,8 @@ enum OutLinkMenu {
     }
 
     /// Pops up the menu of the subjects at `point` in `view`, or at `screenPoint` on the screen. Returns once it closes.
-    @MainActor static func popUp(_ subjects: [LinkSubject], at point: NSPoint, in view: NSView?) {
-        guard let menu = menu(subjects) else { return }
+    @MainActor static func popUp(_ subjects: [LinkSubject], places: [LibraryPlace] = [], at point: NSPoint, in view: NSView?) {
+        guard let menu = menu(subjects, places: places) else { return }
         shown(true)
         menu.popUp(positioning: nil, at: point, in: view)
         shown(false)
@@ -71,6 +96,65 @@ enum OutLinkMenu {
         if link.kind == .source { return "Open the \(subject.kind.rawValue)'s link" }
         if SourceLinks.isSearch(link) { return "Search \(link.title) for \(SourceLinks.query(subject))" }
         return "Open the \(subject.kind.rawValue) on \(link.title)"
+    }
+}
+
+/// Finds the items of an Open in menu among the albums of the library.
+enum LibraryPlaces {
+    struct Found {
+        var song: MacAlbum.Song?
+        /// The album of the song first, then the playlists that have the song too.
+        var albums: [MacAlbum] = []
+        /// An artist of the library, by the name that it lists.
+        var artist: String?
+    }
+
+    static func find(song: LinkSubject?, album: LinkSubject?, artist: LinkSubject?, file: URL?, in albums: [MacAlbum]) -> Found {
+        func same(_ a: String?, _ b: String?) -> Bool {
+            guard let a, let b else { return false }
+            return a.trimmingCharacters(in: .whitespaces).compare(b.trimmingCharacters(in: .whitespaces), options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        }
+        var found = Found()
+        if let song {
+            let path = file?.standardizedFileURL.path
+            func matches(_ candidate: MacAlbum.Song, in album: MacAlbum) -> Bool {
+                same(candidate.title, song.title) && (song.artist == nil || same(candidate.artist ?? album.artist, song.artist))
+            }
+            var own: MacAlbum?
+            for album in albums {
+                if let path, let song = album.songs.first(where: { $0.url.standardizedFileURL.path == path }) {
+                    (found.song, own) = (song, album)
+                    break
+                }
+            }
+            if own == nil {
+                // The song's own album before the playlists that have a copy of it.
+                let holding = albums.compactMap { album in album.songs.first { matches($0, in: album) }.map { (album, $0) } }
+                if let best = holding.first(where: { same($0.0.title, album?.title) }) ?? holding.first(where: { !PlaylistSongs.isPlaylist($0.0.source) }) ?? holding.first {
+                    (own, found.song) = best
+                }
+            }
+            if let own { found.albums.append(own) }
+            found.albums += albums.filter { album in
+                album.id != own?.id && PlaylistSongs.isPlaylist(album.source) && album.songs.contains { matches($0, in: album) }
+            }
+        } else if let album, let own = albums.first(where: { same($0.title, album.title) && same($0.artist, album.artist) }) {
+            found.albums = [own]
+        }
+        if let artist { found.artist = albums.first { same($0.artist, artist.title) }?.artist }
+        return found
+    }
+}
+
+/// The target of an item that opens the library, kept alive by the item.
+final class LibraryPlaceTarget: NSObject {
+    let place: LibraryPlace
+
+    init(_ place: LibraryPlace) { self.place = place }
+
+    @objc func open(_ sender: Any?) {
+        // After the menu has closed, since the library window takes the keyboard.
+        DispatchQueue.main.async { [place] in place.open() }
     }
 }
 
@@ -143,6 +227,10 @@ struct OpenInButton: View {
     var size: CGFloat = 20
     /// White on a dark circle, over a cover, like the play button of a tile.
     var overCover = false
+    /// The menu also leads to the library.
+    var library = false
+    /// Where the item is in the library, for the items of the library itself.
+    var places: (() -> [LibraryPlace])? = nil
     let subjects: () -> [LinkSubject]
     @State private var hovering = false
 
@@ -153,12 +241,13 @@ struct OpenInButton: View {
             // hold back every other task of the main actor, such as the web remote's answers, so it opens from the
             // click, or from the run loop once the file's links are read.
             guard let file, file.isFileURL, SourceLinkFiles.shared.cached(file.path) == nil else {
-                return OutLinkMenu.popUp(subjects(), at: point, in: nil)
+                let subjects = subjects()
+                return OutLinkMenu.popUp(subjects, places: found(subjects), at: point, in: nil)
             }
             Task { @MainActor in
                 _ = await SourceLinkFiles.shared.read(file.path)
-                let subjects = subjects()
-                RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { OutLinkMenu.popUp(subjects, at: point, in: nil) } }
+                let subjects = subjects(), places = found(subjects)
+                RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { OutLinkMenu.popUp(subjects, places: places, at: point, in: nil) } }
             }
         } label: {
             Image(systemName: "arrow.up.right")
@@ -172,5 +261,9 @@ struct OpenInButton: View {
         .onHover { hovering = $0 }
         .help("Open in")
         .accessibilityLabel("Open in")
+    }
+
+    private func found(_ subjects: [LinkSubject]) -> [LibraryPlace] {
+        places?() ?? (library ? OutLinkMenu.places(subjects, file) : [])
     }
 }
