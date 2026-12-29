@@ -14455,6 +14455,13 @@ extension AppDelegate {
             _ = await sound(0.7)
             let song = await sound(2)
             check(String(format: "and then without a gap, %.2f s in 2 seconds", song), abs(song - 2) < 0.1 && !phoneHearsMac && !phoneDeaf)
+            // The song follows itself, after a seek close to its end.
+            filePlayer.add([URL(fileURLWithPath: path)], next: true)
+            _ = await wait(1) { false }
+            filePlayer.seek(((try? AVAudioFile(forReading: URL(fileURLWithPath: path))).map { Double($0.length) / $0.processingFormat.sampleRate } ?? 0) - 3)
+            _ = await sound(1.5)
+            let across = await sound(3)
+            check(String(format: "the next song plays from its start after a seek, %.2f s in 3 seconds", across), across > 2.6)
             setStems([.vocals])
             playSpeed(0.8)
             _ = await sound(1.5)

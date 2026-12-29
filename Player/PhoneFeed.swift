@@ -187,7 +187,16 @@ final class PhoneFeed: @unchecked Sendable {
         let move = HeardBlocks.moves.load(ordering: .relaxed)
         var parts: [(left: [Float], right: [Float], block: HeardBlocks.Block)] = []
         while let (block, left, right) = blocks.first {
-            let start = block.start.isFinite ? block.start : next.isFinite ? next : target ?? now.position
+            if !block.start.isFinite, !next.isFinite, sent == 0 {
+                // A new tap begins with a moment of silence that has no place in the song.
+                if block.silent {
+                    blocks.drop()
+                    continue
+                }
+                // Any other sound without a place begins where the song is, and keeps that place while it plays.
+                next = target ?? now.position
+            }
+            let start = block.start.isFinite ? block.start : next
             let end = start + Double(block.frames) * block.step
             if sent == 0 {
                 // The song plays on, or this is the place that it moved to. Anything else is sound from before the move.
@@ -223,6 +232,8 @@ final class PhoneFeed: @unchecked Sendable {
             lostAt = nil
             let due = position.isFinite ? min(block.frames, Int(((position - start) / block.step).rounded(.up))) : block.frames
             guard due > sent else { break }
+            // The place of the last seek came. It would keep the start of the next song away, which has no place of its own yet.
+            target = nil
             parts.append((Array(UnsafeBufferPointer(start: left + sent, count: due - sent)), Array(UnsafeBufferPointer(start: right + sent, count: due - sent)), block))
             sent = due
             guard due == block.frames else { break }
