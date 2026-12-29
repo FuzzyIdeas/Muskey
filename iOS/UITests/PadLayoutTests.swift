@@ -184,6 +184,25 @@ final class PadLayoutTests: XCTestCase {
         XCTAssertTrue(clock.exists, "the recording screen stays open while the window turns")
     }
 
+    /// A slide on Play changes the volume in both layouts, and a tap still plays.
+    func testSlideOnPlayChangesTheVolume() {
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            launch(orientation)
+            let play = element("playButton")
+            let before = volume()
+            let start = play.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -50)), withVelocity: .default, thenHoldForDuration: 0.05)
+            waitFor({ self.volume() > before + 10 }, "a slide up turns the volume up")
+            XCTAssertEqual(play.label, "Play", "a slide doesn't play the song")
+            play.tap()
+            waitFor({ play.label == "Pause" }, "a tap plays")
+            play.tap()
+            waitFor({ play.label == "Play" }, "a tap pauses")
+        }
+    }
+
+    private func volume() -> Int { Int((element("playButton").value as? String ?? "").filter(\.isNumber)) ?? -1 }
+
     // MARK: Keys
 
     /// The plain arrows change the key, as on the Mac, so seeking takes Shift.

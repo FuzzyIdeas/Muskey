@@ -898,6 +898,31 @@ final class PlayerDockTests: PlayerFaceTestCase {
         waitFor { self.value("dockHandle") == "Open" }
     }
 
+    /// A slide on Play changes the volume and nothing else, with the dock closed and open, and a tap still plays and pauses.
+    func testSlideOnPlayChangesTheVolume() {
+        launch()
+        let play = element("playButton")
+        waitFor { play.label == "Pause" && self.value("playButton") == "Volume 60%" }
+        for dock in ["Closed", "Open"] {
+            if dock == "Open" { element("dockHandle").tap() }
+            waitFor { self.value("dockHandle") == dock }
+            let before = volume()
+            drag(play, by: CGVector(dx: 0, dy: -50))
+            waitFor { self.volume() > before + 10 }
+            let raised = volume()
+            drag(play, by: CGVector(dx: 0, dy: 90))
+            waitFor { self.volume() < raised - 25 }
+            XCTAssertEqual(play.label, "Pause", "a slide doesn't pause the song")
+            XCTAssertEqual(value("dockHandle"), dock, "a slide on Play leaves the dock alone")
+            play.tap()
+            waitFor { play.label == "Play" }
+            play.tap()
+            waitFor { play.label == "Pause" }
+        }
+    }
+
+    private func volume() -> Int { Int(value("playButton").filter(\.isNumber)) ?? -1 }
+
     func testDragOnTheDockBackgroundOpensAndClosesIt() {
         launch()
         let play = element("playButton")

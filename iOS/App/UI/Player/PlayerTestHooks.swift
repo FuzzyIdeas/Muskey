@@ -15,6 +15,7 @@ import UIKit
 ///     --zoom=3   --loop-start=10   --wave-style=matrix   --wave-fps   --lyrics-unavailable   --lyrics-full   --pinch=1.2   --no-cover   --dock
 ///     --cover-tone=grey|bright (every mock cover a mid grey or almost white)   --chords-hidden   --lyrics-capo=2
 ///     --lyrics-writing=0.4 (-1 before the progress is known)   --lyrics-write-failed   --mock-write (MockLyrics writes every song by ear)
+///     --volume-ring=40 (the ring around Play as while a finger slides on it, that many points above where it landed)
 ///     --long-lyrics (the mock lyrics three times over)   --zoom-hold=0.5 (the zoom between the disc and the full screen
 ///     lyrics held part of the way, with --scenario=lyrics)   --zoom-demo (zooms in and out twice, for a recording)
 ///     --slide-hold=-120 (the title and the record held where a finger slid them, in points)
@@ -34,6 +35,7 @@ enum PlayerTestHooks {
     }
 
     static var opensTiming: Bool { flag("lyrics-timing-open") }
+    static var volumeRise: CGFloat? { value("volume-ring").flatMap(Double.init).map { CGFloat($0) } }
 
     private static func flag(_ name: String) -> Bool { active && arguments.contains("--\(name)") }
 

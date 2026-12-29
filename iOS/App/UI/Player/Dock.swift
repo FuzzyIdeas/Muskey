@@ -249,7 +249,7 @@ struct Transport: View {
                 Spacer()
                 SkipButton(forward: false, pair: skipPair, keeps: !singing, turn: $skipTurn)
                 Spacer()
-                PlayPauseOrb()
+                PlayPauseOrb(volume: true)
                 Spacer()
                 SkipButton(forward: true, pair: skipPair, keeps: !singing, turn: $skipTurn)
                 Spacer()
@@ -287,14 +287,24 @@ struct HoneyOrbButton: View {
 
     var body: some View {
         PressButton(style: OrbStyle(color: Color(Theme.honey), busy: busy), action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: (size * 22 / 56).rounded(), weight: .bold))
-                .foregroundStyle(Color(Theme.honeyInk))
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: size, height: size)
+            OrbGlyph(systemImage: systemImage, size: size)
         }
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
+    }
+}
+
+/// The glyph of a honey button, in the size of the whole button.
+struct OrbGlyph: View {
+    let systemImage: String
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: (size * 22 / 56).rounded(), weight: .bold))
+            .foregroundStyle(Color(Theme.honeyInk))
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: size, height: size)
     }
 }
 
@@ -303,15 +313,31 @@ struct PlayPauseOrb: View {
     @Environment(AppModel.self) private var model
     var size: CGFloat = 56
     var identifier = "playButton"
+    /// A ring around the button shows this device's volume, and a slide on the button changes it. A song that plays on a
+    /// Mac or an Apple TV has no ring, since this device's volume doesn't reach it.
+    var volume = false
 
     var body: some View {
         let player = model.player
-        HoneyOrbButton(systemImage: player.isPlaying ? "pause.fill" : "play.fill", label: player.isPlaying ? "Pause" : "Play",
-                       identifier: identifier, size: size, busy: player.activity.map { !$0.failed } ?? false) {
-            player.togglePlay()
-            Haptics.tap()
+        let image = player.isPlaying ? "pause.fill" : "play.fill", label = player.isPlaying ? "Pause" : "Play"
+        let busy = player.activity.map { !$0.failed } ?? false
+        Group {
+            if volume, player.song != nil, !elsewhere {
+                VolumeOrb(systemImage: image, label: label, identifier: identifier, size: size, busy: busy, action: toggle)
+            } else {
+                HoneyOrbButton(systemImage: image, label: label, identifier: identifier, size: size, busy: busy, action: toggle)
+            }
         }
         .disabled(player.song == nil)
+    }
+
+    private var elsewhere: Bool {
+        model.player.streaming && (model.player.streamOutput == .mac || model.player.streamOutput == .tv)
+    }
+
+    private func toggle() {
+        model.player.togglePlay()
+        Haptics.tap()
     }
 }
 

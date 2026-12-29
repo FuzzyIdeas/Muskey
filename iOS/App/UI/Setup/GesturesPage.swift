@@ -103,6 +103,7 @@ struct GestureGroup: Identifiable {
             GestureLine("Tap the top edge", "Open or close the dock"),
             GestureLine("Slide the top edge", "Open or close the dock"),
             GestureLine("Tap above the dock", "Close the dock", "only while it is open"),
+            GestureLine("Slide up or down on Play", "Change the volume", "only while the song plays on this device"),
             GestureLine("Swipe up or down on the skip buttons", "5 seconds or songs"),
             GestureLine("Long press on Loop", "Repeat song on or off"),
             GestureLine("Long press on Vocals", "Sing along from the start"),

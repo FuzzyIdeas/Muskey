@@ -666,25 +666,39 @@ struct InstrumentSlide<Face: View>: View {
     }
 }
 
-/// A touch on a circle. Nothing scrolls or turns under it while it lasts.
-private struct InstrumentTouch: UIGestureRecognizerRepresentable {
+/// A touch on a circle, and on Play with its volume ring. Nothing scrolls or turns under it while it lasts.
+struct InstrumentTouch: UIGestureRecognizerRepresentable {
     /// A quick swipe is left to the list that the circle is in.
     let scrolls: Bool
+    /// The size of the circle, for one that leaves the touches around it to what it lies on. A touch counts for a control
+    /// from a few points away, which would take a drag of the dock that starts right above Play.
+    var circle: CGFloat?
     let moved: (_ start: CGFloat, _ y: CGFloat) -> Void
     /// The finger lifted, or the touch was taken away.
     let ended: (_ lifted: Bool) -> Void
 
     @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var began = false
+        var circle: CGFloat?
+        private let converter: CoordinateSpaceConverter
+
+        init(converter: CoordinateSpaceConverter) { self.converter = converter }
+
+        func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let circle else { return true }
+            let place = converter.convert(globalPoint: touch.location(in: nil))
+            return hypot(place.x - circle / 2, place.y - circle / 2) <= circle / 2
+        }
 
         func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { other is UIPanGestureRecognizer }
     }
 
-    func makeCoordinator(converter _: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(converter: converter) }
 
     func makeUIGestureRecognizer(context: Context) -> CircleTouch {
         let touch = CircleTouch()
         touch.scrolls = scrolls
+        context.coordinator.circle = circle
         touch.delegate = context.coordinator
         return touch
     }
@@ -709,7 +723,7 @@ private struct InstrumentTouch: UIGestureRecognizerRepresentable {
 
 /// A finger has the circle as soon as it lands. In a list, a finger that rests or moves slowly has it a moment later, and a
 /// quick swipe that starts there scrolls the list.
-private final class CircleTouch: UIGestureRecognizer {
+final class CircleTouch: UIGestureRecognizer {
     private static let rest: TimeInterval = 0.08
     private static let swipe: CGFloat = 16
     var scrolls = false
