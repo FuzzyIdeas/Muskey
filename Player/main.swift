@@ -560,6 +560,7 @@ final class Player: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
                     self?.rateWaits = false
                     self?.syncRate()
+                    self?.syncCents()
                 }
                 return
             }
@@ -588,7 +589,8 @@ final class Player: NSObject, NSApplicationDelegate {
     /// Sets the cents of the song's tap. A tempo change arrives as a rate and a pitch, one right after the other, and the
     /// tap of the stems waits for both.
     private func syncCents() {
-        guard let pitchTap else { return }
+        // The key changes with the rate, or the song would play in another key until then.
+        guard let pitchTap, !rateWaits else { return }
         guard pitchTap.early else { return pitchTap.cents = pitchCents }
         centsSync?.cancel()
         centsSync = Task { @MainActor [weak self] in
