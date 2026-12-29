@@ -1,8 +1,10 @@
 import SwiftUI
 
 /// Settings > Remote > Apple TV: the Apple TVs on the network and the paired ones, each with Pair or Unpair, and the
-/// PIN field while a TV shows its code. The pane browses for TVs while it shows (`RemotePane`).
+/// PIN field while a TV shows its code. The pane browses for TVs while it shows (`RemotePane`), after Search the first time.
 struct AppleTVSection: View {
+    /// Starts the first search. Nil once the pane searches.
+    let search: (() -> Void)?
     @ObservedObject private var tvs = AppleTVs.shared
 
     struct Row: Identifiable {
@@ -26,7 +28,14 @@ struct AppleTVSection: View {
 
     var body: some View {
         Section("Apple TV") {
-            if rows.isEmpty {
+            if let search {
+                LabeledContent {
+                    Button("Search", action: search)
+                } label: {
+                    Text("Nearby Apple TVs")
+                    Text("Needs Local Network access")
+                }
+            } else if rows.isEmpty {
                 HStack(spacing: 6) {
                     if tvs.searching { ProgressView().controlSize(.small) }
                     Text(tvs.searching ? "Searching" : "No Apple TV found").foregroundStyle(.secondary)

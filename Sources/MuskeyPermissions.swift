@@ -41,14 +41,33 @@ enum MuskeyPermissions {
                 without: "All of the listed features will stop working",
                 automationTargets: scriptedPlayers.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
             ),
-            // The web remote only listens, which needs no permission. The address menu of Settings > Remote looks up the
-            // Mac's network names, which makes macOS ask, and so does a Whisper server on the same network. The state is
-            // read by browsing for `_muskey._tcp`, which nothing advertises, listed in NSBonjourServices for that.
+            // The web remote announces this Mac to the iPhone app, a pairing or an open of an Apple TV searches the network
+            // and connects to the TV, and a Whisper server can be on the same network: each of them makes macOS ask. The
+            // state is read by browsing for `_muskey._tcp`, once one of them has asked.
             PermissionRow(
                 id: "localNetwork", kind: .localNetwork, section: .optional,
-                use: "Needed for the network names of this Mac in Settings > Remote, and for a Whisper server on the same network",
-                without: "Some network names won't be listed, and a Whisper server on the same network can't be reached",
-                bonjourType: "_muskey._tcp"
+                use: "Needed for iPhone and iPad to find this Mac, for opening Muskey on an Apple TV, and for a Whisper server on the same network",
+                without: "iPhone and iPad can lose this Mac when its address changes, and an Apple TV or a Whisper server can't be reached",
+                bonjourType: "_muskey._tcp",
+                wasAsked: { AppleTVs.shared.searchesAtOnce }
+            ),
+            // macOS asks for it at the first look into Music/Music, where the Music app keeps its library and its
+            // Automatically Add folder unless the media folder was moved.
+            PermissionRow(
+                id: "mediaLibrary", kind: .mediaLibrary, section: .optional,
+                use: "Needed for “Add downloads to Apple Music” when the Music app keeps its library in Music/Music",
+                without: "Downloads won't be added to the Music app",
+                check: {
+                    switch AudioCapturePermission.answer(for: "kTCCServiceMediaLibrary") {
+                    case .granted: .allowed
+                    case .denied: .denied
+                    case .undetermined: .notAsked
+                    }
+                },
+                request: {
+                    await Task.detached { MusicAutoAdd.askForLibrary() }.value
+                    MusicAutoAdd.shared.update()
+                }
             ),
             PermissionRow(
                 id: "administratorPassword", kind: .administratorPassword, section: .accounts,

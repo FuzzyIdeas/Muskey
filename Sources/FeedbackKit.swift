@@ -2606,7 +2606,7 @@ import UserNotifications
 /// running macOS (`PermissionsKit.paneName`).
 enum PermissionKind: String {
     case accessibility, screenRecording, systemAudioRecording, microphone, automation
-    case fullDiskAccess, filesAndFolders, localNetwork, locationServices, bluetooth
+    case fullDiskAccess, filesAndFolders, mediaLibrary, localNetwork, locationServices, bluetooth
     case calendars, photos, notifications, appManagement
     case administratorPassword, administratorAccount, keychainItem
     /// A switch the app owns: launch at login, keep debug logs, a background task.
@@ -2623,6 +2623,7 @@ enum PermissionKind: String {
         case .automation: "gearshape.2"
         case .fullDiskAccess: "internaldrive"
         case .filesAndFolders: "folder"
+        case .mediaLibrary: "music.note.list"
         case .localNetwork: "network"
         case .locationServices: "location"
         case .bluetooth: "antenna.radiowaves.left.and.right"
@@ -2667,6 +2668,7 @@ enum PermissionKind: String {
         case .automation: "Privacy_Automation"
         case .fullDiskAccess: "Privacy_AllFiles"
         case .filesAndFolders: "Privacy_FilesAndFolders"
+        case .mediaLibrary: "Privacy_Media"
         case .localNetwork: "Privacy_LocalNetwork"
         case .locationServices: "Privacy_LocationServices"
         case .bluetooth: "Privacy_Bluetooth"
@@ -2830,6 +2832,7 @@ enum PermissionsKit {
         case .fullDiskAccess: return (String(localized: "Full Disk Access"), nil)
         // "Files and Folders" became "Files & Folders": the same name, so no "formerly".
         case .filesAndFolders: return (atLeast(27) ? String(localized: "Files & Folders") : String(localized: "Files and Folders"), nil)
+        case .mediaLibrary: return (String(localized: "Media & Apple Music"), nil)
         case .localNetwork: return atLeast(15) ? (String(localized: "Local Network"), nil) : nil
         case .locationServices: return (String(localized: "Location Services"), nil)
         case .bluetooth: return (String(localized: "Bluetooth"), nil)
@@ -2951,7 +2954,7 @@ enum PermissionsKit {
             case .notDetermined: .notAsked
             default: .denied
             }
-        case .appManagement, .keychainItem:
+        case .appManagement, .keychainItem, .mediaLibrary:
             return .info("Asked on first use")
         case .administratorPassword:
             return .info("Asked each time")

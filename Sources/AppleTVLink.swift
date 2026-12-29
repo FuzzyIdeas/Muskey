@@ -557,9 +557,19 @@ enum AppleTVKeychain {
 
     // MARK: Browsing
 
+    private static let searchedKey = "appleTVSearched"
+
+    /// A search makes macOS ask for Local Network access the first time, so Settings waits for a click then. It searches
+    /// at once when macOS has asked already: for the web remote, which announces this Mac, for a paired TV, or for an
+    /// earlier search.
+    var searchesAtOnce: Bool {
+        WebRemote.enabled || UserDefaults.standard.bool(forKey: Self.searchedKey) || !AppleTVKeychain.list().isEmpty
+    }
+
     /// Browses while anything holds it: Settings while its pane shows, and the web remote's lookups.
     func startBrowsing() {
         holds += 1
+        UserDefaults.standard.set(true, forKey: Self.searchedKey)
         guard browser == nil else { return }
         paired = AppleTVKeychain.list()
         searching = true

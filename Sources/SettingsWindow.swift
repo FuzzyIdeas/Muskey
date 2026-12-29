@@ -364,7 +364,7 @@ private struct RemotePane: View {
                     }
                 }
             }
-            AppleTVSection()
+            AppleTVSection(search: searchesTVs ? nil : { searchTVs() })
             Section("Web remote") {
                 Toggle(isOn: $prefs.webRemote) {
                     Text("Web remote")
@@ -394,8 +394,21 @@ private struct RemotePane: View {
         }
         .formStyle(.grouped)
         // The Apple TV section lists the TVs on the network while the pane shows.
-        .onAppear { AppleTVs.shared.startBrowsing() }
-        .onDisappear { AppleTVs.shared.stopBrowsing() }
+        .onAppear { if AppleTVs.shared.searchesAtOnce { searchTVs() } }
+        .onChange(of: prefs.webRemote) { if AppleTVs.shared.searchesAtOnce { searchTVs() } }
+        .onDisappear {
+            if searchesTVs { AppleTVs.shared.stopBrowsing() }
+            searchesTVs = false
+        }
+    }
+
+    /// The pane browses for Apple TVs.
+    @State private var searchesTVs = false
+
+    private func searchTVs() {
+        guard !searchesTVs else { return }
+        searchesTVs = true
+        AppleTVs.shared.startBrowsing()
     }
 }
 

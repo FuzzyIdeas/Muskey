@@ -207,7 +207,7 @@ enum AudioCapturePermission {
     enum Status { case granted, denied, undetermined }
 
     private static let tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_NOW)
-    private static let service = "kTCCServiceAudioCapture" as CFString
+    private static let service = "kTCCServiceAudioCapture"
 
     /// `--audio-capture denied` or `--audio-capture undetermined` makes a dev build act as if macOS answered that, to
     /// test the files-only mode without touching the permission that the installed Muskey shares with it. A request
@@ -219,11 +219,13 @@ enum AudioCapturePermission {
     default: nil
     }
 
-    static var status: Status {
-        if let simulated { return simulated }
+    static var status: Status { simulated ?? answer(for: service) }
+
+    /// What macOS would answer for a privacy service that has no public check, without asking anyone.
+    static func answer(for service: String) -> Status {
         typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int
         guard let symbol = dlsym(tcc, "TCCAccessPreflight") else { return .undetermined }
-        switch unsafeBitCast(symbol, to: Preflight.self)(service, nil) {
+        switch unsafeBitCast(symbol, to: Preflight.self)(service as CFString, nil) {
         case 0: return .granted
         case 1: return .denied
         default: return .undetermined
@@ -250,7 +252,7 @@ enum AudioCapturePermission {
         }
         typealias Request = @convention(c) (CFString, CFDictionary?, @escaping @convention(block) (Bool) -> Void) -> Void
         guard let symbol = dlsym(tcc, "TCCAccessRequest") else { return completion(true) }
-        unsafeBitCast(symbol, to: Request.self)(service, nil) { granted in
+        unsafeBitCast(symbol, to: Request.self)(service as CFString, nil) { granted in
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: changed, object: nil)
                 completion(granted)

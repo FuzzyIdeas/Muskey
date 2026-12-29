@@ -96,6 +96,13 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "MusicAutoAdd")
         return nil
     }
 
+    /// Looks into the folder of the Music library, which makes macOS ask for the Media & Apple Music permission the first
+    /// time, and waits for the answer.
+    nonisolated static func askForLibrary() {
+        let music = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask)[0]
+        _ = try? FileManager.default.contentsOfDirectory(atPath: music.appending(path: "Music").path)
+    }
+
     // MARK: Turning it on and off
 
     /// Starts or stops the watch after a change of the setting or of the Music folders.
