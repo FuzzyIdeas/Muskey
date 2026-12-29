@@ -272,6 +272,77 @@ enum LyricsSelfTest {
                "live fit kept    lines \(lines) over \(covered), \(again ? "timed from the start of the next play" : "not timed in the next play") (want lines 0 to 5 and 12 to 19, over 0 to 30 and 50 to 96)")
     }
 
+    /// Hears a word in each clip, as long as the clip.
+    private final class OneWord: WhisperBackend, @unchecked Sendable {
+        func words(in samples: [Float], language: String?, prompt: String?) async throws -> [LyricsAligner.Heard] {
+            [LyricsAligner.Heard(start: 0.1, end: Double(samples.count) / 16000 - 0.1, text: "Word")]
+        }
+    }
+
+    /// A song of Muskey Player: Whisper writes its lyrics from the file, ahead of the place that plays, with no tap and no
+    /// permission, and at any tempo.
+    static func inFile(report: (Bool, String) -> Void) {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "muskey-lyrics-file-selftest-\(getpid())")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Two seconds are sung every six seconds, from the third second on.
+        let rate = 44100, seconds = 90, song = folder.appending(path: "song.wav")
+        let sung = stride(from: 3, to: seconds - 3, by: 6).map(Double.init)
+        let samples = (0 ..< rate * seconds).map { i -> Float in
+            let t = Double(i) / Double(rate)
+            return sung.contains { t >= $0 && t < $0 + 2 } ? Float(0.3 * sin(2 * .pi * 330 * t)) : 0
+        }
+        var file = WhisperServer.wav(samples)
+        for (at, value) in [(24, UInt32(rate)), (28, UInt32(rate * 2))] {
+            withUnsafeBytes(of: value.littleEndian) { file.replaceSubrange(at ..< at + 4, with: $0) }
+        }
+        guard (try? file.write(to: song)) != nil else { return report(false, "lyrics in a file  no song") }
+
+        let store = LyricsStore(url: folder.appending(path: "lyrics.json")), sync = LyricsSync(store: store)
+        var taps = 0, leads = 0, lines: [Lyrics.Line] = []
+        sync.makeTap = {
+            taps += 1
+            return LyricsReplayTest.FileTap(rate: 48000)
+        }
+        sync.makeVocals = { _, deliver in PassedVocals(deliver: deliver) }
+        sync.separates = { true }
+        sync.whisper = { OneWord() }
+        sync.hearsApps = { false }
+        sync.hearsSong = false
+        sync.onNeedsLead = { leads += 1 }
+        sync.onWritten = { lines = $0.lines.filter { !$0.text.isEmpty } }
+        /// The song plays at `position` until `count` lines were written, for up to 5 seconds.
+        func play(at position: Double, until count: Int) {
+            let deadline = Date().addingTimeInterval(5)
+            while lines.count < count, Date() < deadline {
+                sync.mark(position: position)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        }
+        let refused = sync.transcribe(song: "app", duration: Double(seconds))
+        let writes = sync.transcribe(song: "file", path: song.path, duration: Double(seconds))
+        play(at: 0.2, until: 5)
+        let ahead = lines.map(\.time)
+        // A seek past the part that was read, then one back into the part that was left out.
+        play(at: 62, until: 9)
+        let after = lines.map(\.time)
+        play(at: 28, until: 12)
+        let back = lines.map(\.time)
+        sync.end()
+        for _ in 0 ..< 200 where sync.finishingCount > 0 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        let saved = store.written(for: "file").flatMap { Lyrics.parse(lrc: $0) }?.lines.filter { !$0.text.isEmpty }.map(\.time) ?? []
+        func right(_ times: [Double], _ from: Double, _ to: Double) -> Bool {
+            let wanted = sung.filter { $0 >= from && $0 <= to }
+            return wanted.allSatisfy { time in times.contains { abs($0 - time) < 0.15 } }
+        }
+        func names(_ times: [Double]) -> String { times.map { String(format: "%.1f", $0) }.joined(separator: " ") }
+        report(!refused && writes && right(ahead, 0, 27) && ahead.allSatisfy { $0 < 36 }, "lyrics in a file  \(names(ahead)) written while the first second plays, up to 30 s ahead")
+        report(right(after, 64, 87) && right(back, 30, 56) && right(saved, 0, 87) && saved.count == sung.count,
+               "lyrics in a file  every line after two seeks: \(names(saved))")
+        report(taps == 0 && leads == 0, "lyrics in a file  \(taps) taps and \(leads) delays of the song (want 0 and 0)")
+    }
+
     /// The fit of lyrics onto what a speech model reads, on a reading made up for the test: every sung letter is
     /// likely for two frames, 100 ms after the letter before it, and one line of the lyrics isn't sung at all.
     static func fit(report: (Bool, String) -> Void) {

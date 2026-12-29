@@ -328,8 +328,12 @@ final class LyricsSync {
     private var current: [LyricsAligner.Heard] = []
 
     private var tap: AudioTapping?
-    /// The system's audio, or a song file in `--lyrics-replay`.
+    /// The system's audio, or a song file in `--lyrics-replay`. A song that Muskey Player plays is heard in its file.
     var makeTap: () -> AudioTapping = { SystemAudioTap() }
+    /// The sound of other apps can be heard, which needs System Audio Recording.
+    var hearsApps: () -> Bool = { true }
+    /// The file of the song, when Muskey Player plays it.
+    private var path: String?
     /// The live separation of the vocals, or a stand-in for it in `--lyrics-live`. It gets the sample rate of the
     /// tap and where to hand the vocals over.
     var makeVocals: (Double, @escaping ([Float]) -> Void) -> VocalsFeeding = { VocalsFeed(inputRate: $0, deliver: $1) }
@@ -665,10 +669,13 @@ final class LyricsSync {
     /// `player` names the app that plays a song from another app. With the lyrics timing model on the Mac, the lines
     /// found by fitting the lyrics onto the vocals in earlier plays are timed at once, and the fit goes on with what
     /// this play adds.
-    func begin(song: String, lyrics: Lyrics, file: String? = nil, player: String? = nil, duration: Double? = nil) {
+    /// `path` is that file, which is heard ahead of the place that plays.
+    func begin(song: String, lyrics: Lyrics, file: String? = nil, path: String? = nil, player: String? = nil, duration: Double? = nil) {
         guard song != self.song else { return }
         end()
         self.song = song
+        self.path = path
+        self.duration = duration
         if file == nil, let player, canFit() {
             fitting = (lyrics, player, duration, false)
             kept = store.fit(for: song, key: LyricsFit.key(lyrics), file: player)
@@ -687,6 +694,7 @@ final class LyricsSync {
         stored = store.heard(for: song)
         realign(now: true)
         guard anchored < lines * 9 / 10 else { return log("lyrics: \(anchored) of \(lines) lines timed from an earlier play") }
+        guard path != nil || hearsApps() else { return }
         guard hearsWords() else {
             if fitting != nil, separates(), collect() { log("lyrics: hearing the vocals to time them by the fit") }
             return
@@ -697,12 +705,15 @@ final class LyricsSync {
 
     /// Listens to a song that has no lyrics, and writes them from what Whisper hears, a line for each phrase. The
     /// lines written in earlier plays stay, and the parts of the song that they cover aren't sent to Whisper again.
-    /// Returns false when Settings has no Whisper.
-    func transcribe(song: String, written lines: [Lyrics.Line] = [], covered: [ClosedRange<Double>] = [], duration: Double? = nil) -> Bool {
+    /// Returns false when Settings has no Whisper, or when the song can't be heard. `path` is the file of a song that
+    /// Muskey Player plays, which is heard ahead of the place that plays.
+    func transcribe(song: String, path: String? = nil, written lines: [Lyrics.Line] = [], covered: [ClosedRange<Double>] = [],
+                    duration: Double? = nil) -> Bool {
         guard song != self.song || !writing else { return true }
-        guard whisper() != nil else { return false }
+        guard whisper() != nil, path != nil || hearsApps() else { return false }
         end()
         self.song = song
+        self.path = path
         writing = true
         earlier = lines
         written = lines
@@ -769,6 +780,7 @@ final class LyricsSync {
         savedCoverage = 0
         duration = nil
         skipping.withLock { $0 = false }
+        path = nil
         text = nil
         fittedStarts = [:]
         whisperFailures = 0
@@ -793,13 +805,25 @@ final class LyricsSync {
     /// The start of each line, with the song at `position`.
     func times(at position: Double) -> [Double]? {
         guard let aligner else { return nil }
-        let heard = segment.map { $0.song ... max($0.song, position) }
+        // A song that is heard in its file is known up to where its listener is, ahead of the place that plays.
+        let reach = (tap as? SongFileTap)?.place.map { $0 - unheard } ?? position
+        let heard = segment.map { $0.song ... max($0.song, reach) }
         return aligner.times(alignment, listening: listener == nil ? nil : heard)
     }
 
-    /// Notes where the song is in the listener's audio, a few times a second. A position that jumps is a seek, which
-    /// starts a new stretch of heard audio.
+    /// Seconds of the tap's audio that the listener hasn't got yet.
+    private var unheard: Double { listener.map { max(0, tapped.withLock { $0 } - $0.seconds) } ?? 0 }
+
+    /// Tells where the song plays, a few times a second. A song that is heard in its file tells the places of the audio
+    /// itself.
     func mark(position: Double?) {
+        guard let file = tap as? SongFileTap else { return place(position) }
+        if let position { file.follow(position) }
+    }
+
+    /// Notes where the song is in the listener's audio. A position that jumps is a seek, which starts a new stretch of
+    /// heard audio.
+    private func place(_ position: Double?) {
         guard listener != nil || live != nil, let position else { return }
         let audio = tapped.withLock { $0 }
         guard audio > 0 else { return }
@@ -841,7 +865,7 @@ final class LyricsSync {
         }
         // The song plays behind only for a part long enough to wait for, and with enough of the song left for the
         // wait to end before it does.
-        if !known, !leadAsked {
+        if !known, !leadAsked, !(tap is SongFileTap) {
             let next = covered.first { $0.lowerBound > position }?.lowerBound ?? duration ?? .infinity
             let left = (duration ?? .infinity) - position
             if next - position >= 8, left >= 45 {
@@ -933,7 +957,15 @@ final class LyricsSync {
                 if fitting != nil, separates(), collect() { log("lyrics: hearing the vocals to time them by the fit") }
                 return
             }
-            let tap = makeTap()
+            var tap: AudioTapping
+            do {
+                tap = try path.map { try SongFileTap($0, duration: duration) } ?? makeTap()
+            } catch {
+                guard path != nil, hearsApps() else { return listenFailed(error) }
+                log("lyrics: the song isn't heard in its file: \(error)", .notice)
+                tap = makeTap()
+            }
+            let file = tap as? SongFileTap
             do {
                 try tap.prepare()
                 let separate = separates()
@@ -979,10 +1011,10 @@ final class LyricsSync {
                 let tapRate = tap.sampleRate
                 self.tapRate = tapRate
                 let skipping = skipping
-                let hearing = hearing
+                let hearing = hearing, atAnyTempo = file != nil
                 try tap.start { [tapped] samples in
                     // The heard audio stops with the song still going, which the marks take as a seek.
-                    guard hearing.withLock({ $0 }) else { return }
+                    guard atAnyTempo || hearing.withLock({ $0 }) else { return }
                     tapped.withLock { $0 += Double(samples.count) / tapRate }
                     // Silence over the parts that Whisper has transcribed, which keeps the timing of what follows.
                     let heard = skipping.withLock { $0 } ? [Float](repeating: 0, count: samples.count) : samples
@@ -991,23 +1023,42 @@ final class LyricsSync {
                 try await listener.start()
                 // Lyrics hidden while the model got ready.
                 guard attempt == started else { return listener.stop() }
-                log("lyrics: listening with \(backend == nil ? locale!.identifier : "Whisper")\(separate ? " to the vocals" : "")")
+                if let file {
+                    file.onPlace = { [weak self] in self?.place($0) }
+                    file.onFailed = { [weak self] error in
+                        guard let self, attempt == started else { return }
+                        listenFailed(error)
+                    }
+                    file.waiting = { [weak self] in self?.unheard ?? 0 }
+                    file.run()
+                }
+                log("lyrics: listening with \(backend == nil ? locale!.identifier : "Whisper")\(separate ? " to the vocals" : "")\(file == nil ? "" : " of the file")")
             } catch {
                 guard attempt == started else { return }
-                log("lyrics: listening failed: \(error)", .error)
                 tap.stop()
-                listener?.stop()
-                vocals?.stop()
-                self.tap = nil
-                self.listener = nil
-                self.vocals = nil
-                live = nil
+                listenFailed(error)
             }
             if downloading {
                 downloading = false
                 onChange()
             }
         }
+    }
+
+    /// The song can't be heard. Lyrics that were being written end with a failure, or they would show as written on.
+    private func listenFailed(_ error: Error) {
+        log("lyrics: listening failed: \(error)", .error)
+        guard !writing else {
+            end()
+            return onWritingFailed()
+        }
+        tap?.stop()
+        tap = nil
+        listener?.stop()
+        listener = nil
+        vocals?.stop()
+        vocals = nil
+        live = nil
     }
 
     /// The two-letter language of the lyrics, for Whisper.

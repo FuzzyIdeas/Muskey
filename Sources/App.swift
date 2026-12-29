@@ -4469,6 +4469,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onCaptureDismiss = { [weak self] in self?.dismissCaptureReminder() }
         lyricsSync.onChange = { [weak self] in self?.lyricsTimingChanged() }
         lyricsSync.whisper = { [weak self] in self?.whisperBackend() }
+        lyricsSync.hearsApps = { AudioCapturePermission.granted }
         lyricsSync.onOffset = { [weak self] song, key, offset in
             // The check of a song from another app has its answer while the lyrics show: the Fix timing pill offers
             // the offset, and only a click on it moves the lines.
@@ -11529,7 +11530,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.lyricsTiming = nil
         model.lyricsShift = 0
         model.lyricsTimingKept = false
-        let file = lyricsFile, player = lyricsPlayer(track)
+        let file = lyricsFile, player = lyricsPlayer(track), path = file == nil ? nil : filePlayer.current?.path
         lyricsApp = player
         if case let .found(lyrics) = state, lyrics.timing == .synced, !lyrics.lines.isEmpty, let source = file ?? player {
             // Lyrics with times show moved by the shift that the Fix timing pill left for this file, or for this song
@@ -11564,7 +11565,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if case let .found(lyrics) = state, lyrics.timing == .estimated {
-            lyricsSync.begin(song: song, lyrics: lyrics, file: file, player: player, duration: track.duration)
+            lyricsSync.begin(song: song, lyrics: lyrics, file: file, path: path, player: player, duration: track.duration)
             if !lyricsSync.fitted, prefs.timingConditions.hold { fitLyrics(lyrics, song: song, duration: track.duration) }
         }
         // A song that LRCLIB doesn't have: the lyrics that Whisper wrote in an earlier play, or Whisper writes them now.
@@ -11574,7 +11575,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let covered = lyricsStore.covered(for: song)
             if LyricsCoverage.complete(covered, duration: track.duration) {
                 log("lyrics: \(earlier.count) lines written earlier, the whole song was transcribed")
-            } else if lyricsSync.transcribe(song: song, written: earlier, covered: covered, duration: track.duration) {
+            } else if lyricsSync.transcribe(song: song, path: path, written: earlier, covered: covered, duration: track.duration) {
                 writing = true
                 log(earlier.isEmpty && covered.isEmpty ? "lyrics: writing them by ear"
                     : "lyrics: \(earlier.count) lines written earlier over \(Int(covered.reduce(0) { $0 + $1.upperBound - $1.lowerBound })) seconds, writing the rest by ear")
@@ -12521,7 +12522,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The song plays this far behind itself while Whisper writes its lyrics.
+    /// A song from another app plays this far behind itself while Whisper writes its lyrics.
     private static let lyricsLead = 30.0
     private var lyricsDelayed = false
 

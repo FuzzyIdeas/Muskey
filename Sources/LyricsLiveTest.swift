@@ -17,6 +17,7 @@ import Foundation
 ///   in real time at any speed, so the lines light up later at a high speed than they would in a real play.
 /// - `--live-jitter B,J` reports the song's position B seconds off, with up to J seconds more that change every 5
 ///   seconds, as a player does.
+/// - `--live-file` plays the song as Muskey Player does, so the lyrics are heard in its file and never through a tap.
 /// - `--lyrics-align-out FILE` writes every time as JSON.
 enum LyricsLiveTest {
     /// Stands in for the live separation: the vocals of the part of the song that the tap just heard come out in
@@ -141,6 +142,7 @@ enum LyricsLiveTest {
             let store = LyricsStore(url: url)
             let sync = LyricsSync(store: store)
             let id = "live", player = "app.test"
+            let inFile = TestFlags.has("--live-file")
             let fits = TestFlags.value("--live-fit") != "off"
             let speed = TestFlags.value("--live-speed").flatMap(Double.init) ?? 10
             let jitter = (TestFlags.value("--live-jitter") ?? "0,0").split(separator: ",").compactMap { Double($0) }
@@ -196,6 +198,9 @@ enum LyricsLiveTest {
                 }
                 if let synced {
                     sync.check(song: id, lyrics: synced, player: player, duration: duration)
+                } else if inFile {
+                    sync.hearsApps = { false }
+                    sync.begin(song: id, lyrics: plain, file: "file.test", path: file, duration: duration)
                 } else {
                     sync.begin(song: id, lyrics: plain, player: player, duration: duration)
                 }
