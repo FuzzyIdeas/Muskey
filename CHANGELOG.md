@@ -1,3 +1,39 @@
+# 2.4.2
+
+**[Download Muskey 2.4.2 →](https://files.lowtechguys.com/releases/Muskey-2.4.2.dmg)**
+## Features
+
+- **Blends** in the library and the web remote, with a new queue of matching songs at every play
+- **Blend editor** with example songs, instruments and the closest songs in the library
+- **Like and Dislike** while a blend plays, to tune its next queues
+- **Excluded songs** in the blend editor, which never play in that blend
+- **Painted covers** for blends, with a Gemini key
+- **Related artists** in blends, with Noiseblend integration
+- **Blend matching** by song and artist names, with a Gemini key
+- **Analyze library** and **Analyze new songs** in Settings > Library
+- **Search by sound** for instruments, energy, tempo and key, like `slow piano`
+- **Open in library** for songs, albums, playlists and artists
+- **Bottom shelf** after the last album
+
+## Fixes
+
+- Fix synced YouTube playlists missing the songs added at their end
+- Keep the detected key and tempo of a song when another device changes its tags
+- Fix instrument circles touching in the web remote on small iPhones
+- Fix **Run More Accurate Stem Separation** failing on some songs with guitar
+- Fix the web remote playing silence instead of asking for System Audio Recording when a song from another app plays
+
+## Improvements
+
+- Smart shuffle also orders songs by their energy, mood and sound
+- Search results are grouped under Artists, Albums and Songs
+- Search and Add to Playlist skip hidden albums
+- The library's tabs keep their width and always show their number keys
+- **Separate instruments** works on files and links without the System Audio Recording permission
+- **Phone** output in the web remote plays files and links without the System Audio Recording permission
+- Lyrics timed or written by ear come from the song's file for files and links, without System Audio Recording and without holding the song back
+- Settings > Remote looks for Apple TVs after a click on Search, not each time it opens
+
 # 2.4.1
 
 **[Download Muskey 2.4.1 →](https://files.lowtechguys.com/releases/Muskey-2.4.1.dmg)**
