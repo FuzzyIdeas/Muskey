@@ -23,6 +23,9 @@ struct SessionExportSheet: View {
     @State private var sleeve = SessionSleeve(style: .stripes, seed: 0)
     @State private var photos: [String] = []
     @State private var photo: UIImage?
+    @State private var photosAccess = SessionPhotos.access
+    /// A tap on the Photo style found no photos, or no access to them.
+    @State private var photosMissing = false
     @State private var place: String?
     @State private var turned = false
     @State private var progress: (done: Int, total: Int)?
@@ -36,6 +39,7 @@ struct SessionExportSheet: View {
     @State private var playingRow: Double?
     @FocusState private var editing: Bool
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
 
     private var onRows: [SessionExportRow] { rows.filter(\.on) }
     private var placeholder: String { SessionExport.defaultName(studio.recordedAt ?? Date()) }
@@ -49,6 +53,7 @@ struct SessionExportSheet: View {
                 VStack(spacing: 16) {
                     sleeveView
                     styles
+                    if photosMissing { missingPhotos }
                     nameField
                     tracks
                     if !onRows.isEmpty {
@@ -59,6 +64,7 @@ struct SessionExportSheet: View {
                     }
                 }
                 .animation(.snappy(duration: 0.25), value: onRows.isEmpty)
+                .animation(.snappy(duration: 0.25), value: photosMissing)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
@@ -133,7 +139,7 @@ struct SessionExportSheet: View {
         HStack(alignment: .top, spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(SessionSleeve.Style.allCases.filter { $0 != .photo || !photos.isEmpty }, id: \.self) { style in
+                    ForEach(SessionSleeve.Style.allCases.filter { $0 != .photo || !photos.isEmpty || photosAccess != .allowed }, id: \.self) { style in
                         styleTile(style)
                     }
                 }
@@ -162,13 +168,23 @@ struct SessionExportSheet: View {
         let chosen = sleeve.style == style
         return Button {
             Haptics.tick()
+            if style == .photo, photos.isEmpty {
+                Task { await pickPhoto() }
+                return
+            }
             withAnimation(.snappy(duration: 0.25)) {
                 sleeve.style = style
                 if style == .photo, sleeve.photo == nil { sleeve.photo = photos.first }
             }
         } label: {
             VStack(spacing: 4) {
-                if let source {
+                if style == .photo, photos.isEmpty {
+                    Image(systemName: "photo")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
+                        .frame(width: 52, height: 52)
+                        .background(Theme.fill, in: .rect(cornerRadius: 4))
+                } else if let source {
                     SessionSleeveArt(source: source, sleeve: SessionSleeve(style: style, seed: chosen ? sleeve.seed : 0, photo: sleeve.photo ?? photos.first),
                                      name: albumName, photo: style == .photo ? photo : nil)
                         .frame(width: 52, height: 52)
@@ -203,6 +219,23 @@ struct SessionExportSheet: View {
         case .record: "Record"
         case .field: "Colour field"
         }
+    }
+
+    /// What a tap on the Photo style found instead of photos.
+    private var missingPhotos: some View {
+        HStack(spacing: 8) {
+            if photosAccess == .refused {
+                Pill(text: "No access to Photos", tint: Theme.redTint, textColor: Theme.redText, height: 30)
+                    .accessibilityIdentifier("export-photos-refused")
+                SongsCapsuleButton(title: "Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+            } else {
+                Pill(text: "No photos from this session").accessibilityIdentifier("export-photos-none")
+            }
+            Spacer(minLength: 0)
+        }
+        .transition(.opacity)
     }
 
     private var nameField: some View {
@@ -381,11 +414,8 @@ struct SessionExportSheet: View {
         name = album?.name ?? initialName
         if let album { sleeve = album.sleeve }
         if separate { name = SessionExport.nextName(name) }
-        let start = studio.recordedAt ?? Date()
-        // The photos of the whole session, with five minutes after the end for a photo of the room once it stopped.
         photos = album?.photos ?? []
-        let found = await SessionPhotos.taken(from: start, to: start.addingTimeInterval(studio.duration + 300))
-        if !found.isEmpty { photos = found }
+        findPhotos()
         if album == nil, let id = UUID(uuidString: studio.recordingID ?? "") {
             sleeve = SessionSleeve.automatic(id: id, photos: photos)
         } else if album == nil {
@@ -403,6 +433,27 @@ struct SessionExportSheet: View {
         }
         await loadPhoto(sleeve.photo)
         place = await SessionPhotos.place(of: photos) ?? album?.place
+    }
+
+    /// The photos of the whole session, with five minutes after the end for a photo of the room once it stopped.
+    private func findPhotos() {
+        let start = studio.recordedAt ?? Date()
+        let found = SessionPhotos.taken(from: start, to: start.addingTimeInterval(studio.duration + 300))
+        if !found.isEmpty { photos = found }
+    }
+
+    /// The Photo style without photos: iOS asks for the access to them the first time, and the session's first photo goes
+    /// on the sleeve.
+    private func pickPhoto() async {
+        photosAccess = await SessionPhotos.ask()
+        findPhotos()
+        photosMissing = photos.isEmpty
+        guard let first = photos.first else { return }
+        withAnimation(.snappy(duration: 0.25)) {
+            sleeve.style = .photo
+            sleeve.photo = first
+        }
+        place = await SessionPhotos.place(of: photos) ?? studio.sessionAlbum?.place
     }
 
     private func loadPhoto(_ id: String?) async {

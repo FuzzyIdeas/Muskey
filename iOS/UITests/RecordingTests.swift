@@ -683,6 +683,35 @@ final class RecordingTransportTests: RecordingTestCase {
         wait(for: "Save", in: "session-save")
     }
 
+    /// The access to Photos is asked for by a tap on the Photo sleeve, not by the sheet.
+    func testPhotoSleeveAsksOnItsTap() {
+        launch(["--studio=paused", "--recording-session", "--photos=ask"])
+        let save = app.buttons["session-save"]
+        XCTAssertTrue(save.appears(within: 4))
+        save.tap()
+        let photo = app.buttons["export-style-photo"]
+        XCTAssertTrue(photo.appears(within: 4), "the Photo sleeve shows before the access")
+        shot("save-photo-before-access")
+        photo.tap()
+        XCTAssertTrue(element("export-photos-none").appears(within: 3))
+        waitUntilGone(photo)
+        shot("save-photo-none")
+    }
+
+    func testPhotoSleeveWithoutAccessOffersSettings() {
+        launch(["--studio=paused", "--recording-session", "--photos=refused"])
+        let save = app.buttons["session-save"]
+        XCTAssertTrue(save.appears(within: 4))
+        save.tap()
+        let photo = app.buttons["export-style-photo"]
+        XCTAssertTrue(photo.appears(within: 4))
+        photo.tap()
+        XCTAssertTrue(element("export-photos-refused").appears(within: 3))
+        XCTAssertTrue(app.buttons["Open Settings"].exists)
+        XCTAssertTrue(photo.exists)
+        shot("save-photo-refused")
+    }
+
     // MARK: Save changes
 
     func testSaveChangesWritesAgainWithoutTheSheet() {
