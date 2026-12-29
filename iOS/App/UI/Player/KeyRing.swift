@@ -132,9 +132,11 @@ struct KeyRing: View {
         let dx = value.translation.width, dy = value.translation.height
         // The web remote's flick: 18 points up or down, mostly vertical.
         if abs(dy) >= 18, abs(dy) >= abs(dx) * 1.4 {
-            current.mode = .flick
+            // The ring gets the touches from a few points around it too, where a slide up or down changes the volume.
+            let around = hypot(current.start.x - size / 2, current.start.y - size / 2) > size / 2
+            current.mode = around ? .idle : .flick
             current.pressed = nil
-            flick()
+            if !around { flick() }
         } else if hypot(dx, dy) >= 12, abs(dx) > abs(dy) {
             current.mode = .idle
             current.pressed = nil

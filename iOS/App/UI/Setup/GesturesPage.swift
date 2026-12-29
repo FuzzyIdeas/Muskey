@@ -70,6 +70,7 @@ struct GestureGroup: Identifiable {
             GestureLine("Slide up", "Show the track list", "only while the song plays from an album or a list"),
             GestureLine("Slide left", "Next song"),
             GestureLine("Slide right", "Previous song"),
+            GestureLine("Slide up or down beside the record", "Change the volume", "only while the song plays on this device"),
         ]),
         GestureGroup(title: "Song title", lines: [
             GestureLine("Swipe left", "Next song"),

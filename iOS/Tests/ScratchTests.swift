@@ -1,3 +1,4 @@
+import MediaPlayer
 @testable import Muskey
 import XCTest
 
@@ -51,6 +52,94 @@ final class ScratchTests: XCTestCase {
         XCTAssertFalse(scratches([0, 15, 0, 15, 0, 15, 0]), "a finger that trembles")
         XCTAssertFalse(scratches([0, 90, 0, 90, 0, 90], angle: 90), "scrolls up and down")
         XCTAssertFalse(scratches([0, 90, 0, 90, 0, 90], angle: 0), "swipes from side to side")
+    }
+
+    /// A slide beside the record that changes the volume goes straight up or down, where no stroke of a scratch does.
+    func testOnlyAnUprightSlideChangesTheVolume() {
+        func upright(_ angle: CGFloat, far: CGFloat = 20) -> Bool? {
+            let start = CGPoint(x: 30, y: 400), angle = angle * .pi / 180
+            return VolumeSlideRecognizer.upright(from: start, to: CGPoint(x: start.x + far * cos(angle), y: start.y - far * sin(angle)))
+        }
+        for angle in [90, 80, 100, -90, -80, -100] as [CGFloat] {
+            XCTAssertEqual(upright(angle), true, "\(angle) degrees")
+            XCTAssertFalse(scratches([0, 90, 0, 90, 0, 90], angle: angle), "\(angle) degrees")
+        }
+        for angle in [0, 40, 70, 74, 106, 140, 180, -40, -74] as [CGFloat] { XCTAssertEqual(upright(angle), false, "\(angle) degrees") }
+        XCTAssertNil(upright(90, far: 10), "too short to tell")
+    }
+
+    /// The scratch and the volume get the same finger. A slide changes the volume and never shuffles, and a scratch that
+    /// starts straight up puts the volume back.
+    func testAFingerBesideTheRecordScratchesOrChangesTheVolume() throws {
+        let shown = SystemVolume.shared.control
+        defer { SystemVolume.shared.control = shown }
+        var shuffles = 0
+
+        /// Moves a finger through the points of a new window, 0.1 s from each to the next, and gives the levels on the way.
+        func touch(_ way: [CGPoint]) throws -> [Double] {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800)), control = MPVolumeView()
+            let zone = ScratchZoneView(frame: CGRect(x: 24, y: 100, width: 352, height: 500))
+            zone.active = true
+            zone.volume = VolumeRoom(left: 24, right: 24)
+            zone.holes = [.init(rect: CGRect(x: 6, y: 80, width: 340, height: 340), round: true)]
+            SystemVolume.shared.control = control
+            window.addSubview(control)
+            window.addSubview(zone)
+            defer { zone.removeFromSuperview() }
+            let recognizers = window.gestureRecognizers ?? []
+            let scratch = try XCTUnwrap(recognizers.lazy.compactMap { $0 as? ScratchRecognizer }.first)
+            let slide = try XCTUnwrap(recognizers.lazy.compactMap { $0 as? VolumeSlideRecognizer }.first)
+            let shuffle = scratch.onScratch
+            scratch.onScratch = {
+                shuffles += 1
+                shuffle()
+            }
+            let finger = Finger(), event = UIEvent()
+            var levels: [Double] = [], time = 10.0
+            finger.place = way[0]
+            finger.time = time
+            for recognizer in [scratch, slide] { recognizer.touchesBegan([finger], with: event) }
+            for (a, b) in zip(way, way.dropFirst()) {
+                for i in 1 ... 8 {
+                    time += 0.1 / 8
+                    let t = CGFloat(i) / 8
+                    finger.place = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+                    finger.time = time
+                    for recognizer in [slide, scratch] where [.possible, .began, .changed].contains(recognizer.state) {
+                        recognizer.touchesMoved([finger], with: event)
+                    }
+                    levels.append(SystemVolume.shared.level)
+                }
+            }
+            return levels
+        }
+
+        SystemVolume.shared.set(0.5)
+        // In the last points before the edge of the screen, where a scratch doesn't start.
+        var levels = try touch([CGPoint(x: 10, y: 350), CGPoint(x: 12, y: 280)])
+        XCTAssertGreaterThan(levels.last ?? 0, 0.7)
+        XCTAssertEqual(shuffles, 0)
+
+        SystemVolume.shared.set(0.5)
+        levels = try touch([CGPoint(x: 40, y: 140), CGPoint(x: 80, y: 200)])
+        XCTAssertEqual(levels.last, 0.5, "a diagonal")
+        levels = try touch([CGPoint(x: 200, y: 350), CGPoint(x: 200, y: 250)])
+        XCTAssertEqual(levels.last, 0.5, "on the record")
+
+        // The thumb's first points go straight up, and the rest of the stroke leans over.
+        let low = CGPoint(x: 40, y: 200), high = CGPoint(x: 80, y: 130)
+        levels = try touch([low, CGPoint(x: 40, y: 175), high, low, high, low])
+        XCTAssertNotEqual(levels.max(), 0.5, "the slide began")
+        XCTAssertEqual(shuffles, 1)
+        XCTAssertEqual(SystemVolume.shared.level, 0.5, "the scratch puts the volume back")
+        XCTAssertEqual(levels.last, 0.5)
+    }
+
+    private final class Finger: UITouch {
+        var place = CGPoint.zero
+        var time: TimeInterval = 0
+        override func location(in _: UIView?) -> CGPoint { place }
+        override var timestamp: TimeInterval { time }
     }
 
     private func album(_ name: String, songs: Int = 2) -> Album {

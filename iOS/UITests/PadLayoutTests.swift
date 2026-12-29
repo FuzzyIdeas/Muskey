@@ -201,6 +201,36 @@ final class PadLayoutTests: XCTestCase {
         }
     }
 
+    /// Beside the record, a slide up or down changes the volume: over the closed cards as far as the edges of the screen
+    /// sideways, and in the corners around the disc upright. An open card keeps its touches.
+    func testSlideBesideTheRecordChangesTheVolume() {
+        func slide(from x: CGFloat, _ y: CGFloat, by dy: CGFloat) {
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .default, thenHoldForDuration: 0.05)
+        }
+        launch(.landscapeLeft)
+        var ring = element("ring").frame, before = volume()
+        slide(from: 60, ring.midY, by: -50)
+        waitFor({ self.volume() > before + 10 }, "on the left, sideways")
+        before = volume()
+        slide(from: app.frame.width - 60, ring.midY, by: 70)
+        waitFor({ self.volume() < before - 15 }, "on the right, sideways")
+        launch(.landscapeLeft, ["--centre-open=tools"])
+        before = volume()
+        slide(from: element("centreTools").frame.maxX - 6, ring.midY, by: -50)
+        XCTAssertFalse(poll(1) { self.volume() != before }, "an open card")
+        launch(.portrait)
+        ring = element("ring").frame
+        before = volume()
+        let outside = (ring.width / 2 + 12) * 0.5.squareRoot()
+        slide(from: ring.midX - outside, ring.midY - outside, by: -50)
+        waitFor({ self.volume() > before + 10 }, "on the left, upright")
+        before = volume()
+        slide(from: ring.midX + outside, ring.midY - outside, by: 70)
+        waitFor({ self.volume() < before - 15 }, "on the right, upright")
+        XCTAssertEqual(element("playButton").label, "Play")
+    }
+
     private func volume() -> Int { Int((element("playButton").value as? String ?? "").filter(\.isNumber)) ?? -1 }
 
     // MARK: Keys

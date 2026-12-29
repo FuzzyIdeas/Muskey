@@ -138,7 +138,9 @@ struct PadSideStage: View {
                     .frame(width: min(layout.column, 340))
             }
             .frame(width: layout.column)
-            .scratchBackdrop(enabled: !(ui.lyricsFull && model.discFace == .lyrics))
+            // The lyrics lie under the right half of the column, where a slide up or down scrolls them.
+            .scratchBackdrop(enabled: !(ui.lyricsFull && model.discFace == .lyrics),
+                             volume: VolumeRoom(left: PadPlayer.margin, right: -layout.column / 2))
         }
     }
 }

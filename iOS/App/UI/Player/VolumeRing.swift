@@ -28,23 +28,19 @@ struct VolumeOrb: View {
     @State private var fading: Task<Void, Never>?
 
     private struct Press {
-        /// Where the slide counts from, on the screen.
-        var y: CGFloat
-        /// The volume when the slide started, or nil while the touch can still be a tap.
-        var level: Double?
+        /// Nil while the touch can still be a tap.
+        var slide: VolumeSlide?
         /// How far the finger is above the place where it landed.
         var rise: CGFloat = 0
     }
 
     /// Travel before a touch becomes a slide. More than on an instrument, so a tap in a hurry still plays or pauses.
     private static let slack: CGFloat = 12
-    /// Travel from silent to the full volume.
-    private static let travel: CGFloat = 190
 
     var body: some View {
         let volume = SystemVolume.shared
         let held = PlayerTestHooks.volumeRise
-        let bright = press?.level != nil || lit || held != nil
+        let bright = press?.slide != nil || volume.sliding || lit || held != nil
         OrbGlyph(systemImage: systemImage, size: size)
             .opacity(busy || !enabled ? 0.5 : 1)
             .background { Orb(color: Color(Theme.honey), pressed: press != nil, busy: busy, dimmed: !enabled, glow: 14) }
@@ -63,6 +59,7 @@ struct VolumeOrb: View {
             .background { if settled, !model.recordingScreen { VolumeLink() } }
             .onAppear { volume.read() }
             .onChange(of: volume.presses) { light() }
+            .onChange(of: volume.sliding) { _, sliding in if !sliding { light() } }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
             .accessibilityValue("Volume \(VolumeReadout.text(volume.level))")
@@ -79,28 +76,18 @@ struct VolumeOrb: View {
     }
 
     private func moved(from start: CGFloat, to y: CGFloat) {
-        let volume = SystemVolume.shared
-        var current = press ?? Press(y: start)
-        if current.level == nil, abs(y - start) >= Self.slack {
-            volume.read()
-            current.level = volume.level
-            // Counts from here, so the volume doesn't jump as the slide begins.
-            current.y = y
-        }
+        var current = press ?? Press()
+        // Counts from here, so the volume doesn't jump as the slide begins.
+        if current.slide == nil, abs(y - start) >= Self.slack { current.slide = VolumeSlide(from: y) }
         current.rise = start - y
         press = current
-        guard let level = current.level else { return }
-        let before = volume.level
-        let next = max(0, min(1, level + (current.y - y) / Self.travel))
-        guard next != before else { return }
-        volume.set(next)
-        if Int(before * 20) != Int(next * 20) || next == 0 { Haptics.tick() }
+        current.slide?.moved(to: y)
     }
 
     private func ended(lifted: Bool) {
         guard let last = press else { return }
         press = nil
-        if last.level != nil {
+        if last.slide != nil {
             light()
         } else if lifted {
             action()
@@ -204,8 +191,12 @@ final class SystemVolume {
     private(set) var level: Double
     /// How many times something other than `set` changed the volume.
     private(set) var presses = 0
+    /// A finger beside the record changes the volume (`VolumeSlideRecognizer`).
+    var sliding = false
 
     @ObservationIgnored weak var control: MPVolumeView?
+    /// The ring around Play is on screen, with the control that sets the volume.
+    var reachable: Bool { control?.window != nil }
     @ObservationIgnored private var watch: NSKeyValueObservation?
     /// The session reports a change a moment after it is made, so its reports wait until a slide has settled.
     @ObservationIgnored private var settling: Task<Void, Never>?

@@ -2,16 +2,19 @@ import SwiftUI
 
 /// A scratch on the backdrop of Now Playing, on the vinyl cabinet or on the grid plays a random album or playlist (Scratch
 /// to shuffle in Settings). The views that take one mark their place with `scratchZone()`, so rubbing the waveform or a
-/// slider never starts another album.
+/// slider never starts another album. On the backdrop of Now Playing, a slide straight up or down changes the volume
+/// (VolumeSlide.swift).
 extension View {
     func scratchZone() -> some View { background { ScratchZone() } }
 
     /// The backdrop around the views inside that mark themselves with `scratchHole()`. A rub that isn't quite a scratch does
     /// nothing there, where on the record it would skip a song.
-    func scratchBackdrop(enabled: Bool) -> some View {
+    ///
+    /// With `volume`, a slide up or down there changes the volume, in the room on both sides of this view too.
+    func scratchBackdrop(enabled: Bool, volume: VolumeRoom?) -> some View {
         backgroundPreferenceValue(ScratchHoles.self) { holes in
             GeometryReader { space in
-                ScratchZone(enabled: enabled, holes: holes.map { hole in
+                ScratchZone(enabled: enabled, volume: enabled ? volume : nil, holes: holes.map { hole in
                     let rect = space[hole.bounds]
                     return ScratchZoneView.Hole(rect: rect.insetBy(dx: rect.width * (1 - hole.width) / 2, dy: 0), round: hole.round)
                 })
@@ -23,6 +26,13 @@ extension View {
     func scratchHole(round: Bool = false, width: CGFloat = 1) -> some View {
         transformAnchorPreference(key: ScratchHoles.self, value: .bounds) { $0.append(ScratchHole(bounds: $1, round: round, width: width)) }
     }
+}
+
+/// How far past the left and the right side of the backdrop a slide changes the volume. Below zero, it leaves that much of
+/// the backdrop to other views.
+struct VolumeRoom: Equatable {
+    var left: CGFloat
+    var right: CGFloat
 }
 
 private struct ScratchHole {
@@ -38,6 +48,7 @@ private struct ScratchHoles: PreferenceKey {
 
 private struct ScratchZone: UIViewRepresentable {
     var enabled = true
+    var volume: VolumeRoom?
     var holes: [ScratchZoneView.Hole] = []
     @Environment(AppModel.self) private var model
     @Environment(\.pageCovered) private var covered
@@ -51,6 +62,7 @@ private struct ScratchZone: UIViewRepresentable {
     func updateUIView(_ view: ScratchZoneView, context: Context) {
         // The tour shows its own songs, which a scratch would replace.
         view.active = enabled && !covered && model === AppModel.shared
+        view.volume = volume
         view.holes = holes
     }
 }
@@ -68,9 +80,17 @@ final class ScratchZoneView: UIView {
     }
 
     var active = false
+    var volume: VolumeRoom?
     var holes: [Hole] = []
 
-    func takes(_ point: CGPoint) -> Bool { active && bounds.contains(point) && !holes.contains { $0.contains(point) } }
+    private func takesScratch(_ point: CGPoint) -> Bool { takes(point, in: bounds) }
+
+    private func takesVolume(_ point: CGPoint) -> Bool {
+        guard let volume else { return false }
+        return takes(point, in: CGRect(x: -volume.left, y: 0, width: bounds.width + volume.left + volume.right, height: bounds.height))
+    }
+
+    private func takes(_ point: CGPoint, in rect: CGRect) -> Bool { active && rect.contains(point) && !holes.contains { $0.contains(point) } }
 
     private static let zones = NSHashTable<ScratchZoneView>.weakObjects()
     private static let recognizers = NSMapTable<UIWindow, ScratchRecognizer>.weakToWeakObjects()
@@ -81,23 +101,32 @@ final class ScratchZoneView: UIView {
         Self.zones.add(self)
         guard Self.recognizers.object(forKey: window) == nil else { return }
         let scratch = ScratchRecognizer(ScratchCounter(stroke: 35))
+        let slide = VolumeSlideRecognizer()
         // The first stroke of a scratch also riffles the sleeves, so the preset is the one in front when the finger lands.
         var preset: String?
         scratch.accepts = { [weak window] point in
-            guard let window, Self.takes(point, in: window) else { return false }
+            guard let window, AppModel.shared?.settings.scratchToShuffle == true,
+                  Self.zone(in: window, where: { $0.takesScratch($0.convert(point, from: nil)) }) else { return false }
             preset = AppModel.shared.flatMap { $0.face == .songs ? $0.frontPreset : nil }
             return true
         }
         scratch.onStroke = { Haptics.tick() }
-        scratch.onScratch = { AppModel.shared?.playRandomAlbum(over: preset) }
+        scratch.onScratch = { [weak slide] in
+            slide?.giveWay()
+            AppModel.shared?.playRandomAlbum(over: preset)
+        }
+        // Where the ring around Play shows, and so not while the song plays on a Mac or an Apple TV.
+        slide.accepts = { [weak window] point in
+            guard let window, SystemVolume.shared.reachable else { return false }
+            return Self.zone(in: window) { $0.takesVolume($0.convert(point, from: nil)) }
+        }
         window.addGestureRecognizer(scratch)
+        window.addGestureRecognizer(slide)
         Self.recognizers.setObject(scratch, forKey: window)
     }
 
-    private static func takes(_ point: CGPoint, in window: UIWindow) -> Bool {
-        guard let model = AppModel.shared, model.settings.scratchToShuffle,
-              window.rootViewController?.presentedViewController == nil else { return false }
-        return zones.allObjects.contains { $0.window === window && $0.takes($0.convert(point, from: nil)) }
+    private static func zone(in window: UIWindow, where takes: (ScratchZoneView) -> Bool) -> Bool {
+        window.rootViewController?.presentedViewController == nil && zones.allObjects.contains { $0.window === window && takes($0) }
     }
 }
 

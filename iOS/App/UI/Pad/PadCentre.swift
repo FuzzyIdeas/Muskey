@@ -79,12 +79,14 @@ struct PadCentreFace: View {
         let bottom = 14 + safeBottom * 0.6
         let full = size.height + safeBottom - bottom - PadPlayer.topRow - 8
         let row = natural.values.max()
+        // An open card reaches up beside the disc.
+        let beside = VolumeRoom(left: state.tools ? 0 : Self.gap + side + Self.margin, right: state.songs ? 0 : Self.gap + side + Self.margin)
         ZStack(alignment: .top) {
             VStack(spacing: 0) {
                 TopRow(ui: ui, notesOpen: ui.notes != nil)
                     .zIndex(1)
                 LyricsZoom(ui: ui, progress: ui.zoomHold ?? (ui.lyricsFull && model.discFace == .lyrics ? 1 : 0), pinch: ui.pinch,
-                           disc: Stage(ui: ui, fullWidth: column, pad: nil, size: column), full: FullLyrics(ui: ui))
+                           disc: Stage(ui: ui, fullWidth: column, pad: nil, size: column, beside: beside), full: FullLyrics(ui: ui))
                     .frame(width: column)
                     .padding(.bottom, dockRoom + 12)
             }

@@ -127,26 +127,12 @@ final class ScratchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate 
             case .none: break
             case .stroke: if counter.count > 1 { onStroke() }
             case .scratch:
-                let others = (finger.gestureRecognizers ?? []).filter { $0 !== self && $0.isEnabled }
                 state = .ended
-                for other in others where Self.cancels(other) {
-                    other.isEnabled = false
-                    other.isEnabled = true
-                }
+                finger.cancelGestures(besides: self)
                 onScratch()
                 return
             }
         }
-    }
-
-    /// The buttons and the rows of SwiftUI are recognizers of its hosting view, and would act on the lift. On the TV only
-    /// the swipes are cancelled, since the focus engine's recognizers are not the app's.
-    private static func cancels(_ other: UIGestureRecognizer) -> Bool {
-        #if os(tvOS)
-            other is UIPanGestureRecognizer && !(other.view is UIWindow && other.delegate == nil)
-        #else
-            other.view != nil && !(other.view is UIWindow)
-        #endif
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { if state == .possible { state = .failed } }
@@ -159,4 +145,24 @@ final class ScratchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate 
     }
 
     func gestureRecognizer(_: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool { true }
+}
+
+extension UITouch {
+    /// Ends every other gesture that this finger is part of, once `recognizer` took it.
+    func cancelGestures(besides recognizer: UIGestureRecognizer) {
+        for other in gestureRecognizers ?? [] where other !== recognizer && other.isEnabled && Self.cancels(other) {
+            other.isEnabled = false
+            other.isEnabled = true
+        }
+    }
+
+    /// The buttons and the rows of SwiftUI are recognizers of its hosting view, and would act on the lift. On the TV only
+    /// the swipes are cancelled, since the focus engine's recognizers are not the app's.
+    private static func cancels(_ other: UIGestureRecognizer) -> Bool {
+        #if os(tvOS)
+            other is UIPanGestureRecognizer && !(other.view is UIWindow && other.delegate == nil)
+        #else
+            other.view != nil && !(other.view is UIWindow)
+        #endif
+    }
 }

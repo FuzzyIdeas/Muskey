@@ -224,6 +224,8 @@ struct Stage: View {
     let pad: PadPlayer?
     /// The largest disc, in the column between the cards of a window held sideways (`PadCentreFace`).
     var size: CGFloat?
+    /// The free backdrop on each side of this column, or nil for the margins of Now Playing.
+    var beside: VolumeRoom?
     /// The height that a lower dock adds under tall lyrics. The disc stays out of it: with a size of its own for the lyrics
     /// it jumped sideways as the record started down.
     var lyricsGain: CGFloat = 0
@@ -295,8 +297,16 @@ struct Stage: View {
         }
         // Clear of the bands along the sides, where a swipe turns the page.
         .padding(.horizontal, -8)
-        .scratchBackdrop(enabled: scratches)
+        .scratchBackdrop(enabled: scratches, volume: volumeRoom)
         .padding(.horizontal, 8)
+    }
+
+    /// A slide up or down changes the volume as far as the edges of the screen, since a page turns only sideways. Tall
+    /// lyrics scroll there.
+    private var volumeRoom: VolumeRoom? {
+        guard !(tallLyrics && PadPlayer.lyricsOnDisc(model.discFace, pad: pad)) else { return nil }
+        let margin = pad?.margin ?? 16
+        return VolumeRoom(left: (beside?.left ?? margin) + 8, right: (beside?.right ?? margin) + 8)
     }
 
     /// The web remote's `min(86cqw, 100cqh - 160px, 340px)`, where the box is the screen less 12 points.

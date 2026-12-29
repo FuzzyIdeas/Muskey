@@ -47,6 +47,7 @@ enum MockServices {
                              sounds: SongSounds(folder: soundsFolder), presets: PresetStore(defaults: defaults))
         // Analyze finds only keys, unless a launch measures the songs.
         model.settings.soundModelDeclined = true
+        if ProcessInfo.processInfo.arguments.contains("--scratch-off") { model.settings.scratchToShuffle = false }
         // The mock songs have no files.
         model.preview.mute = true
         (model.player.engine as? MockEngine)?.shownSong = { [weak model] in model?.player.song?.id }

@@ -921,6 +921,43 @@ final class PlayerDockTests: PlayerFaceTestCase {
         }
     }
 
+    /// Beside the record, a slide straight up or down changes the volume from the edge of the screen to the key ring, with
+    /// Scratch to shuffle off too. Other slides there leave the volume alone, and so do the record and the lyrics.
+    func testSlideBesideTheRecordChangesTheVolume() {
+        launch("--scratch-off")
+        let play = element("playButton"), ring = element("ring")
+        waitFor { play.label == "Pause" && self.value("playButton") == "Volume 60%" }
+        let frame = ring.frame, screen = app.frame.width, key = value("ring")
+        func slide(from x: CGFloat, _ y: CGFloat, by offset: CGVector) {
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(offset), withVelocity: .default, thenHoldForDuration: 0.05)
+        }
+        slide(from: 12, frame.midY, by: CGVector(dx: 0, dy: -60))
+        shot("volume-beside-the-record")
+        waitFor { self.volume() > 75 }
+        let raised = volume()
+        slide(from: screen - 12, frame.midY, by: CGVector(dx: 0, dy: 90))
+        waitFor { self.volume() < raised - 25 }
+        let lowered = volume()
+        // A few points outside the ring, whose keys turn over at a flick up or down.
+        let outside = (frame.width / 2 + 7) * 0.5.squareRoot()
+        slide(from: frame.midX + outside, frame.midY - outside, by: CGVector(dx: 0, dy: -60))
+        waitFor { self.volume() > lowered + 15 }
+        point(on: ring, slot: 0).tap()
+        XCTAssertFalse(poll(1) { self.value("ring") != key }, "the keys turned over: \(value("ring"))")
+        XCTAssertEqual(play.label, "Pause")
+
+        let level = volume()
+        slide(from: 30, frame.maxY - 20, by: CGVector(dx: 40, dy: -60))
+        slide(from: 30, frame.maxY - 20, by: CGVector(dx: 80, dy: 0))
+        drag(element("record"), by: CGVector(dx: 0, dy: 200))
+        XCTAssertTrue(element("lyrics").appears(within: 3))
+        slide(from: 30, frame.midY, by: CGVector(dx: 0, dy: -90))
+        slide(from: screen - 12, frame.midY, by: CGVector(dx: 0, dy: 90))
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertEqual(volume(), level)
+    }
+
     private func volume() -> Int { Int(value("playButton").filter(\.isNumber)) ?? -1 }
 
     func testDragOnTheDockBackgroundOpensAndClosesIt() {
