@@ -1,5 +1,7 @@
 import Accelerate
 import Foundation
+import Network
+import os
 
 /// Self-tests of the stems that Muskey Player plays itself, for `--selftest`: the mixer in its tap, on tones of known
 /// loudness, and the parts that a song is separated in when it starts from the place that plays.
@@ -188,6 +190,58 @@ enum PlayerStemsTest {
         } catch {
             print("stems parts failed: \(error)")
             return 1
+        }
+    }
+}
+
+/// A phone for `--player-stems`: a connection to this Mac that takes the sound of `WebStream` as the web remote does.
+final class PhoneStandIn: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "muskey.test.phone")
+    private let listener: NWListener
+    private var ends: [NWConnection] = []
+    private let heard = OSAllocatedUnfairLock(initialState: Data())
+
+    init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredInterfaceType = .loopback
+        listener = try NWListener(using: parameters)
+        listener.newConnectionHandler = { [self] connection in
+            ends.append(connection)
+            connection.start(queue: queue)
+            _ = WebStream.shared.add(WebSink(connection: connection, queue: queue, onClose: {}))
+        }
+        listener.stateUpdateHandler = { [self] state in
+            guard case .ready = state, let port = listener.port else { return }
+            let connection = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+            ends.append(connection)
+            connection.start(queue: queue)
+            take(from: connection)
+        }
+        listener.start(queue: queue)
+    }
+
+    private func take(from connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, done, error in
+            guard let self, let data, !done, error == nil else { return }
+            heard.withLock { $0.append(data) }
+            take(from: connection)
+        }
+    }
+
+    /// The seconds of sound that arrived over `seconds`, and its loudest sample.
+    func listen(_ seconds: Double) async -> (seconds: Double, peak: Double) {
+        heard.withLock { $0 = Data() }
+        let began = Date()
+        try? await Task.sleep(for: .seconds(seconds))
+        let data = heard.withLock { $0 }, slept = Date().timeIntervalSince(began)
+        let peak = data.withUnsafeBytes { $0.bindMemory(to: Int16.self).reduce(0) { max($0, abs(Int($1))) } }
+        return (Double(data.count) / 4 / WebStream.shared.rate * seconds / slept, Double(peak) / 32767)
+    }
+
+    func hangUp() {
+        queue.async { [self] in
+            for end in ends { end.cancel() }
+            listener.cancel()
         }
     }
 }

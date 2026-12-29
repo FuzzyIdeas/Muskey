@@ -17,6 +17,9 @@
 //                 start, since a song that gets it later falls silent for half a second. `off` is for neither.
 //   stems <json>  the stems of the song that plays take its place, each at its volume, for the same Mac: a
 //                 `StemsRequest`, sent again at every change. `stems off` plays the song itself.
+//   phone <rate> <pipe>  a phone listens in place of the Mac, for the same Mac: the player falls silent, and the sound of
+//                 its songs, as it would be heard, is written into that named pipe as 16-bit stereo at that rate.
+//                 `phone off` plays it on the Mac again.
 //   next <json>   the song that plays right after this one, with no gap, in the form of `open`; `next off` drops it
 //                 `open` and `next` take a `level` from 0 to 1 too, the volume of Loudness normalization for that song
 //                 `open` takes a `fade` too, the seconds in which the song that plays fades out and this one fades in
@@ -62,6 +65,11 @@ final class Player: NSObject, NSApplicationDelegate {
     private var upcoming: (item: AVPlayerItem, info: [String: Any], duration: Double, tap: PitchTap?, path: String, level: Float)?
     /// The volume of the song that plays, and the glide to a new one.
     private var levelGlide: Task<Void, Never>?
+    /// The volume of the song now. While a phone hears it, AVPlayer plays at 0. Muted, it would give the tap silence after a
+    /// few seconds.
+    private var volume: Float = 1 {
+        didSet { player.volume = phone == nil ? volume : 0 }
+    }
     /// The volume that the song that plays has outside of a fade.
     private var level: Float = 1
     /// A song is read or waits for the fade-out of the one before it, and the level that arrived for it meanwhile.
@@ -97,6 +105,9 @@ final class Player: NSObject, NSApplicationDelegate {
     /// The stems from `stems`, and their file.
     private var stems: StemsRequest?
     private var stemsFile: StemsFile?
+    /// From `phone`: a phone hears the songs in place of the Mac.
+    private var phone: PhoneFeed?
+    private var phoneTimer: Timer?
     /// The path of the song that plays, as `open` or `next` gave it.
     private var path: String?
 
@@ -183,6 +194,9 @@ final class Player: NSObject, NSApplicationDelegate {
             exactPlaces = stemsAhead || parts.count == 2 && parts[1] == "places"
         case "stems":
             setStems(parts.count == 2 ? try? JSONDecoder().decode(StemsRequest.self, from: Data(parts[1].utf8)) : nil)
+        case "phone":
+            let words = line.split(separator: " ", maxSplits: 2).map(String.init)
+            setPhone(words.count == 3 ? Double(words[1]).flatMap { PhoneFeed(pipe: words[2], rate: $0) } : nil)
         case "tags":
             // `tags {json}` names the song that plays again after an edit of its tags, without opening it again.
             guard parts.count == 2, !info.isEmpty, let tags = try? JSONDecoder().decode(Request.self, from: Data(parts[1].utf8)) else { return }
@@ -210,7 +224,7 @@ final class Player: NSObject, NSApplicationDelegate {
                 // A song that was cancelled or replaced meanwhile says nothing.
                 guard let prepared = try await prepare(request, still: { current == self.opened }) else { return }
                 // Only a song that is heard fades out. One that ended or is paused leaves at once.
-                let fade = playing && player.volume > 0 ? request.fade ?? 0 : 0
+                let fade = playing && volume > 0 ? request.fade ?? 0 : 0
                 if fade > 0 {
                     // The old song's end during its fade isn't the end of this one, and nothing follows it.
                     endWatch?.cancel()
@@ -230,13 +244,14 @@ final class Player: NSObject, NSApplicationDelegate {
                 watchEnd(of: prepared.item)
                 setLoop([])
                 player.removeAllItems()
+                phone?.move(to: 0)
                 player.insert(prepared.item, after: nil)
                 applyStems()
                 levelGlide?.cancel()
                 pausing = false
                 pausedQuiet = false
                 level = arrivedLevel ?? request.level ?? 1
-                player.volume = fade > 0 ? 0 : level
+                volume = fade > 0 ? 0 : level
                 player.play()
                 if fade > 0 { glide(to: level, over: fade) }
                 report()
@@ -281,7 +296,7 @@ final class Player: NSObject, NSApplicationDelegate {
         // change: of the stretches tried, this one kept the sound closest to the original.
         item.audioTimePitchAlgorithm = .varispeed
         var tap: PitchTap?
-        if pitchCents != 0 || stemsAhead {
+        if pitchCents != 0 || stemsAhead || phone != nil {
             let pitch = PitchTap(cents: cents(early: stemsAhead), early: stemsAhead)
             if let mix = await pitch.mix(for: asset) {
                 if stemsAhead { item.audioTimePitchAlgorithm = .spectral }
@@ -347,7 +362,7 @@ final class Player: NSObject, NSApplicationDelegate {
         preparing += 1
         levelGlide?.cancel()
         level = upcoming.level
-        player.volume = level
+        volume = level
         // The song ended during the fade of a pause: the next one waits at its start.
         if pausing {
             pausing = false
@@ -451,6 +466,7 @@ final class Player: NSObject, NSApplicationDelegate {
     /// output while the song played from the start.
     private func playFrom(_ seconds: Double) {
         pitchTap?.reset()
+        phone?.move(to: max(0, seconds))
         say(String(format: "moved %.3f", max(0, seconds)))
         move(to: max(0, seconds)) { [weak self] in
             self?.resume()
@@ -504,13 +520,13 @@ final class Player: NSObject, NSApplicationDelegate {
     /// Moves the volume in small steps on a raised cosine, which starts and ends slowly, in place of a move that goes on.
     @discardableResult private func glide(to target: Float, over seconds: Double) -> Task<Void, Never> {
         levelGlide?.cancel()
-        let from = player.volume
+        let from = volume
         let steps = max(1, Int(seconds / 0.02))
         let task = Task { @MainActor [weak self] in
             for step in 1 ... steps {
                 try? await Task.sleep(for: .milliseconds(20))
                 guard let self, !Task.isCancelled else { return }
-                player.volume = from + (target - from) * (0.5 - 0.5 * cos(.pi * Float(step) / Float(steps)))
+                volume = from + (target - from) * (0.5 - 0.5 * cos(.pi * Float(step) / Float(steps)))
             }
         }
         levelGlide = task
@@ -601,6 +617,31 @@ final class Player: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The speed that AVPlayer plays at, which can be the one before `speed` for a moment after a seek.
+    private var playingSpeed: Double { Double(player.rate > 0 ? player.rate : speed) }
+
+    /// The songs play for a phone, or on the Mac again. They need a tap for the phone, which stays with them.
+    private func setPhone(_ feed: PhoneFeed?) {
+        phone = feed
+        HeardBlocks.wanted.store(feed != nil, ordering: .relaxed)
+        player.volume = feed == nil ? volume : 0
+        phoneTimer?.invalidate()
+        phoneTimer = nil
+        guard feed != nil else { return }
+        HeardBlocks.speed.store(playingSpeed.bitPattern, ordering: .relaxed)
+        if pitchTap == nil, let item = player.currentItem { attach(PitchTap(cents: pitchCents), to: item) }
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
+            guard let self, let phone else { return }
+            let position = player.currentTime().seconds
+            guard position.isFinite else { return }
+            HeardBlocks.speed.store(playingSpeed.bitPattern, ordering: .relaxed)
+            phone.tick(PhoneFeed.Moment(blocks: pitchTap?.heard, position: position, volume: volume, speed: playingSpeed))
+        }
+        timer.tolerance = 0.002
+        RunLoop.main.add(timer, forMode: .common)
+        phoneTimer = timer
+    }
+
     private func setStems(_ request: StemsRequest?) {
         if let request, stemsFile?.path != request.file || stemsFile?.frames != request.frames || stemsFile?.stems != request.gains.count {
             guard let file = StemsFile(request) else {
@@ -629,6 +670,7 @@ final class Player: NSObject, NSApplicationDelegate {
 
     private func seek(to seconds: Double) {
         pitchTap?.reset()
+        phone?.move(to: max(0, seconds))
         say(String(format: "moved %.3f", max(0, seconds)))
         move(to: max(0, seconds)) { [weak self] in self?.report() }
         report(at: max(0, seconds))

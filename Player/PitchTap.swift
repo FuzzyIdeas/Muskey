@@ -15,6 +15,8 @@ import Synchronization
 /// it is exact, which the stems need, so their tap sits there (`early`).
 final class PitchTap: @unchecked Sendable {
     let mixer = StemsMixer()
+    /// What the tap gave to AVPlayer, for a phone that listens.
+    let heard = HeardBlocks()
     /// The tap sits before the rate change, where the stems can play.
     let early: Bool
     /// The unit ran since the song got its tap. Before that, the sound doesn't go through it.
@@ -82,6 +84,7 @@ final class PitchTap: @unchecked Sendable {
                       flags: UnsafeMutablePointer<MTAudioProcessingTapFlags>) -> (status: OSStatus, frames: CMItemCount) {
         var range = CMTimeRange(), got: CMItemCount = 0
         let status = MTAudioProcessingTapGetSourceAudio(tap, frames, buffers, flags, &range, &got)
+        if !pulled.isFinite, range.start.isNumeric { pulled = range.start.seconds }
         guard status == noErr, early, got > 0 else { return (status, got) }
         let list = UnsafeMutableAudioBufferListPointer(buffers)
         // AVPlayer hands out floats with a buffer for each channel. Any other format stays as it is.
@@ -92,11 +95,16 @@ final class PitchTap: @unchecked Sendable {
     }
 
     private var planar = false
+    private var rate = 44100.0
+    /// Where the samples of this round start in the song.
+    private var pulled = Double.nan
 
     private func prepare(_ tap: MTAudioProcessingTap, maxFrames: CMItemCount, format: UnsafePointer<AudioStreamBasicDescription>) {
         let float = kAudioFormatFlagIsFloat | kAudioFormatFlagIsNonInterleaved
         planar = format.pointee.mFormatFlags & float == float && format.pointee.mBitsPerChannel == 32
         mixer.prepare(rate: format.pointee.mSampleRate, maxFrames: maxFrames)
+        rate = format.pointee.mSampleRate
+        heard.prepare(maxFrames: maxFrames)
         var description = AudioComponentDescription(
             componentType: kAudioUnitType_FormatConverter, componentSubType: kAudioUnitSubType_NewTimePitch,
             componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0
@@ -145,6 +153,12 @@ final class PitchTap: @unchecked Sendable {
         _ tap: MTAudioProcessingTap, frames: CMItemCount, buffers: UnsafeMutablePointer<AudioBufferList>,
         framesOut: UnsafeMutablePointer<CMItemCount>, flagsOut: UnsafeMutablePointer<MTAudioProcessingTapFlags>
     ) {
+        pulled = .nan
+        defer {
+            if planar, HeardBlocks.wanted.load(ordering: .relaxed) {
+                heard.add(buffers, frames: framesOut.pointee, start: pulled, rate: rate, early: early)
+            }
+        }
         guard let unit, shifted || cents != 0 else {
             framesOut.pointee = pull(tap, frames: frames, into: buffers, flags: flagsOut).frames
             return

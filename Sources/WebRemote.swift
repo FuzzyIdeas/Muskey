@@ -152,7 +152,7 @@ struct WebNotes: Encodable {
         var hasPrevious: Bool?
         /// Phones that hear the Mac's output.
         var listeners = 0
-        /// Muskey isn't allowed to record the Mac's sound, so a phone can't play it.
+        /// Another app plays the song, and Muskey isn't allowed to record that app, so a phone that listens can't play it.
         var recordingDenied: Bool?
         /// The region loop: its start, and its end once it is set.
         var loop: Loop?

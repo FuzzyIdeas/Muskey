@@ -7,7 +7,7 @@ private let log = Logger(subsystem: LOG_SUBSYSTEM, category: "WebStream")
 /// a ring, and every 20 ms the frames written since are sent to each phone as AAC in ADTS frames (about 160 kbps), or
 /// as 16-bit stereo PCM to a browser that can't decode AAC itself, which the page plays with Web Audio about a quarter
 /// of a second later. While the pitch change doesn't run, silence goes out at the
-/// same pace, so a phone never runs out.
+/// same pace, so a phone never runs out. Without System Audio Recording, Muskey Player's songs come in through `feed`.
 final class WebStream: @unchecked Sendable {
     static let shared = WebStream()
 
@@ -23,6 +23,16 @@ final class WebStream: @unchecked Sendable {
 
     /// True on the main thread when the first phone starts listening, false a few seconds after the last one left.
     var onListening: (Bool) -> Void = { _ in }
+
+    /// Sound that Muskey Player sent for the phones itself, as 16-bit stereo at `rate`, a few milliseconds at a time.
+    func feed(_ samples: Data) {
+        queue.async { [self] in
+            // Nobody listens any more, or a phone is about to.
+            if timer != nil { fed.append(samples) }
+        }
+    }
+
+    private var fed = Data()
 
     var listeners: Int { queue.sync { sinks.count } }
 
@@ -42,6 +52,7 @@ final class WebStream: @unchecked Sendable {
                 lastWritten = ps_stream_written(ring)
                 lastFrames = .distantPast
                 silentUntil = Date()
+                fed = Data()
                 start()
                 DispatchQueue.main.async { [onListening] in onListening(true) }
             }
@@ -143,6 +154,12 @@ final class WebStream: @unchecked Sendable {
                     chunk.append(UnsafeBufferPointer(start: buffer.baseAddress, count: frames * 2))
                 }
             }
+        } else if fed.count >= 4 {
+            // Whole frames only: the rest of one can still be on its way.
+            chunk = Data(fed.prefix(fed.count / 4 * 4))
+            fed.removeFirst(chunk.count)
+            lastFrames = now
+            silentUntil = now
         } else if now.timeIntervalSince(lastFrames) > 0.12 {
             // The pitch change stopped, or hasn't started yet: silence, paced by the clock.
             let seconds = min(now.timeIntervalSince(silentUntil), 0.5)

@@ -2593,11 +2593,11 @@
             if ((judging || asked < judgedAt) && state && next.title === state.title && next.preset === state.preset) next.verdict = state.verdict;
             state = next;
             if (output === "phone" && state.recordingDenied) {
-                // The Mac can't hear its own sound, so the phone would play silence.
+                // Another app plays the song, and Muskey can't record it, so the phone would play silence.
                 player.stop();
                 output = "mac";
                 drawOutput();
-                failIcon($("output-button"), new Error("Muskey isn't allowed to record the Mac's sound. Allow it on the Mac in System Settings > Privacy & Security > Screen & System Audio Recording"));
+                failIcon($("output-button"), new Error("Muskey isn't allowed to record the sound of other apps. Allow it on the Mac in System Settings > Privacy & Security > Screen & System Audio Recording"));
             }
             // A pause that the Mac never made, or a play from the Mac, brings the phone's sound back.
             if (state.playing) player.release();

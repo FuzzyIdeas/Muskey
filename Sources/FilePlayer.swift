@@ -212,6 +212,19 @@ final class FilePlayer {
     /// Sent before each song, since the permission can come at any time.
     private func sendPrepare() { send("prepare \(AudioCapturePermission.granted ? "off" : keepsStems() ? "stems" : "places")") }
 
+    /// While a phone listens in place of the Mac and Muskey can't record the player, Muskey Player falls silent and sends the
+    /// phone the sound of its songs itself, through this pipe.
+    private(set) var phone: PhonePipe?
+
+    func setPhone(_ on: Bool) {
+        guard on != (phone != nil) else { return }
+        phone = on ? PhonePipe { WebStream.shared.feed($0) } : nil
+        log.info("Muskey Player \(self.phone == nil ? "plays on the Mac" : "sends its sound to the phone", privacy: .public)")
+        sendPhone()
+    }
+
+    private func sendPhone() { send(phone.map { String(format: "phone %.0f ", WebStream.shared.rate) + $0.path } ?? "phone off") }
+
     /// The path that Muskey Player knows its song by, also after the file moved.
     private(set) var openedPath: String?
 
@@ -794,6 +807,7 @@ final class FilePlayer {
         nextSent = nil
         sentNext = [:]
         if pitchCents != 0 { send("pitch \(pitchCents)") }
+        if phone != nil { sendPhone() }
         sendPauseFade()
         return true
     }

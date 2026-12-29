@@ -5605,7 +5605,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stems: Stem.playingAccurate?.map { $0.name.lowercased() },
             separating: remoteSeparating(),
             hasNext: playsInFilePlayer ? filePlayer.hasNext : nil, hasPrevious: playsInFilePlayer ? filePlayer.hasPrevious : nil,
-            recordingDenied: AudioCapturePermission.status == .denied ? true : nil,
+            recordingDenied: phoneDeaf ? true : nil,
             loop: model.loop.map { WebRemote.State.Loop(start: $0.start, end: $0.end) },
             mic: remoteMicState(), recording: remoteRecordingState(),
             wave: remoteWaveVersion(),
@@ -5749,38 +5749,96 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return track?.playing
     }
 
-    /// A phone picked **Phone** in the web remote: the Mac's output is muted, and the pitch change runs, since the
-    /// phone hears what it plays. The last phone leaving puts the sound back as it was.
+    /// A phone picked **Phone** in the web remote, and listens in place of the Mac.
     private var phoneListening = false
+    /// The phone hears what the pitch change plays, which is every app, while the Mac's output is muted. This needs System
+    /// Audio Recording. Without it, Muskey Player sends the phone the sound of its songs itself.
+    private var phoneHearsMac = false
     private var phoneWatch: Timer?
+    /// Another app plays a song that the phone can't hear, since Muskey isn't allowed to record that app. The page reads it
+    /// in the state and goes back to the Mac.
+    private var phoneDeaf = false
+    /// The phone was picked and no song played on it yet, so another app's song may ask for the permission.
+    private var phoneMayAsk = false
+    private var phoneWait: DispatchWorkItem?
 
     @MainActor private func phoneListens(_ on: Bool) {
         guard on != phoneListening else { return }
         phoneListening = on
+        phoneMayAsk = on
+        updateWatching(shown: model.shown)
+        syncPhone()
+        if !on { log("remote: no phone listens, the Mac's sound is back as it was") }
+    }
+
+    /// Picks what the phone hears. The song, the player and the permission can change while it listens, so this runs on every
+    /// report of Now Playing too. The last phone leaving puts the sound back as it was.
+    private func syncPhone() {
+        let granted = phoneListening && AudioCapturePermission.granted
+        filePlayer.setPhone(phoneListening && !granted)
+        if granted != phoneHearsMac { granted ? hearMacOnPhone() : endHearingMac() }
+        guard phoneListening, !granted, !playerShiftable else {
+            // A song played on the phone: another app's song that follows it never asks for the permission.
+            if phoneListening, !granted { phoneMayAsk = false }
+            return forgetPhoneWait()
+        }
+        guard otherAppPlays else { return forgetPhoneWait() }
+        // A phone picks itself a moment before it opens a song, while the last song of another app still plays.
+        guard phoneWait == nil, !phoneDeaf else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            phoneWait = nil
+            guard phoneListening, !phoneHearsMac, !playerShiftable, otherAppPlays else { return }
+            guard phoneMayAsk, AudioCapturePermission.status == .undetermined else { return phoneCantHear() }
+            phoneMayAsk = false
+            AudioCapturePermission.request { [weak self] granted in
+                guard let self, phoneListening else { return }
+                granted ? syncPhone() : phoneCantHear()
+            }
+        }
+        phoneWait = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.phonePatience, execute: work)
+    }
+
+    private static let phonePatience = 2.0
+    /// Another app plays a song, and no song opens in Muskey Player.
+    private var otherAppPlays: Bool {
+        model.opening == nil && nowPlaying.player.map { $0.playing && $0.bundleID != FilePlayer.bundleID } == true
+    }
+
+    private func forgetPhoneWait() {
+        phoneWait?.cancel()
+        phoneWait = nil
+        phoneDeaf = false
+    }
+
+    private func phoneCantHear() {
+        log("remote: a phone listens to another app's song, but system audio recording is not allowed", .notice)
+        phoneDeaf = true
+    }
+
+    private func hearMacOnPhone() {
+        phoneHearsMac = true
+        pitch.speakersSilent = true
+        muteForRemote()
+        if !pitch.running { startPitch() }
+        // Anything that stopped the pitch change, like a device change or a failed start, is undone while the phone
+        // listens, or it would hear silence while the muted Mac plays.
+        phoneWatch = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.phoneHearsMac, !self.pitch.running, AudioCapturePermission.granted else { return }
+                self.startPitch()
+            }
+        }
+    }
+
+    private func endHearingMac() {
+        phoneHearsMac = false
         phoneWatch?.invalidate()
         phoneWatch = nil
-        // Without the permission to record the Mac's sound, the phone would get silence from a muted Mac. The page
-        // reads the refusal in the state and goes back to the Mac.
-        let denied = AudioCapturePermission.status == .denied
-        pitch.speakersSilent = on && !denied
-        if on, denied {
-            log("remote: a phone listens, but system audio recording is not allowed", .error)
-        } else if on {
-            muteForRemote()
-            if !pitch.running { startPitch() }
-            // Anything that stopped the pitch change, like a device change or a failed start, is undone while the phone
-            // listens, or it would hear silence while the muted Mac plays.
-            phoneWatch = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.phoneListening, !self.pitch.running, AudioCapturePermission.status == .granted else { return }
-                    self.startPitch()
-                }
-            }
-        } else {
-            log("remote: no phone listens, the Mac's sound is back as it was")
-            restoreRemoteMute()
-            stopPitchIfUnwanted()
-        }
+        pitch.speakersSilent = false
+        restoreRemoteMute()
+        stopPitchIfUnwanted()
     }
 
     private var remoteWarmedAt = Date.distantPast
@@ -12380,7 +12438,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The slowing of another player's song needs the pitch change until the output has caught up with the player.
-    private var pitchWanted: Bool { changesNeedPitch || phoneListening }
+    private var pitchWanted: Bool { changesNeedPitch || phoneHearsMac }
     /// A change to the song needs the pitch change: a key, instruments, delayed lyrics, a tempo correction or a slowed
     /// song. A phone that listens keeps it running without a change, and a new song then gets its key read.
     private var changesNeedPitch: Bool {
@@ -12462,6 +12520,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func syncSpeed() {
         defer {
             syncStemsCache()
+            if phoneListening { syncPhone() }
             syncPlayerPitch()
         }
         if pitch.heardProcess != heardProcess { pitch.heardProcess = heardProcess }
@@ -12583,9 +12642,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Delayed lyrics, a phone that listens and a slowed song from another app play through the pitch change, which hears
-    /// the system's audio. Muskey Player can't play them.
-    private var pitchNeedsCapture: Bool { lyricsDelayed || phoneListening || slow.active }
+    /// Delayed lyrics, a phone that hears the Mac and a slowed song from another app play through the pitch change, which
+    /// hears the system's audio. Muskey Player can't play them.
+    private var pitchNeedsCapture: Bool { lyricsDelayed || phoneHearsMac || slow.active }
     /// The song plays in Muskey Player, which can change its key and play its stems itself, also while Now Playing still
     /// names the last song, or names none for a moment between two songs.
     private var playerShiftable: Bool {
@@ -12775,6 +12834,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.captureReminder = nil
         model.pitchFailed = false
         if model.slowFailed != nil { model.slowFailed = nil }
+        if phoneListening { syncPhone() }
         syncPlayerPitch()
         if pitchWanted, !pitch.running { startPitch() }
     }
@@ -14379,6 +14439,66 @@ extension AppDelegate {
             check("karaoke starts the song over", karaokeRestart == nil && place() < 4 && gain(.vocals) == 0)
             resetAll()
             check("a reset plays the song as it was", !stemsInPlayer && filePlayer.stems == nil && filePlayer.pitchCents == 0)
+
+            // A phone that listens in place of the Mac.
+            func sound(_ seconds: Double) async -> Double {
+                let before = filePlayer.phone?.received ?? 0, began = Date()
+                try? await Task.sleep(for: .seconds(seconds))
+                // A sleep can take longer than asked.
+                return Double((filePlayer.phone?.received ?? 0) - before) / 4 / WebStream.shared.rate * seconds / Date().timeIntervalSince(began)
+            }
+            now(own)
+            phoneListens(true)
+            // The song starts over at another tempo just before, so the player takes a moment.
+            let start = await sound(1.3)
+            check(String(format: "a phone that joins hears the song soon, %.2f s in 1.3 seconds", start), start > 0.15)
+            _ = await sound(0.7)
+            let song = await sound(2)
+            check(String(format: "and then without a gap, %.2f s in 2 seconds", song), abs(song - 2) < 0.1 && !phoneHearsMac && !phoneDeaf)
+            setStems([.vocals])
+            playSpeed(0.8)
+            _ = await sound(1.5)
+            let changed = await sound(2)
+            check(String(format: "and its stems at a slower tempo, %.2f s in 2 seconds", changed), abs(changed - 2) < 0.1 && stemsInPlayer && gain(.vocals) == 0)
+            resetAll()
+            now(other)
+            _ = await wait(3) { phoneDeaf }
+            check("another app's song sends the phone back to the Mac", phoneDeaf && !phoneHearsMac)
+            now(own)
+            check("the next song of Muskey Player plays on the phone", !phoneDeaf && filePlayer.phone != nil)
+            phoneListens(false)
+            check("the song plays on the Mac again", filePlayer.phone == nil && !phoneDeaf)
+            now(other)
+            phoneListens(true)
+            _ = await wait(1) { false }
+            now(own)
+            _ = await wait(2) { false }
+            check("a phone that opens a song over another app's doesn't ask", !phoneDeaf)
+            phoneListens(false)
+            now(other)
+            phoneListens(true)
+            _ = await wait(3) { phoneDeaf }
+            check("a phone picked for another app's song asks", phoneDeaf && !phoneHearsMac, asked: undetermined ? 1 : 0)
+            phoneListens(false)
+
+            // The whole way to the phone, over a connection as the web remote has it.
+            now(own)
+            WebStream.shared.onListening = { [weak self] on in MainActor.assumeIsolated { self?.phoneListens(on) } }
+            if let phone = try? PhoneStandIn() {
+                _ = await wait(3) { phoneListening }
+                _ = await phone.listen(1)
+                let plays = await phone.listen(2)
+                check(String(format: "the sound arrives over a connection, %.2f s in 2 seconds, up to %.2f loud", plays.seconds, plays.peak), abs(plays.seconds - 2) < 0.15 && plays.peak > 0.05)
+                filePlayer.pause()
+                _ = await phone.listen(1)
+                let paused = await phone.listen(1)
+                check(String(format: "a pause sends silence, %.2f s in a second", paused.seconds), abs(paused.seconds - 1) < 0.15 && paused.peak == 0)
+                phone.hangUp()
+                _ = await wait(5) { !phoneListening }
+                check("a phone that hangs up ends it", !phoneListening && filePlayer.phone == nil)
+            } else {
+                check("a phone connects", false)
+            }
             exit(failures == 0 ? 0 : 1)
         }
     }
