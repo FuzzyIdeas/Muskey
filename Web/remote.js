@@ -2597,6 +2597,8 @@
                 player.stop();
                 output = "mac";
                 drawOutput();
+                // The Mac forgets this phone at once, so a song tapped next can play on it.
+                api("/api/leave", {}).catch(() => {});
                 failIcon($("output-button"), new Error("Muskey isn't allowed to record the sound of other apps. Allow it on the Mac in System Settings > Privacy & Security > Screen & System Audio Recording"));
             }
             // A pause that the Mac never made, or a play from the Mac, brings the phone's sound back.

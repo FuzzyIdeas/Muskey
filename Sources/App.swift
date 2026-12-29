@@ -14463,7 +14463,7 @@ extension AppDelegate {
             resetAll()
             now(other)
             _ = await wait(3) { phoneDeaf }
-            check("another app's song sends the phone back to the Mac", phoneDeaf && !phoneHearsMac)
+            check("another app's song sends the phone back to the Mac", phoneDeaf && !phoneHearsMac && remoteState().recordingDenied == true)
             now(own)
             check("the next song of Muskey Player plays on the phone", !phoneDeaf && filePlayer.phone != nil)
             phoneListens(false)
@@ -14480,6 +14480,7 @@ extension AppDelegate {
             _ = await wait(3) { phoneDeaf }
             check("a phone picked for another app's song asks", phoneDeaf && !phoneHearsMac, asked: undetermined ? 1 : 0)
             phoneListens(false)
+            check("the page forgets it once the phone leaves", remoteState().recordingDenied == nil)
 
             // The whole way to the phone, over a connection as the web remote has it.
             now(own)
