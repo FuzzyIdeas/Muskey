@@ -155,9 +155,12 @@ $(BUILD)/obj/$(HELPER): Helper/*.swift
 PLAYER := Muskey Player
 PLAYER_APP := $(BUNDLE)/Contents/Helpers/$(PLAYER).app
 
-$(BUILD)/obj/player: Player/*.swift
+# The mixer of the stems that it plays itself is in Shared/, where the app's self-tests reach it.
+PLAYER_SOURCES := $(wildcard Player/*.swift) Shared/StemsMix.swift Shared/SincReader.swift
+
+$(BUILD)/obj/player: $(PLAYER_SOURCES)
 	@mkdir -p $(@D)
-	swiftc -O -target $(TARGET) Player/*.swift -o $@
+	swiftc -O -target $(TARGET) $(PLAYER_SOURCES) -o $@
 
 # The `muskey` command line tool, which talks to the running app over its message port. Shared/ holds the requests,
 # which the app compiles too. It is built as muskey-cli because the app's binary is obj/Muskey, and a Mac disk that

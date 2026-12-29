@@ -98,11 +98,15 @@ final class SongFileReader {
         return audio
     }
 
+    /// The next `read` starts `seconds` into the song. Only before the first one.
+    func move(to seconds: Double) {
+        file.framePosition = min(file.length, AVAudioFramePosition((max(0, seconds) * file.processingFormat.sampleRate).rounded()))
+    }
+
     /// The part from `start` to `end` seconds of the song. The file is decoded from `start` on, so a part late in a
     /// long recording doesn't need the hours before it in memory.
     func readPart(from start: Double, to end: Double) throws -> StereoAudio {
-        let fileRate = file.processingFormat.sampleRate
-        file.framePosition = min(file.length, AVAudioFramePosition((max(0, start) * fileRate).rounded()))
+        move(to: start)
         let wanted = max(0, Int(((end - max(0, start)) * rate).rounded()))
         var audio = StereoAudio(left: [], right: [], rate: rate)
         audio.left.reserveCapacity(wanted + 4096)

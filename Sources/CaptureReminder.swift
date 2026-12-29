@@ -10,7 +10,7 @@ enum CaptureFeature: String {
     case pitch
     /// Slowing down a song that another app plays.
     case tempo
-    /// Separating the instruments and vocals, which play through the pitch change.
+    /// Separating the instruments and vocals of a song that another app plays, which play through the pitch change.
     case stems
 }
 

@@ -12,6 +12,10 @@
 //                 (Muskey's pitch change shifts the pitch back to the key)
 //   pitch <cents> every song plays this many cents higher or lower from then on, for a Mac where Muskey can't
 //                 record the system's audio and its own pitch change can't run. 0 plays the songs in their key.
+//   changes on    every song opened from then on is ready for a pitch or for stems from its start, for the same Mac. A
+//                 song that gets them later falls silent for a moment. `changes off` plays the songs untouched.
+//   stems <json>  the stems of the song that plays take its place, each at its volume, for the same Mac: a
+//                 `StemsRequest`, sent again at every change. `stems off` plays the song itself.
 //   next <json>   the song that plays right after this one, with no gap, in the form of `open`; `next off` drops it
 //                 `open` and `next` take a `level` from 0 to 1 too, the volume of Loudness normalization for that song
 //                 `open` takes a `fade` too, the seconds in which the song that plays fades out and this one fades in
@@ -21,6 +25,7 @@
 //   ready <seconds>   the song plays, and lasts that long
 //   advanced <seconds> <path>  the song given with `next` plays, right after the last one ended, and lasts that long
 //   failed <reason>   the song can't be played
+//   stemsfailed <path>  the file of stems at that path can't be read
 //   ended             the song played to its end
 //   moved <seconds>   the song moved to that place, for any move: Muskey's, Control Center's scrubber, Previous that
 //                     starts the song over, or play at the end. Now Playing reports some of these seconds later.
@@ -86,6 +91,13 @@ final class Player: NSObject, NSApplicationDelegate {
     /// The cents from `pitch`, and the tap that shifts the song that plays by them, once one had to.
     private var pitchCents: Float = 0
     private var pitchTap: PitchTap?
+    /// Every song gets its tap when it opens, from `changes`.
+    private var changes = false
+    /// The stems from `stems`, and their file.
+    private var stems: StemsRequest?
+    private var stemsFile: StemsFile?
+    /// The path of the song that plays, as `open` or `next` gave it.
+    private var path: String?
 
     func applicationDidFinishLaunching(_: Notification) {
         updateActionAtEnd()
@@ -165,6 +177,9 @@ final class Player: NSObject, NSApplicationDelegate {
             if parts.count == 2, let rate = Float(parts[1]), (0.25 ... 4).contains(rate) { setSpeed(rate) }
         case "pitch":
             if parts.count == 2, let cents = Float(parts[1]), (-2400 ... 2400).contains(cents) { setPitch(cents) }
+        case "changes": changes = parts.count == 2 && parts[1] == "on"
+        case "stems":
+            setStems(parts.count == 2 ? try? JSONDecoder().decode(StemsRequest.self, from: Data(parts[1].utf8)) : nil)
         case "tags":
             // `tags {json}` names the song that plays again after an edit of its tags, without opening it again.
             guard parts.count == 2, !info.isEmpty, let tags = try? JSONDecoder().decode(Request.self, from: Data(parts[1].utf8)) else { return }
@@ -206,12 +221,14 @@ final class Player: NSObject, NSApplicationDelegate {
                 opening = false
                 self.info = prepared.info
                 pitchTap = prepared.tap
+                path = request.path
                 // The song given with `next` was for the song that this one replaces.
                 dropUpcoming()
                 watchEnd(of: prepared.item)
                 setLoop([])
                 player.removeAllItems()
                 player.insert(prepared.item, after: nil)
+                applyStems()
                 levelGlide?.cancel()
                 pausing = false
                 pausedQuiet = false
@@ -234,7 +251,9 @@ final class Player: NSObject, NSApplicationDelegate {
     /// Playing shows. Nil once `still` says that it isn't wanted anymore.
     @MainActor private func prepare(_ request: Request, still: @escaping () -> Bool) async throws -> (item: AVPlayerItem, info: [String: Any], duration: Double, tap: PitchTap?)? {
         let url = URL(fileURLWithPath: request.path)
-        let asset = AVURLAsset(url: url)
+        // Without the precise timing, a seek in a FLAC or in an MP3 with a variable bit rate lands beside its place, and the
+        // stems no longer match the song. With it, the first long seek in such a file of an hour takes 1 to 2 seconds.
+        let asset = AVURLAsset(url: url, options: changes ? [AVURLAssetPreferPreciseDurationAndTimingKey: true] : nil)
         let playable = try await asset.load(.isPlayable)
         guard still() else { return nil }
         guard playable else { throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "not playable"]) }
@@ -259,8 +278,8 @@ final class Player: NSObject, NSApplicationDelegate {
         // change: of the stretches tried, this one kept the sound closest to the original.
         item.audioTimePitchAlgorithm = .varispeed
         var tap: PitchTap?
-        if pitchCents != 0 {
-            let pitch = PitchTap(cents: pitchCents)
+        if pitchCents != 0 || changes {
+            let pitch = PitchTap(cents: pitchCents, early: changes)
             if let mix = await pitch.mix(for: asset) {
                 item.audioMix = mix
                 tap = pitch
@@ -333,6 +352,8 @@ final class Player: NSObject, NSApplicationDelegate {
         info = upcoming.info
         pitchTap = upcoming.tap
         pitchTap?.cents = pitchCents
+        path = upcoming.path
+        applyStems()
         watchEnd(of: upcoming.item)
         setLoop([])
         updateActionAtEnd()
@@ -507,13 +528,42 @@ final class Player: NSObject, NSApplicationDelegate {
         pitchCents = cents
         if let pitchTap { return pitchTap.cents = cents }
         guard cents != 0, let item = player.currentItem else { return }
-        let tap = PitchTap(cents: cents)
+        attach(PitchTap(cents: cents), to: item)
+    }
+
+    private func attach(_ tap: PitchTap, to item: AVPlayerItem) {
         pitchTap = tap
         Task { @MainActor [weak self] in
             guard let mix = await tap.mix(for: item.asset) else { return }
             guard let self, self.pitchTap === tap, self.player.currentItem === item else { return }
             item.audioMix = mix
         }
+    }
+
+    private func setStems(_ request: StemsRequest?) {
+        if let request, stemsFile?.path != request.file || stemsFile?.frames != request.frames || stemsFile?.stems != request.gains.count {
+            guard let file = StemsFile(request) else {
+                stems = nil
+                stemsFile = nil
+                applyStems()
+                return say("stemsfailed \(request.file)")
+            }
+            stemsFile = file
+        }
+        stems = request
+        if request == nil { stemsFile = nil }
+        applyStems()
+    }
+
+    /// The stems play only over their own song. The tap that they need takes the place of the one of a pitch change, and
+    /// stays with the song.
+    private func applyStems() {
+        guard let stems, let stemsFile, stems.path == path, let item = player.currentItem else {
+            pitchTap?.mixer.play(nil, from: nil)
+            return
+        }
+        if pitchTap?.early != true { attach(PitchTap(cents: pitchCents, early: true), to: item) }
+        pitchTap?.mixer.play(stems, from: stemsFile)
     }
 
     private func seek(to seconds: Double) {

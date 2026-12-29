@@ -149,6 +149,8 @@ final class FilePlayer {
             if !hasSong {
                 speed = 1
                 current = nil
+                stems = nil
+                openedPath = nil
             }
             if hasSong != oldValue { onChange() }
         }
@@ -183,6 +185,32 @@ final class FilePlayer {
         log.info("Muskey Player shifts its songs by \(cents) cents itself")
         send("pitch \(cents)")
     }
+
+    /// The stems that Muskey Player plays in place of its song itself, on the same Mac.
+    private(set) var stems: StemsRequest?
+    /// Muskey Player can't read a file of stems, at this path.
+    var onStemsFailed: (String) -> Void = { _ in }
+
+    func setStems(_ request: StemsRequest?) {
+        guard request != stems else { return }
+        if request?.gains != stems?.gains {
+            log.info("Muskey Player plays \(request.map { "the stems itself, at \($0.gains.map { String(format: "%.2f", $0) }.joined(separator: " "))" } ?? "the song without its stems", privacy: .public)")
+        }
+        stems = request
+        sendStems()
+    }
+
+    private func sendStems() {
+        guard let stems, let data = try? JSONEncoder().encode(stems), let json = String(data: data, encoding: .utf8) else { return send("stems off") }
+        send("stems \(json)")
+    }
+
+    /// A song that opens while Muskey can't record the system's audio is ready for a change of its key or its stems, which
+    /// Muskey Player then makes itself. Read before each song, since the permission can come at any time.
+    private func sendChanges() { send("changes \(AudioCapturePermission.granted ? "off" : "on")") }
+
+    /// The path that Muskey Player knows its song by, also after the file moved.
+    private(set) var openedPath: String?
 
     private var process: Process?
     private var input: Pipe?
@@ -442,6 +470,7 @@ final class FilePlayer {
         if let following { sentNext[following.song.path] = following }
         guard process?.isRunning == true else { return }
         if let following, let data = try? JSONEncoder().encode(following.song), let json = String(data: data, encoding: .utf8) {
+            sendChanges()
             send("next \(json)")
         } else {
             send("next off")
@@ -711,6 +740,7 @@ final class FilePlayer {
             log.info("opening \(song.title == nil ? "a file" : "a downloaded song", privacy: .public) in Muskey Player")
             starting = song
             reading = true
+            sendChanges()
             try? input.fileHandleForWriting.write(contentsOf: Data("open \(json)\n".utf8))
         }
     }
@@ -765,6 +795,7 @@ final class FilePlayer {
 
     /// Muskey Player plays `starting`, opened or after the song before it.
     private func started(replaced: Bool) {
+        openedPath = starting?.path
         current = starting
         hasSong = true
         playingID = currentID
@@ -831,6 +862,10 @@ final class FilePlayer {
             onMove(seconds)
         } else if line.hasPrefix("fading "), let seconds = Double(line.dropFirst(7)) {
             onFade(seconds)
+        } else if line.hasPrefix("stemsfailed ") {
+            log.error("Muskey Player can't read the stems")
+            stems = nil
+            onStemsFailed(String(line.dropFirst(12)))
         } else if line.hasPrefix("at ") {
             let values = line.dropFirst(3).split(separator: " ").compactMap { Double($0) }
             if values.count == 3 { onClock(values[0], values[1], values[2]) }

@@ -1,3 +1,4 @@
+import Accelerate
 import AppKit
 import AVFoundation
 import Carbon.HIToolbox
@@ -2120,6 +2121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let link = TestFlags.value("--link-reasons") { LinkDetailsSelfTest.reasons(link) }
         if let link = TestFlags.value("--add-album"), let folder = TestFlags.value("--add-album-to") { AlbumAddSelfTest.add(link, into: folder) }
         if let link = TestFlags.value("--add-link"), let folder = TestFlags.value("--add-link-to") { LinkAddSelfTest.run(link, into: folder) }
+        if let path = TestFlags.value("--stems-parts") { exit(PlayerStemsTest.runFile(path)) }
         if let path = TestFlags.value("--stems-cache") { exit(CachedStemsTest.runFile(path, speed: TestFlags.value("--speed").flatMap(Double.init) ?? 1)) }
         let app = MuskeyApplication.shared
         app.delegate = delegate
@@ -3617,6 +3619,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Stems that already play for this song are ready, as when karaoke opens again: it opens on them at once,
         // where the song is, with nothing to separate again.
         if pitch.stemsPlaying { return log("karaoke: the stems already play, the song goes on from where it is") }
+        // Muskey Player's song starts over once the stems of its start are there, and plays on as it is until then.
+        if stemsInPlayer {
+            karaokeRestart = .waitingForModel
+            syncStemsPlace()
+            return restartInPlayer()
+        }
         // The stems from the cache play at once wherever the song is, so the song moves to its start as for a seek.
         if cachedStems {
             log("karaoke: the song starts over, with the stems from the cache")
@@ -3631,6 +3639,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         beginKaraokeRestart()
+    }
+
+    private func restartInPlayer() {
+        guard let track = nowPlaying.track, playerStemsReady(from: 0, seconds: 8) else { return }
+        log("karaoke: the song starts over, with the stems in Muskey Player")
+        endKaraokeRestart()
+        moveSong(track, to: 0)
     }
 
     private func beginKaraokeRestart(to target: Double = 0) {
@@ -3686,6 +3701,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         karaokeRestartTimeout = nil
         karaokeRestart = nil
         pitch.awaitingSeek = false
+        syncStemsPlace()
     }
 
     /// The seconds that the stems take to start once the model is ready: the first window, the margin after it, and
@@ -3697,6 +3713,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func karaokeCountdown(_ progress: StemsProgress?) -> KaraokeCountdown? {
         guard model.lyricsFocus, let progress else { return nil }
         if case .seeking = karaokeRestart { return nil }
+        // The stems in Muskey Player come in where the song is, or karaoke starts the song over with them.
+        if stemsInPlayer {
+            let total = Int(playerStemsWait.rounded(.up)), left = stemsWaitBegan.map { max(1, total - Int(Date().timeIntervalSince($0))) }
+            return KaraokeCountdown(seconds: progress == .loading ? nil : left, total: total, restart: restartsFromStart, rewind: 0)
+        }
         // The countdown starts at the seconds that the song rewinds by, rounded the same way.
         let total = Int(Self.stemsWait.rounded())
         guard case .separating = progress, let waited = pitch.stemsWaited else {
@@ -4724,12 +4745,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         filePlayer.onFade = { [weak self] in self?.pitch.dip($0) }
         filePlayer.onMove = { [weak self] in self?.playerMoved(to: $0) }
+        filePlayer.onStemsFailed = { [weak self] _ in
+            guard let self, stemsInPlayer else { return }
+            stemsFailed("Muskey Player can't read them")
+        }
         filePlayer.onClock = { [weak self] elapsed, at, rate in
+            self?.stemsPlace.report(elapsed: elapsed, at: at, rate: rate)
             self?.nowPlaying.clock(elapsed: elapsed, at: at, rate: rate, bundleID: FilePlayer.bundleID)
         }
         // Muskey Player drops its loop when it opens a file, while the same song in another file stays the same song.
         filePlayer.onReplace = { [weak self] in self?.clearLoop() }
         stemsCache.live = { [separating = pitch.separatingLive] in separating.value }
+        stemsCache.place = { [stemsPlace] in stemsPlace.now }
+        stemsCache.onPart = { [weak self] in self?.syncPlayerStems() }
         StemsSpeed.live = { [separating = pitch.separatingLive] in separating.value }
         CLIService.shared.stemsLive = { [separating = pitch.separatingLive] in separating.value }
         accurate.live = { [separating = pitch.separatingLive] in separating.value }
@@ -4770,6 +4798,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !ok { stemsCacheFailed.insert(path) }
             stemsCacheLooked = nil
             syncStemsCache()
+            if !ok, stemsInPlayer, path == filePlayer.current?.path { stemsFailed("the song couldn't be separated") }
             syncWaveformStems()
             if ok { fitShownLyrics() }
         }
@@ -5600,7 +5629,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             wave: remoteWaveVersion(),
             source: remoteSource(track).kind, sourceApp: remoteSource(track).app,
             rewinds: remoteRewinds, rewindAgo: remoteRewinds > 0 ? Date().timeIntervalSince(remoteRewoundAt) : nil,
-            rewindSoon: playing && (model.stemsProgress != nil || model.lyricsWaiting != nil || karaokeRestart == .waitingForModel || {
+            rewindSoon: playing && ((model.stemsProgress != nil && !stemsInPlayer) || model.lyricsWaiting != nil || karaokeRestart == .waitingForModel || {
                 if case .seeking = karaokeRestart { return true }
                 return false
             }()),
@@ -10442,7 +10471,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Lock Tempo and Lock Instruments on a song that starts playing: the kept tempo and instruments win over the ones
     /// that the last song played with. With both off, a new song plays on at the last song's tempo and with its
     /// instruments, as it always did. Lock Key runs in `songChanged`, which waits for the new song's key.
-    /// A song change never asks for System Audio Recording, so another app's song only gets them with it granted.
+    /// A song change never asks for System Audio Recording, so another app's song only gets them with it granted. Muskey
+    /// Player's song gets them either way.
     private func applyKept() {
         if keptSkipped {
             guard nowPlaying.player?.bundleID != FilePlayer.bundleID else { return log("the iPhone app sets the changes of this song", .debug) }
@@ -10453,7 +10483,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             playSpeed(speed)
         }
         if let stems = keptStems, model.stemsAvailable, stems.muted != model.stemsMuted || stems.volumes != model.stemVolumes {
-            guard AudioCapturePermission.granted else { return log("no kept instruments without system audio recording", .notice) }
+            guard stemsAllowed else { return log("no kept instruments without system audio recording", .notice) }
             log("the new song plays with the kept instruments")
             applyingKept = true
             defer { applyingKept = false }
@@ -10560,6 +10590,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if model.stemsMuted.isEmpty {
             syncKeptStems()
             engageStems(model.shown && model.stemsEngaged)
+            syncPlayerStems()
             refreshStatus()
         } else {
             setStems([])
@@ -10570,7 +10601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// so that the HUD stays up with the change.
     private func setStemVolume(_ stem: Stem, _ volume: Double) {
         guard model.stemsAvailable else { return }
-        guard AudioCapturePermission.granted else { return withCapture(.stems) { [self] in setStemVolume(stem, volume) } }
+        guard stemsAllowed else { return withCapture(.stems) { [self] in setStemVolume(stem, volume) } }
         if !model.picking, model.shown { pickKey() }
         model.stemsFailed = false
         let adjusted = model.stemsAdjusted
@@ -10598,7 +10629,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `fade` for the vocals of karaoke and of V, which fade out and back in; keys and clicks mute a stem at once.
     private func setStems(_ muted: Set<Stem>, fade: Bool = false) {
         guard model.stemsAvailable || muted.isEmpty, muted != model.stemsMuted else { return }
-        guard muted.isEmpty || AudioCapturePermission.granted else { return withCapture(.stems) { [self] in setStems(muted, fade: fade) } }
+        guard muted.isEmpty || stemsAllowed else { return withCapture(.stems) { [self] in setStems(muted, fade: fade) } }
         if !muted.isEmpty, !model.picking, model.shown { pickKey() }
         model.stemsFailed = false
         model.stemsMuted = muted
@@ -10621,6 +10652,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard engaged != model.stemsEngaged || engaged != pitch.stemsEngaged else { return }
         model.stemsEngaged = engaged
         pitch.stemsEngaged = engaged
+        // Before the separation starts, which begins at the place that plays for the stems in Muskey Player.
+        syncPlayerPitch()
+        // Muskey Player has only the whole song's separation to play from, so one that failed gets another try.
+        if engaged, stemsInPlayer, let path = filePlayer.current?.path { stemsCacheFailed.remove(path) }
         syncStemsCache()
         if !engaged {
             model.stemsProgress = nil
@@ -10631,7 +10666,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateWatching(shown: model.shown)
         updateStemMeters(shown: model.shown)
         if pitchWanted, !pitch.running {
-            startPitch()
+            // Stems that end never need the pitch change, which would ask for the permission over another app's song.
+            if engaged { startPitch() }
         } else if !pitchWanted, !model.picking, follow == nil, pitch.running {
             pitch.stopSmoothly { [self] in logShift() }
         }
@@ -10640,7 +10676,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The stems from the cache, for the song that Muskey Player plays, once the whole song was separated: they play at
     /// the moment that plays, so a seek or karaoke's start over is instant. The whole song is separated in the
     /// background the first time that its stems are used, while the stems are separated as it plays.
-    private var cachedStems: Bool { playsInFilePlayer && pitch.instantSeeks }
+    /// The stems that Muskey Player plays itself move with its song too.
+    private var cachedStems: Bool { stemsInPlayer || (playsInFilePlayer && pitch.instantSeeks) }
 
     /// Muskey Player moved its song, for Muskey's seek or Control Center's scrubber, or Previous that starts it over.
     /// Now Playing reports some of these seconds later, so the stems from the cache learn of the move from the player,
@@ -10648,6 +10685,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func playerMoved(to seconds: Double) {
         if Self.logKeys { log(String(format: "Muskey Player moved to %.2f s", seconds), .debug) }
         nowPlaying.moved(to: seconds, bundleID: FilePlayer.bundleID)
+        stemsPlace.moved(to: seconds)
         guard playsInFilePlayer, let feed = pitch.stemsFeed else { return }
         feed.moved(to: seconds)
         // A move during the pause is known from here, before Now Playing reports it.
@@ -10659,7 +10697,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func syncStemsCache() {
-        let path = playsInFilePlayer ? filePlayer.current?.path : nil
+        let path = playsInFilePlayer || stemsInPlayer ? filePlayer.current?.path : nil
         if path != stemsCacheLooked {
             stemsCacheLooked = path
             let cache = path.flatMap { StemsCache.open(for: $0) }
@@ -10676,6 +10714,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Another song stops the separation of the last one.
         if let building = stemsCache.path, building != path, building != notesStemsPath { stemsCache.cancel() }
         if let path, pitch.stemsFeed == nil, model.stemsEngaged, !stemsCacheFailed.contains(path) { stemsCache.start(path) }
+        syncPlayerStems()
         syncSeekable()
     }
 
@@ -11175,8 +11214,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// place of the button. Like the keys, it pins the HUD open.
     private func separate() {
         guard model.stemsAvailable, !model.stemsEngaged else { return }
-        // The stems play through the pitch change, which hears the system's audio.
-        guard AudioCapturePermission.granted else { return withCapture(.stems) { [self] in separate() } }
+        // The stems of another app's song play through the pitch change, which hears the system's audio.
+        guard stemsAllowed else { return withCapture(.stems) { [self] in separate() } }
         if !model.picking, model.shown { pickKey() }
         model.stemsFailed = false
         lastMutedStems = model.stemsMuted
@@ -11289,22 +11328,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The phone's song view closed while the HUD is hidden.
             if !model.shown, !phoneShowsSong { return updateStemMeters(shown: false) }
             // Stems from the cache take over in a moment, with nothing to wait for.
-            var progress = cachedStems ? nil : pitch.stemsWaited.map { waited -> StemsProgress in
+            var progress = stemsInPlayer ? playerStemsProgress() : cachedStems ? nil : pitch.stemsWaited.map { waited -> StemsProgress in
                 StemModel.prepared ? .separating(min(0.97, waited / Self.stemsWait)) : .loading
             }
             // A paused song sends no sound to separate as it plays, but Muskey Player's whole song is separated in the
             // background all the same, and its stems play from the cache once it is done.
-            if case .separating = progress, !model.playing, playsInFilePlayer, let building = stemsCache.path,
+            if case .separating = progress, !stemsInPlayer, !model.playing, playsInFilePlayer, let building = stemsCache.path,
                building == filePlayer.current?.path {
                 progress = .separating(min(0.99, max(0.01, stemsCache.fraction)))
             }
             // A cache that stopped lining up with the song takes the seek keys away again.
             syncSeekable()
             if model.stemsProgress != progress { model.stemsProgress = progress }
-            if karaokeRestart == .waitingForModel, StemModel.prepared { beginKaraokeRestart() }
+            if karaokeRestart == .waitingForModel {
+                if stemsInPlayer { restartInPlayer() } else if StemModel.prepared { beginKaraokeRestart() }
+            }
             let countdown = karaokeCountdown(progress)
             if model.karaokeCountdown != countdown { model.karaokeCountdown = countdown }
-            let levels = Stem.allCases.map { self.pitch.stemLevel($0) }
+            let levels = stemsInPlayer ? playerStemLevels() : Stem.allCases.map { self.pitch.stemLevel($0) }
             if model.stemMeters.levels != levels { model.stemMeters.levels = levels }
             // A song from another app gets one waveform per instrument from what its stems play, as its waveform is
             // drawn from what Muskey hears.
@@ -12551,21 +12592,119 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The stems, a phone that listens and a slowed song from another app play through the pitch change, which hears
+    /// Delayed lyrics, a phone that listens and a slowed song from another app play through the pitch change, which hears
     /// the system's audio. Muskey Player can't play them.
-    private var pitchNeedsCapture: Bool { model.stemsEngaged || lyricsDelayed || phoneListening || slow.active }
-    /// The song plays in Muskey Player, which can change its key itself, also while Now Playing still names the last song.
-    private var playerShiftable: Bool { filePlayer.hasSong && (playsInFilePlayer || fileStarting) }
-    /// The pitch change runs, or Muskey Player changes the key of its song itself.
-    private var pitchActive: Bool { pitch.running || filePlayer.pitchCents != 0 }
+    private var pitchNeedsCapture: Bool { lyricsDelayed || phoneListening || slow.active }
+    /// The song plays in Muskey Player, which can change its key and play its stems itself, also while Now Playing still
+    /// names the last song, or names none for a moment between two songs.
+    private var playerShiftable: Bool {
+        filePlayer.hasSong && (playsInFilePlayer || fileStarting || nowPlaying.player?.title?.isEmpty != false)
+    }
+    /// The pitch change runs, or Muskey Player changes the key of its song or plays its stems itself.
+    private var pitchActive: Bool { pitch.running || filePlayer.pitchCents != 0 || stemsInPlayer }
+    /// The stems of the song can play: through the pitch change, or in Muskey Player.
+    private var stemsAllowed: Bool { AudioCapturePermission.granted || playerShiftable }
 
     /// While Muskey can't record the system's audio, Muskey Player shifts its song by the key change, and by the
     /// correction that keeps the song in its key at another tempo. 0 once the pitch change runs, which hears the player.
     private func syncPlayerPitch() {
         // Runs on every Now Playing update, so the permission, which asks tccd, is read only while the player has a song.
-        guard filePlayer.hasSong || filePlayer.pitchCents != 0 else { return }
-        let shifts = filePlayer.hasSong && !pitch.running && !AudioCapturePermission.granted
+        guard filePlayer.hasSong || filePlayer.pitchCents != 0 || stemsInPlayer else { return }
+        let granted = AudioCapturePermission.granted, alone = !pitch.running && !granted, shifts = filePlayer.hasSong && alone
+        let handsOver = granted && filePlayer.hasSong && (filePlayer.pitchCents != 0 || stemsInPlayer)
         filePlayer.setPitch(shifts ? Int(((Double(model.shift) + pitch.correction) * 100).rounded()) : 0)
+        if stemsInPlayer, alone, !playerShiftable {
+            // Another app plays its song now, whose stems would need the permission. A song change never asks for it.
+            log("stems: Muskey Player's song is over, and another app's needs system audio recording for its stems")
+            stemsInPlayer = false
+            dropStems()
+        } else {
+            stemsInPlayer = shifts && model.stemsEngaged && playerShiftable
+        }
+        syncPlayerStems()
+        // The permission came in the middle of the song, through another feature: the pitch change takes over.
+        if handsOver, pitchWanted, !pitch.running { startPitch() }
+    }
+
+    /// While Muskey can't record the system's audio, Muskey Player plays the stems of its song itself, from the file that keeps
+    /// them. They start as soon as the moment that plays is separated, with nothing to step back to, and a move of the song
+    /// plays them at its new place at once.
+    private var stemsInPlayer = false {
+        didSet {
+            guard stemsInPlayer != oldValue else { return }
+            log(stemsInPlayer ? "stems: Muskey Player plays them itself, without system audio recording" : "stems: Muskey Player plays its song as it is")
+            stemsWaitBegan = nil
+            if !stemsInPlayer { partCache = nil }
+            syncStemsPlace()
+        }
+    }
+
+    /// Where Muskey Player is in the song, for the separation that starts there.
+    private let stemsPlace = StemsPlace()
+
+    private func syncStemsPlace() {
+        stemsPlace.wanted = stemsInPlayer
+        stemsPlace.start = stemsInPlayer && karaokeRestart == .waitingForModel
+    }
+
+    /// The stems that the file of the song has now: of the whole song, or of what is separated so far.
+    private var playerStems: (cache: StemsCache, offset: Int, ready: [Range<Int>])? {
+        guard let path = filePlayer.current?.path else { return nil }
+        if let feed = pitch.stemsFeed, feed.path == path { return (feed.cache, feed.cache.dataOffset, [0 ..< feed.cache.frames]) }
+        guard stemsCache.path == path, let part = stemsCache.part else { return nil }
+        if partCache?.url != part.url { partCache = try? StemsCache(url: part.url) }
+        return partCache.map { ($0, part.offset, part.ready) }
+    }
+    /// The file of a separation that still goes on, for its levels.
+    private var partCache: StemsCache?
+
+    /// Tells Muskey Player which stems to play, and how loud, or to play the song itself.
+    private func syncPlayerStems() {
+        guard stemsInPlayer, let path = filePlayer.openedPath, let (cache, offset, ready) = playerStems else { return filePlayer.setStems(nil) }
+        let gains = cache.held.map { model.stemsMuted.contains($0) ? 0 : Float(model.stemVolumes[$0] ?? 1) }
+        filePlayer.setStems(StemsRequest(path: path, file: cache.url.path, offset: offset, frames: cache.frames, rate: StemsCache.rate, scale: cache.scale,
+                                         gains: gains, fade: pitch.stemsFade, ready: ready.map { [$0.lowerBound, $0.upperBound] }))
+    }
+
+    /// The stems of `seconds` of the song from `from` on are separated, or of what is left of it.
+    private func playerStemsReady(from: Double, seconds: Double = 1) -> Bool {
+        guard let (cache, _, ready) = playerStems else { return false }
+        let first = min(cache.frames - 1, max(0, Int(from * StemsCache.rate))), last = min(cache.frames - 1, first + Int(seconds * StemsCache.rate))
+        return ready.contains { $0.contains(first) && $0.contains(last) }
+    }
+
+    /// What the stems in Muskey Player wait for at the place that plays, or nil once they play.
+    private func playerStemsProgress() -> StemsProgress? {
+        let place = nowPlaying.track?.position(at: Date()) ?? 0
+        guard !playerStemsReady(from: place) else {
+            stemsWaitBegan = nil
+            return nil
+        }
+        let began = stemsWaitBegan ?? Date()
+        if stemsWaitBegan == nil {
+            // A window of the song at the speed of this Mac, and a moment to start.
+            playerStemsWait = max(1, StemModel.chunkSeconds / (StemsSpeed.learned?.speed ?? 4) + 0.5)
+            stemsWaitBegan = began
+        }
+        guard StemModel.prepared else { return .loading }
+        return .separating(min(0.97, Date().timeIntervalSince(began) / playerStemsWait))
+    }
+    private var stemsWaitBegan: Date?
+    /// About the seconds that the first stems of a place take once the model is ready.
+    private var playerStemsWait = 1.0
+
+    /// How loud each stem is at the place that plays, on or off, as `ps_stems_level` gives it.
+    private func playerStemLevels() -> [Float] {
+        var levels = model.stemMeters.levels.map { $0 * 0.6 }
+        guard model.playing, let place = nowPlaying.track?.position(at: Date()), playerStemsReady(from: place, seconds: 0.05), let (cache, _, _) = playerStems else { return levels }
+        let count = Int(StemsCache.rate * 0.05), planes = cache.heldPlanes
+        var samples = [Float](repeating: 0, count: count * planes.count)
+        samples.withUnsafeMutableBufferPointer { cache.copy(planes, from: Int(place * StemsCache.rate), count: count, into: $0.baseAddress!) }
+        for (i, stem) in cache.held.sorted(by: { $0.rawValue < $1.rawValue }).enumerated() where stem.rawValue < levels.count {
+            let rms = vDSP.rootMeanSquare(samples[i * 2 * count ..< (i * 2 + 2) * count])
+            levels[stem.rawValue] = max(rms, levels[stem.rawValue] + rms * 0.4)
+        }
+        return levels
     }
 
     /// A change that needs the pitch change was refused System Audio Recording. Muskey Player's song keeps its key
@@ -12686,6 +12825,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func closeStems() {
         log("stems closed")
         keptStems = nil
+        dropStems()
+    }
+
+    /// Every stem plays again and the stems close, with Lock Instruments left as it is.
+    private func dropStems() {
         model.stemsFailed = false
         model.stemVolumes = [:]
         pitch.stemVolumes = [:]

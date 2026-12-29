@@ -48,7 +48,7 @@ final class StemsCache: @unchecked Sendable {
     let audible: [Stem: Float]
     /// The place of each stem in the file by its raw value, or -1.
     private let index: [Int]
-    private let dataOffset: Int
+    let dataOffset: Int
     private let base: UnsafeMutableRawPointer
     private let length: Int
 
@@ -269,7 +269,7 @@ final class StemsCacheFile {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let length = UInt64(headerSize + stems.count * 2 * frames * 2)
         if resume, (try? FileManager.default.attributesOfItem(atPath: partial.path)[.size] as? UInt64) == length,
-           let handle = try? FileHandle(forWritingTo: partial) {
+           let handle = try? FileHandle(forUpdating: partial) {
             self.handle = handle
             resumed = true
             return
@@ -277,7 +277,7 @@ final class StemsCacheFile {
         resumed = false
         try? FileManager.default.removeItem(at: partial)
         guard FileManager.default.createFile(atPath: partial.path, contents: nil) else { throw SaveError(message: "The stems can't be written") }
-        handle = try FileHandle(forWritingTo: partial)
+        handle = try FileHandle(forUpdating: partial)
         var header = Data(count: headerSize)
         header.withUnsafeMutableBytes { raw in
             raw.copyBytes(from: Array("MSKSTEMS".utf8))
@@ -309,6 +309,46 @@ final class StemsCacheFile {
         try handle.write(contentsOf: table)
     }
 
+    /// Where the samples start in the partial file, which can be read while it is written.
+    var layout: (url: URL, offset: Int) { (partial, headerSize) }
+
+    /// Writes the part of a block of stems, as [stem][channel][frame] from frame `at` of the song on, that lies in `part`.
+    /// At a side of `part` with stems from another separation on the other side, the block fades over `seam` frames past it
+    /// into the ones that the file has there, since two separations of the same moment differ a little.
+    func write(_ block: [[[Float]]], at: Int, part: Range<Int>, seam: Int, joinsBefore: Bool, joinsAfter: Bool) throws {
+        let whole = at ..< at + (block.first?.first?.count ?? 0)
+        let wide = (joinsBefore ? part.lowerBound - seam : part.lowerBound) ..< (joinsAfter ? part.upperBound + seam : part.upperBound)
+        let kept = whole.clamped(to: wide)
+        guard !kept.isEmpty else { return }
+        var cut = block.map { $0.map { Array($0[kept.lowerBound - at ..< kept.upperBound - at]) } }
+        for side in [wide.lowerBound ..< part.lowerBound, part.upperBound ..< wide.upperBound] {
+            let fade = side.clamped(to: kept)
+            guard !fade.isEmpty else { continue }
+            for s in cut.indices where s < stems.count {
+                for c in 0 ..< 2 {
+                    let old = try read(stem: s, channel: c, from: fade.lowerBound, count: fade.count)
+                    for i in 0 ..< fade.count {
+                        let way = (Float(fade.lowerBound + i - side.lowerBound) + 0.5) / Float(side.count)
+                        // The block comes in before `part` and goes out after it.
+                        let new = side.lowerBound < part.lowerBound ? way : 1 - way, at = fade.lowerBound + i - kept.lowerBound
+                        cut[s][c][at] = cut[s][c][at] * new + old[i] * (1 - new)
+                    }
+                }
+            }
+        }
+        try write(cut, at: kept.lowerBound)
+    }
+
+    private func read(stem: Int, channel: Int, from: Int, count: Int) throws -> [Float] {
+        try handle.seek(toOffset: UInt64(headerSize + ((stem * 2 + channel) * frames + from) * 2))
+        let data = try handle.read(upToCount: count * 2) ?? Data()
+        var out = [Float](repeating: 0, count: count)
+        data.withUnsafeBytes { raw in
+            for i in 0 ..< min(count, raw.count / 2) { out[i] = Float(raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self)) * StemsCache.scale }
+        }
+        return out
+    }
+
     /// Writes a block of stems, as [stem][channel][frame] in the order of `stems`, from frame `at` of the song on.
     func write(_ block: [[[Float]]], at: Int) throws {
         for (s, stem) in block.enumerated() where s < stems.count {
@@ -336,85 +376,6 @@ final class StemsCacheFile {
     func discard() {
         try? handle.close()
         try? FileManager.default.removeItem(at: partial)
-    }
-}
-
-/// Reads a signal at places between its samples with a Kaiser-windowed sinc, like the one that slows songs from other
-/// players down. Above a step of 1 the cutoff falls with the step, so a song read faster than its rate doesn't alias, and
-/// the kernel grows with it to keep the same slope.
-struct SincReader {
-    let step: Double
-    let half: Int
-    private static let phases = 256
-    private let table: [Float]
-
-    var taps: Int { half * 2 }
-
-    init(step: Double) {
-        self.step = step
-        let scale = min(1, 1 / step)
-        half = Int((16 / scale).rounded(.up))
-        let taps = half * 2, phases = Self.phases
-        let cutoff = 0.97 * scale, beta = 8.0
-        func bessel(_ x: Double) -> Double {
-            var sum = 1.0, term = 1.0
-            for k in 1 ..< 30 {
-                term *= (x / Double(2 * k)) * (x / Double(2 * k))
-                sum += term
-            }
-            return sum
-        }
-        var table = [Float](repeating: 0, count: (phases + 1) * taps)
-        let width = Double(half)
-        for p in 0 ... phases {
-            let f = Double(p) / Double(phases)
-            for t in 0 ..< taps {
-                // Tap t weighs sample `i + t - half + 1` for a read at `i + f`, at distance x from it.
-                let x = Double(t - half + 1) - f
-                let sinc = abs(x) < 1e-9 ? cutoff : sin(Double.pi * cutoff * x) / (Double.pi * x)
-                let window = abs(x) >= width ? 0 : bessel(beta * (1 - (x / width) * (x / width)).squareRoot()) / bessel(beta)
-                table[p * taps + t] = Float(sinc * window)
-            }
-        }
-        self.table = table
-    }
-
-    /// The first sample that a read from `position` on, `count` values long, weighs, and how many follow it.
-    func span(from position: Double, count: Int) -> (first: Int, length: Int) {
-        let first = Int(position.rounded(.down)) + 1 - half
-        let last = Int((position + Double(max(0, count - 1)) * step).rounded(.down)) + half
-        return (first, last - first + 1)
-    }
-
-    /// `count` values of each source, from `position` on and `step` apart. Source `s` holds the samples from `origin` on,
-    /// `length` of them, and `outs[s]` gets its values.
-    func read(_ sources: [UnsafePointer<Float>], origin: Int, length: Int, from position: Double, count: Int,
-              into outs: [UnsafeMutablePointer<Float>]) {
-        let taps = self.taps, phases = Self.phases
-        var weights = [Float](repeating: 0, count: taps)
-        table.withUnsafeBufferPointer { kernel in
-            weights.withUnsafeMutableBufferPointer { w in
-                for j in 0 ..< count {
-                    let x = position + Double(j) * step
-                    let whole = x.rounded(.down)
-                    let scaled = (x - whole) * Double(phases)
-                    let p = min(phases - 1, Int(scaled))
-                    let mix = Float(scaled - Double(p))
-                    let k0 = kernel.baseAddress! + p * taps, k1 = k0 + taps
-                    for t in 0 ..< taps { w[t] = k0[t] + (k1[t] - k0[t]) * mix }
-                    let first = Int(whole) + 1 - half - origin
-                    for (s, source) in sources.enumerated() {
-                        var sum: Float = 0
-                        if first >= 0, first + taps <= length {
-                            vDSP_dotpr(source + first, 1, w.baseAddress!, 1, &sum, vDSP_Length(taps))
-                        } else {
-                            for t in 0 ..< taps where first + t >= 0 && first + t < length { sum += source[first + t] * w[t] }
-                        }
-                        outs[s][j] = sum
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -987,6 +948,90 @@ final class CachedStemsWriter {
     }
 }
 
+/// Where Muskey Player is in its song, for the separation of the stems that it plays itself. Any thread.
+final class StemsPlace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: (seconds: Double, at: Double, rate: Double)?
+    private var _wanted = false, _start = false
+
+    /// Muskey Player waits for the stems of the place that plays.
+    var wanted: Bool {
+        get { lock.withLock { _wanted } }
+        set { lock.withLock { _wanted = newValue } }
+    }
+    /// The song starts over once the stems of its start are there, so they come first.
+    var start: Bool {
+        get { lock.withLock { _start } }
+        set { lock.withLock { _start = newValue } }
+    }
+
+    /// The song was at `elapsed` seconds at the Unix time `at`, and moves on at `rate`.
+    func report(elapsed: Double, at: Double, rate: Double) { lock.withLock { last = (elapsed, at, rate) } }
+
+    /// The song moved to `seconds`, now.
+    func moved(to seconds: Double) { lock.withLock { last = (seconds, Date().timeIntervalSince1970, last?.rate ?? 0) } }
+
+    var now: Double? {
+        lock.withLock {
+            guard _wanted else { return nil }
+            guard !_start, let last else { return 0 }
+            return max(0, last.seconds + (Date().timeIntervalSince1970 - last.at) * last.rate)
+        }
+    }
+}
+
+/// The parts of a song that are separated, and the one to separate next: from the place that plays to the end of the song,
+/// then what is left before it.
+struct StemsPlan {
+    let frames: Int
+    /// The parts that are done, in order and apart from each other.
+    private(set) var ready: [Range<Int>] = []
+
+    /// Separated ahead of a part and thrown away, so that the model hears what leads into it.
+    static let lead = Int(StemsCache.rate)
+    /// Two parts fade into each other over this many frames.
+    static let seam = Int(StemsCache.rate * 0.05)
+    /// A place this close after the start of a gap takes the gap from its start.
+    static let near = Int(StemsCache.rate * 3)
+    /// A separation that is on its way to a place reaches it soon from this far.
+    static let soon = Int(StemsCache.rate * 20)
+
+    var done: Bool { ready.first == 0 ..< frames }
+    var fraction: Double { Double(ready.reduce(0) { $0 + $1.count }) / Double(max(1, frames)) }
+
+    func holds(_ frame: Int) -> Bool { ready.contains { $0.contains(frame) } }
+
+    mutating func add(_ part: Range<Int>) {
+        guard !part.isEmpty else { return }
+        var part = part
+        ready.removeAll { other in
+            guard other.lowerBound <= part.upperBound, other.upperBound >= part.lowerBound else { return false }
+            part = min(part.lowerBound, other.lowerBound) ..< max(part.upperBound, other.upperBound)
+            return true
+        }
+        ready.append(part)
+        ready.sort { $0.lowerBound < $1.lowerBound }
+    }
+
+    /// The next part for a song that plays at `place`, or that only waits for all of it.
+    func next(at place: Int?) -> Range<Int>? {
+        var gaps: [Range<Int>] = [], from = 0
+        for part in ready {
+            if part.lowerBound > from { gaps.append(from ..< part.lowerBound) }
+            from = part.upperBound
+        }
+        if from < frames { gaps.append(from ..< frames) }
+        guard let place, let gap = gaps.first(where: { $0.upperBound > place }) else { return gaps.first }
+        return place > gap.lowerBound + Self.near ? place ..< gap.upperBound : gap
+    }
+
+    /// A separation that is at `at`, in the part that ends at `end`, should stop for the place that plays, which moved to where no
+    /// stems are and none are about to be.
+    func leaves(_ at: Int, end: Int, for place: Int) -> Bool {
+        place < frames && !holds(place) && !(at ..< min(end, at + Self.soon)).contains(place)
+    }
+}
+
 /// Separates the whole song that Muskey Player plays into the cache, in the background and one song at a time, the first
 /// time that its stems are used. Main thread only, apart from the separation itself.
 final class StemsCacheBuilder {
@@ -997,8 +1042,23 @@ final class StemsCacheBuilder {
     var onDone: (String, Bool) -> Void = { _, _ in }
     /// The part of the song separated so far, from 0 to 1, on the main thread.
     var progress: (Double) -> Void = { _ in }
+    /// Where the song plays, in seconds, while Muskey Player waits for the stems of that moment: any thread. The separation
+    /// starts there and follows a seek. Without it, the song is separated from its start.
+    var place: () -> Double? = { nil }
+    /// More of the song is separated: `part` changed.
+    var onPart: () -> Void = {}
     /// The song being separated.
     private(set) var path: String?
+    /// The file that its stems are written to, and the parts of the song that it holds so far.
+    private(set) var part: Part?
+
+    struct Part {
+        var url: URL
+        var offset: Int
+        var frames: Int
+        var ready: [Range<Int>]
+    }
+
     /// The part of that song separated so far, from 0 to 1.
     private(set) var fraction = 0.0
     private var job: Job?
@@ -1014,11 +1074,19 @@ final class StemsCacheBuilder {
         guard self.path != path, let url = StemsCache.url(for: path) else { return }
         cancel()
         self.path = path
+        part = nil
         fraction = 0
         let job = Job()
         self.job = job
         StemsSpeed.started(job)
-        let live = live, log = log
+        let live = live, log = log, place = place
+        let grown: (Part) -> Void = { [weak self] part in
+            DispatchQueue.main.async {
+                guard let self, self.job === job else { return }
+                self.part = part
+                self.onPart()
+            }
+        }
         let progress: (Double) -> Void = { [weak self] fraction in
             DispatchQueue.main.async {
                 guard let self, self.path == path else { return }
@@ -1027,7 +1095,7 @@ final class StemsCacheBuilder {
             }
         }
         log("stems cache: separating the whole song")
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        DispatchQueue.global(qos: place() == nil ? .utility : .userInitiated).async { [weak self] in
             let began = Date()
             var ok = false
             var alone = !StemsSpeed.live()
@@ -1036,7 +1104,7 @@ final class StemsCacheBuilder {
             var first: (at: TimeInterval, fraction: Double)?
             defer { StemsSpeed.ended(job) }
             do {
-                let frames = try Self.build(path, to: url, live: live, progress: { fraction in
+                let frames = try Self.build(path, to: url, place: place, live: live, grown: grown, progress: { fraction in
                     if first == nil, fraction > 0 { first = (Date().timeIntervalSince(began), fraction) }
                     progress(fraction)
                 }) { !job.cancelled }
@@ -1057,6 +1125,7 @@ final class StemsCacheBuilder {
                 guard let self, self.job === job else { return }
                 self.job = nil
                 self.path = nil
+                self.part = nil
                 self.onDone(path, ok)
             }
         }
@@ -1066,19 +1135,58 @@ final class StemsCacheBuilder {
         job?.cancel()
         job = nil
         path = nil
+        part = nil
     }
 
-    /// Reads the song a part at a time, as stereo at the model's rate, separates it, and writes its stems to the cache.
+    /// Reads the song a part at a time, as stereo at the model's rate, separates it, and writes its stems to the cache. The
+    /// song is separated in one go from its start, or with a `place` that plays from there, and the rest after it. `grown`
+    /// gets the file and what it holds after each block.
     @discardableResult
-    static func build(_ path: String, to url: URL, live: () -> Bool, progress: (Double) -> Void = { _ in }, going: () -> Bool) throws -> Int {
-        let reader = try SongFileReader(URL(fileURLWithPath: path), rate: StemsCache.rate)
-        let frames = reader.frames
+    static func build(_ path: String, to url: URL, place: () -> Double? = { nil }, live: () -> Bool, grown: (Part) -> Void = { _ in },
+                      progress: (Double) -> Void = { _ in }, going: () -> Bool) throws -> Int {
+        let song = URL(fileURLWithPath: path)
+        let frames = try SongFileReader(song, rate: StemsCache.rate).frames
         guard frames > 0 else { throw SaveError(message: "The song is empty") }
         let out = try StemsCacheFile(url: url, frames: frames)
-        var pending: [[Float]] = [[], []]
-        var at = 0
+        let layout = out.layout
+        var plan = StemsPlan(frames: frames)
+        func playing() -> Int? { place().map { max(0, Int($0 * StemsCache.rate)) } }
         do {
-            try SongRender.separate(frames: frames, read: { count in
+            // Loading the models takes seconds, in which the song plays on, so the place is read after it.
+            _ = try StemModel.shared()
+            _ = StemModel.sharedWinds()
+            while let part = plan.next(at: playing()) {
+                try separate(song, part, plan: &plan, into: out, playing: playing, live: live, going: going) { plan in
+                    grown(Part(url: layout.url, offset: layout.offset, frames: frames, ready: plan.ready))
+                    progress(plan.fraction)
+                }
+            }
+            try out.finish()
+        } catch {
+            out.discard()
+            throw error
+        }
+        StemsCache.trim(keeping: url)
+        return frames
+    }
+
+    /// The song plays somewhere else, where its stems are missing.
+    private struct Moved: Error {}
+
+    /// Separates one part of the song, from a little before it to a little after it, or until the song plays elsewhere.
+    private static func separate(_ song: URL, _ part: Range<Int>, plan: inout StemsPlan, into out: StemsCacheFile, playing: () -> Int?,
+                                 live: () -> Bool, going: () -> Bool, grown: (StemsPlan) -> Void) throws {
+        let reader = try SongFileReader(song, rate: StemsCache.rate)
+        let start = max(0, part.lowerBound - StemsPlan.lead)
+        if start > 0 { reader.move(to: Double(start) / StemsCache.rate) }
+        let joinsBefore = part.lowerBound > 0 && plan.holds(part.lowerBound - 1)
+        let joinsAfter = part.upperBound < plan.frames && plan.holds(part.upperBound)
+        let end = min(plan.frames, part.upperBound + (joinsAfter ? StemsPlan.seam : 0))
+        var pending: [[Float]] = [[], []]
+        var at = start, done = plan
+        defer { plan = done }
+        do {
+            try SongRender.separate(frames: end - start, read: { count in
                 while pending[0].count < count, let block = try reader.read() {
                     pending[0] += block[0]
                     pending[1] += block[1]
@@ -1087,20 +1195,15 @@ final class StemsCacheBuilder {
                 let n = min(count, pending[0].count)
                 defer { pending = pending.map { Array($0.dropFirst(n)) } }
                 return pending.map { Array($0.prefix(n)) }
-            }, live: live, progress: { fraction in
-                progress(fraction)
-                return going()
-            }, take: { block in
-                try out.write(block, at: at)
-                at += block[0][0].count
+            }, live: live, progress: { _ in going() }, take: { block in
+                let taken = at ..< at + block[0][0].count
+                try out.write(block, at: at, part: part, seam: StemsPlan.seam, joinsBefore: joinsBefore, joinsAfter: joinsAfter)
+                done.add(taken.clamped(to: part))
+                at = taken.upperBound
+                grown(done)
+                if let place = playing(), done.leaves(at, end: part.upperBound, for: place) { throw Moved() }
             })
-            try out.finish()
-        } catch {
-            out.discard()
-            throw error
-        }
-        StemsCache.trim(keeping: url)
-        return frames
+        } catch is Moved {}
     }
 }
 

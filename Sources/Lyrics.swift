@@ -72,7 +72,8 @@ struct KaraokeCountdown: Equatable {
     /// The song started over when karaoke opened, and rewinds to its beginning after the countdown (Settings > Lyrics >
     /// Karaoke > Start song from beginning).
     var restart: Bool
-    /// Seconds that the song rewinds after the countdown, back to the moment karaoke opened; nil while the model loads.
+    /// Seconds that the song rewinds after the countdown, back to the moment karaoke opened; nil while the model loads. 0
+    /// for a song that plays on, and only loses its vocals.
     var rewind: Int?
 }
 
@@ -164,6 +165,7 @@ struct LyricsPanel: View {
                 countdown(rewind.seconds, of: rewind.total,
                           title: rewind.seconds == nil ? "Loading the common instruments model" : "Separating instruments and vocals",
                           detail: rewind.restart ? "Song will rewind to the start after the countdown"
+                              : rewind.rewind == 0 ? "Vocals will fade out after the countdown"
                               : rewind.rewind.map { "Song will rewind \($0) seconds after the countdown" } ?? "Song will rewind after the countdown")
             } else {
                 content

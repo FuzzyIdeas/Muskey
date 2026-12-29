@@ -1098,6 +1098,7 @@ enum PitchSelfTest {
                       restedHz, hz(2), best.lag, best.apart))
 
         CachedStemsTest.run(report)
+        PlayerStemsTest.run(report)
 
         return failures == 0 ? 0 : 1
     }
