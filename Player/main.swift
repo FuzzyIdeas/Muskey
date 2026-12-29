@@ -452,13 +452,10 @@ final class Player: NSObject, NSApplicationDelegate {
     private func playFrom(_ seconds: Double) {
         pitchTap?.reset()
         say(String(format: "moved %.3f", max(0, seconds)))
-        player.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.resume()
-                self.report()
-                self.reportAgain()
-            }
+        move(to: max(0, seconds)) { [weak self] in
+            self?.resume()
+            self?.report()
+            self?.reportAgain()
         }
     }
 
@@ -520,10 +517,45 @@ final class Player: NSObject, NSApplicationDelegate {
         return task
     }
 
+    /// Seeks that AVPlayer hasn't finished, and the place of the last one until its clock runs from there.
+    private var seeks = 0
+    private var landing: (place: Double, at: Date)?
+    private var rateWaits = false
+
+    private func move(to seconds: Double, then: @escaping @MainActor () -> Void) {
+        seeks += 1
+        landing = (seconds, Date())
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.seeks -= 1
+                then()
+            }
+        }
+    }
+
+    /// Plays at the speed that was asked for. A new rate just as a seek ends can stop AVPlayer's clock at that place while the
+    /// sound plays on, so the rate waits until the clock runs.
+    private func syncRate() {
+        guard player.rate > 0, player.rate != speed, !rateWaits else { return }
+        if let landing, Date().timeIntervalSince(landing.at) < 1.5 {
+            guard seeks == 0, player.currentTime().seconds > landing.place + 0.02 else {
+                rateWaits = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                    self?.rateWaits = false
+                    self?.syncRate()
+                }
+                return
+            }
+        }
+        landing = nil
+        player.rate = speed
+    }
+
     private func setSpeed(_ rate: Float) {
         speed = rate
         player.defaultRate = rate
-        if player.rate > 0 { player.rate = rate }
+        syncRate()
         if pitchTap?.early == true { syncCents() }
         report()
     }
@@ -598,10 +630,7 @@ final class Player: NSObject, NSApplicationDelegate {
     private func seek(to seconds: Double) {
         pitchTap?.reset()
         say(String(format: "moved %.3f", max(0, seconds)))
-        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            DispatchQueue.main.async { self?.report() }
-        }
+        move(to: max(0, seconds)) { [weak self] in self?.report() }
         report(at: max(0, seconds))
         reportAgain()
     }
