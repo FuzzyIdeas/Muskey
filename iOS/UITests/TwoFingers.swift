@@ -5,7 +5,7 @@ enum TwoFingers {
     struct Unavailable: Error {}
 
     /// Each path is the points of one finger with their times in seconds; the finger lifts after its last point.
-    static func perform(_ paths: [[(CGPoint, Double)]]) throws {
+    static func perform(_ paths: [[(CGPoint, Double)]], orientation: UIInterfaceOrientation = .portrait) throws {
         guard let recordClass = NSClassFromString("XCSynthesizedEventRecord") as? NSObject.Type,
               let pathClass = NSClassFromString("XCPointerEventPath") as? NSObject.Type else { throw XCTSkip("XCTest has no event records") }
         typealias Alloc = @convention(c) (AnyObject, Selector) -> Unmanaged<NSObject>
@@ -27,7 +27,7 @@ enum TwoFingers {
 
         let empty = try alloc(recordClass)
         let (initRecord, recordSelector) = try imp(empty, "initWithName:interfaceOrientation:", InitRecord.self)
-        let record = initRecord(empty, recordSelector, "fingers", 1).takeUnretainedValue()
+        let record = initRecord(empty, recordSelector, "fingers", orientation.rawValue).takeUnretainedValue()
         for points in paths {
             guard let start = points.first, let end = points.last else { continue }
             let blank = try alloc(pathClass)

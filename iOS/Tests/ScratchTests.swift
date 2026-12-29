@@ -1,5 +1,6 @@
 import MediaPlayer
 @testable import Muskey
+import SwiftUI
 import XCTest
 
 /// The scratch that plays a random album, and the album that it picks.
@@ -76,12 +77,13 @@ final class ScratchTests: XCTestCase {
         var shuffles = 0
 
         /// Moves a finger through the points of a new window, 0.1 s from each to the next, and gives the levels on the way.
-        func touch(_ way: [CGPoint]) throws -> [Double] {
+        func touch(_ way: [CGPoint], in frame: CGRect = CGRect(x: 24, y: 100, width: 352, height: 500), room: BackdropRoom = BackdropRoom(left: 24, right: 24)) throws -> [Double] {
             let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800)), control = MPVolumeView()
-            let zone = ScratchZoneView(frame: CGRect(x: 24, y: 100, width: 352, height: 500))
+            let zone = ScratchZoneView(frame: frame)
             zone.active = true
-            zone.volume = VolumeRoom(left: 24, right: 24)
-            zone.holes = [.init(rect: CGRect(x: 6, y: 80, width: 340, height: 340), round: true)]
+            zone.room = room
+            zone.volume = BackdropRoom(left: zone.frame.minX, right: 400 - zone.frame.maxX)
+            zone.holes = [.init(rect: CGRect(x: 0, y: 80, width: frame.width, height: frame.width).insetBy(dx: 6, dy: 6), round: true)]
             SystemVolume.shared.control = control
             window.addSubview(control)
             window.addSubview(zone)
@@ -133,6 +135,57 @@ final class ScratchTests: XCTestCase {
         XCTAssertEqual(shuffles, 1)
         XCTAssertEqual(SystemVolume.shared.level, 0.5, "the scratch puts the volume back")
         XCTAssertEqual(levels.last, 0.5)
+
+        // A narrower disc with room beside it, as on an iPad: the scratch counts there too, up to the bands along the
+        // sides of the screen, where a swipe turns the page.
+        let column = CGRect(x: 150, y: 100, width: 100, height: 500)
+        func strokes(from x: CGFloat) -> [CGPoint] {
+            let low = CGPoint(x: x, y: 300), high = CGPoint(x: x + 50, y: 250)
+            return [low, high, low, high, low]
+        }
+        _ = try touch(strokes(from: 60), in: column, room: BackdropRoom(left: 150, right: 150))
+        XCTAssertEqual(shuffles, 2, "beside the column")
+        _ = try touch(strokes(from: 60), in: column, room: BackdropRoom(left: 0, right: 150))
+        XCTAssertEqual(shuffles, 2, "an open card on that side")
+        _ = try touch(strokes(from: 10), in: column, room: BackdropRoom(left: 150, right: 150))
+        XCTAssertEqual(shuffles, 2, "in the band")
+    }
+
+    /// In an iPad's window too narrow for the cards, a scratch works on the whole backdrop, over the lyrics beside the
+    /// record too. A slide changes the volume only left of the lyrics, which it scrolls.
+    func testBackdropOfANarrowWindowHeldSideways() async throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("The wide layout is for an iPad") }
+        let shared = AppModel.shared, shown = SystemVolume.shared.control
+        defer {
+            AppModel.shared = shared
+            SystemVolume.shared.control = shown
+        }
+        let model = MockServices.model(scenario: "playing")
+        AppModel.shared = model
+        let size = CGSize(width: 1000, height: 760)
+        XCTAssertFalse(PadCentreFace.fits(size))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        let face = UIHostingController(rootView: PlayerFace().environment(model))
+        face.traitOverrides.horizontalSizeClass = .regular
+        face.traitOverrides.verticalSizeClass = .regular
+        window.rootViewController = face
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(1))
+        window.layoutIfNeeded()
+
+        let recognizers = window.gestureRecognizers ?? []
+        let scratch = try XCTUnwrap(recognizers.lazy.compactMap { $0 as? ScratchRecognizer }.first)
+        let slide = try XCTUnwrap(recognizers.lazy.compactMap { $0 as? VolumeSlideRecognizer }.first)
+        XCTAssertTrue(SystemVolume.shared.reachable)
+        // From the edge to the middle of the window, a little under the top row.
+        let points = [12, 40, 700, 940].map { CGPoint(x: $0, y: 100) }
+        XCTAssertEqual(points.map(scratch.accepts), [false, true, true, true])
+        XCTAssertEqual(points.map(slide.accepts), [true, true, false, false])
+        let panel = [40, 940].map { CGPoint(x: $0, y: 720) }
+        XCTAssertEqual(panel.map(scratch.accepts), [false, false], "the panel at the bottom")
     }
 
     private final class Finger: UITouch {

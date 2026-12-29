@@ -10,11 +10,12 @@ extension View {
     /// The backdrop around the views inside that mark themselves with `scratchHole()`. A rub that isn't quite a scratch does
     /// nothing there, where on the record it would skip a song.
     ///
-    /// With `volume`, a slide up or down there changes the volume, in the room on both sides of this view too.
-    func scratchBackdrop(enabled: Bool, volume: VolumeRoom?) -> some View {
+    /// It takes a scratch in the `room` on both sides of this view too, up to the bands along the sides of the screen, where
+    /// a swipe turns the page. With `volume`, a slide up or down changes the volume in that much room, bands included.
+    func scratchBackdrop(enabled: Bool, room: BackdropRoom, volume: BackdropRoom?) -> some View {
         backgroundPreferenceValue(ScratchHoles.self) { holes in
             GeometryReader { space in
-                ScratchZone(enabled: enabled, volume: enabled ? volume : nil, holes: holes.map { hole in
+                ScratchZone(enabled: enabled, room: room, volume: enabled ? volume : nil, holes: holes.map { hole in
                     let rect = space[hole.bounds]
                     return ScratchZoneView.Hole(rect: rect.insetBy(dx: rect.width * (1 - hole.width) / 2, dy: 0), round: hole.round)
                 })
@@ -28,11 +29,14 @@ extension View {
     }
 }
 
-/// How far past the left and the right side of the backdrop a slide changes the volume. Below zero, it leaves that much of
-/// the backdrop to other views.
-struct VolumeRoom: Equatable {
+/// How far the backdrop goes on past the left and the right side of a view. Below zero, it ends that far inside the view.
+struct BackdropRoom: Equatable {
     var left: CGFloat
     var right: CGFloat
+
+    func around(_ bounds: CGRect) -> CGRect {
+        CGRect(x: bounds.minX - left, y: bounds.minY, width: max(0, bounds.width + left + right), height: bounds.height)
+    }
 }
 
 private struct ScratchHole {
@@ -48,7 +52,8 @@ private struct ScratchHoles: PreferenceKey {
 
 private struct ScratchZone: UIViewRepresentable {
     var enabled = true
-    var volume: VolumeRoom?
+    var room: BackdropRoom?
+    var volume: BackdropRoom?
     var holes: [ScratchZoneView.Hole] = []
     @Environment(AppModel.self) private var model
     @Environment(\.pageCovered) private var covered
@@ -62,6 +67,7 @@ private struct ScratchZone: UIViewRepresentable {
     func updateUIView(_ view: ScratchZoneView, context: Context) {
         // The tour shows its own songs, which a scratch would replace.
         view.active = enabled && !covered && model === AppModel.shared
+        view.room = room
         view.volume = volume
         view.holes = holes
     }
@@ -80,15 +86,17 @@ final class ScratchZoneView: UIView {
     }
 
     var active = false
-    var volume: VolumeRoom?
+    var room: BackdropRoom?
+    var volume: BackdropRoom?
     var holes: [Hole] = []
 
-    private func takesScratch(_ point: CGPoint) -> Bool { takes(point, in: bounds) }
-
-    private func takesVolume(_ point: CGPoint) -> Bool {
-        guard let volume else { return false }
-        return takes(point, in: CGRect(x: -volume.left, y: 0, width: bounds.width + volume.left + volume.right, height: bounds.height))
+    private func takesScratch(_ point: CGPoint) -> Bool {
+        guard let room, let window else { return takes(point, in: bounds) }
+        // The first stroke of a scratch from the band would turn the page.
+        return !EdgeSwipe.inBand(convert(point, to: nil).x, width: window.bounds.width) && takes(point, in: room.around(bounds))
     }
+
+    private func takesVolume(_ point: CGPoint) -> Bool { volume.map { takes(point, in: $0.around(bounds)) } ?? false }
 
     private func takes(_ point: CGPoint, in rect: CGRect) -> Bool { active && rect.contains(point) && !holes.contains { $0.contains(point) } }
 

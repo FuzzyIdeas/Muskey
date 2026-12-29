@@ -59,6 +59,8 @@ struct PadPlayer: Equatable {
 
 /// The sizes of the sideways stage, from the room above the dock's cards and inside the side margins.
 struct PadSideLayout: Equatable {
+    /// The stage inside its side margins.
+    let width: CGFloat
     let disc: CGFloat
     /// The record's column, which the transport under it takes too.
     let column: CGFloat
@@ -82,6 +84,7 @@ struct PadSideLayout: Equatable {
     init(width: CGFloat, height: CGFloat, under: CGFloat, bandBottom: CGFloat, toolsRow: Bool) {
         let band = bandBottom - 2 * Self.bandOverhang
         let disc = max(200, min(height - under, band, (width - PadPlayer.gap) * 0.45, Self.largestDisc)).rounded()
+        self.width = width
         self.disc = disc
         self.bandBottom = bandBottom
         column = max(disc, Self.narrowestColumn)
@@ -120,6 +123,7 @@ struct PadSideStage: View {
             // notes take the lyrics' place, in a card over the one of Tempo and Instruments.
             if let notes = ui.notes {
                 NotesScreen(ui: ui, sheet: notes)
+                    .scratchHole()
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             } else if model.player.song != nil {
                 PadLyrics(ui: ui, layout: layout)
@@ -138,10 +142,11 @@ struct PadSideStage: View {
                     .frame(width: min(layout.column, 340))
             }
             .frame(width: layout.column)
-            // The lyrics lie under the right half of the column, where a slide up or down scrolls them.
-            .scratchBackdrop(enabled: !(ui.lyricsFull && model.discFace == .lyrics),
-                             volume: VolumeRoom(left: PadPlayer.margin, right: -layout.column / 2))
         }
+        // The lyrics start under the right half of the column, and a slide up or down scrolls them from there on.
+        .scratchBackdrop(enabled: !(ui.lyricsFull && model.discFace == .lyrics),
+                         room: BackdropRoom(left: PadPlayer.margin, right: PadPlayer.margin),
+                         volume: BackdropRoom(left: PadPlayer.margin, right: layout.column / 2 - layout.width))
     }
 }
 

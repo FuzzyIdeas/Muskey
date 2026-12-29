@@ -231,6 +231,37 @@ final class PadLayoutTests: XCTestCase {
         XCTAssertEqual(element("playButton").label, "Play")
     }
 
+    /// A scratch plays a random album from anywhere on the backdrop of Now Playing, but not from an open card.
+    func testScratchBesideTheRecordPlaysARandomAlbum() throws {
+        /// Four quick strokes on a diagonal, from this point up and to the right.
+        func scratch(from x: CGFloat, _ y: CGFloat, _ orientation: UIInterfaceOrientation) throws {
+            var path: [(CGPoint, Double)] = []
+            for i in 0 ... 16 {
+                let part = CGFloat(i % 8) / 4, far = part <= 1 ? part : 2 - part
+                let point = CGPoint(x: x + 60 * far, y: y - 50 * far)
+                // An event has the points of the upright screen.
+                path.append((orientation == .portrait ? point : CGPoint(x: app.frame.height - point.y, y: point.x), 0.03 * Double(i)))
+            }
+            try TwoFingers.perform([path], orientation: orientation)
+        }
+        let plays = { self.element("playButton").label == "Pause" }
+
+        launch(.landscapeLeft)
+        var ring = element("ring").frame
+        try scratch(from: 40, ring.midY, .landscapeRight)
+        waitFor(plays, "on the left, sideways")
+        launch(.landscapeLeft)
+        try scratch(from: app.frame.width - 100, ring.minY + 60, .landscapeRight)
+        waitFor(plays, "on the right, sideways")
+        launch(.landscapeLeft, ["--centre-open=tools"])
+        try scratch(from: 60, ring.minY + 60, .landscapeRight)
+        XCTAssertFalse(poll(1.5, plays), "an open card")
+        launch(.portrait)
+        ring = element("ring").frame
+        try scratch(from: app.frame.width - 70, ring.minY + 20, .portrait)
+        waitFor(plays, "beside the rail, upright")
+    }
+
     private func volume() -> Int { Int((element("playButton").value as? String ?? "").filter(\.isNumber)) ?? -1 }
 
     // MARK: Keys
