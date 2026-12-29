@@ -4217,6 +4217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if TestFlags.has("--stems-download") { return ModelDownload.stems.downloadForTesting() }
         if TestFlags.has("--winds-download") { return ModelDownload.winds.downloadForTesting() }
         if TestFlags.has("--whisper-download") { return ModelDownload.whisper.downloadForTesting() }
+        if let path = Self.stringOption("--player-stems") { return testPlayerStems(path) }
         if let path = Self.stringOption("--stems-install") { return ModelDownload.stems.installForTesting(path) }
         if let path = Self.stringOption("--winds-install") { return ModelDownload.winds.installForTesting(path) }
         if let path = Self.stringOption("--accurate-install") { return ModelDownload.accurate.installForTesting(path) }
@@ -4744,20 +4745,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let path = self?.filePlayer.current?.path { Task.detached(priority: .utility) { _ = await SourceLinkFiles.shared.read(path) } }
         }
         filePlayer.onFade = { [weak self] in self?.pitch.dip($0) }
-        filePlayer.onMove = { [weak self] in self?.playerMoved(to: $0) }
-        filePlayer.onStemsFailed = { [weak self] _ in
-            guard let self, stemsInPlayer else { return }
-            stemsFailed("Muskey Player can't read them")
-        }
-        filePlayer.onClock = { [weak self] elapsed, at, rate in
-            self?.stemsPlace.report(elapsed: elapsed, at: at, rate: rate)
-            self?.nowPlaying.clock(elapsed: elapsed, at: at, rate: rate, bundleID: FilePlayer.bundleID)
-        }
+        connectStems()
         // Muskey Player drops its loop when it opens a file, while the same song in another file stays the same song.
         filePlayer.onReplace = { [weak self] in self?.clearLoop() }
-        stemsCache.live = { [separating = pitch.separatingLive] in separating.value }
-        stemsCache.place = { [stemsPlace] in stemsPlace.now }
-        stemsCache.onPart = { [weak self] in self?.syncPlayerStems() }
         StemsSpeed.live = { [separating = pitch.separatingLive] in separating.value }
         CLIService.shared.stemsLive = { [separating = pitch.separatingLive] in separating.value }
         accurate.live = { [separating = pitch.separatingLive] in separating.value }
@@ -4793,15 +4783,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // A separation that runs on from before Muskey quit, or that ended meanwhile.
         accurate.attach()
-        stemsCache.onDone = { [weak self] path, ok in
-            guard let self else { return }
-            if !ok { stemsCacheFailed.insert(path) }
-            stemsCacheLooked = nil
-            syncStemsCache()
-            if !ok, stemsInPlayer, path == filePlayer.current?.path { stemsFailed("the song couldn't be separated") }
-            syncWaveformStems()
-            if ok { fitShownLyrics() }
-        }
         statusItem.onStopPlaying = { [weak self] in self?.filePlayer.close() }
         statusItem.onAddFiles = { [weak self] in self?.addFiles() }
         statusItem.onAddLocation = { [weak self] in self?.addLocation() }
@@ -12533,7 +12514,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pitch.correction = correction
         updateWatching(shown: model.shown)
         if pitchWanted, !pitch.running {
-            startPitch()
+            // Another app's song that takes over never asks for the permission, whatever the last song played with.
+            if stemsAllowed { startPitch() }
         } else if !pitchWanted, !model.picking, follow == nil, pitch.running {
             pitch.stopSmoothly { [self] in logShift() }
         }
@@ -12569,7 +12551,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Without the permission the tap would hear silence while still muting the Mac, so it is checked first. A song in
     /// Muskey Player then gets its key change and its tempo correction from the player itself, and Muskey doesn't ask.
     private func startPitch() {
-        if !AudioCapturePermission.granted, playerShiftable, !pitchNeedsCapture { return syncPlayerPitch() }
+        if !AudioCapturePermission.granted {
+            if playerShiftable, !pitchNeedsCapture { return syncPlayerPitch() }
+            if stemsInPlayer {
+                // Another app's song took over from the one whose stems Muskey Player played, which end here. They never
+                // ask for the permission.
+                syncPlayerPitch()
+                guard pitchWanted else { return }
+            }
+        }
         switch AudioCapturePermission.status {
         case .granted:
             syncPlayerPitch()
@@ -12622,8 +12612,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stemsInPlayer = shifts && model.stemsEngaged && playerShiftable
         }
         syncPlayerStems()
+        // The reminder of a refusal over another app's song doesn't belong on a song whose stems need no permission.
+        if model.captureReminder == .stems, stemsAllowed { model.captureReminder = nil }
         // The permission came in the middle of the song, through another feature: the pitch change takes over.
         if handsOver, pitchWanted, !pitch.running { startPitch() }
+    }
+
+    /// The separation of Muskey Player's songs, and what Muskey Player says about the place of its song and its stems.
+    private func connectStems() {
+        filePlayer.onMove = { [weak self] in self?.playerMoved(to: $0) }
+        filePlayer.keepsStems = { [weak self] in self?.keptStems != nil }
+        filePlayer.onStemsFailed = { [weak self] _ in
+            guard let self, stemsInPlayer else { return }
+            stemsFailed("Muskey Player can't read them")
+        }
+        filePlayer.onClock = { [weak self] elapsed, at, rate in
+            self?.stemsPlace.report(elapsed: elapsed, at: at, rate: rate)
+            self?.nowPlaying.clock(elapsed: elapsed, at: at, rate: rate, bundleID: FilePlayer.bundleID)
+        }
+        stemsCache.live = { [separating = pitch.separatingLive] in separating.value }
+        stemsCache.place = { [stemsPlace] in stemsPlace.now }
+        stemsCache.onPart = { [weak self] in self?.syncPlayerStems() }
+        stemsCache.onDone = { [weak self] path, ok in
+            guard let self else { return }
+            if !ok { stemsCacheFailed.insert(path) }
+            stemsCacheLooked = nil
+            syncStemsCache()
+            if !ok, stemsInPlayer, path == filePlayer.current?.path { stemsFailed("the song couldn't be separated") }
+            syncWaveformStems()
+            if ok { fitShownLyrics() }
+        }
     }
 
     /// While Muskey can't record the system's audio, Muskey Player plays the stems of its song itself, from the file that keeps
@@ -14290,4 +14308,77 @@ extension EnvironmentValues {
         }
     }
     exit(0)
+}
+
+extension AppDelegate {
+    /// `--player-stems FILE --audio-capture undetermined|denied` plays the song in Muskey Player, or in the build of it that
+    /// `--player-app` names, and goes through what a person does with its stems without the permission: Separate, a mute,
+    /// a volume, a tempo, another app's song in between, and karaoke. Now Playing is made up, and nothing shows on screen.
+    fileprivate func testPlayerStems(_ path: String) {
+        connectStems()
+        let own = NowPlaying.Track(title: "Song", artist: "Artist", duration: 60, elapsed: 0, timestamp: Date().timeIntervalSince1970, rate: 1, bundleID: FilePlayer.bundleID)
+        let other = NowPlaying.Track(title: "Other Song", artist: "Artist", duration: 200, elapsed: 10, timestamp: Date().timeIntervalSince1970, rate: 1,
+                                     bundleID: "com.example.player")
+        func now(_ track: NowPlaying.Track) {
+            nowPlaying.simulate(track)
+            syncSpeed()
+        }
+        Task { @MainActor in
+            var failures = 0
+            func check(_ what: String, _ ok: Bool, asked: Int = 0) {
+                let good = ok && AudioCapturePermission.asked == asked
+                if !good { failures += 1 }
+                let gains = filePlayer.stems.map { $0.gains.map { String(format: "%.1f", $0) }.joined(separator: " ") } ?? "none"
+                print("\(good ? "PASS" : "FAIL")  \(what) | asked \(AudioCapturePermission.asked) times, in player \(stemsInPlayer), gains \(gains), \(filePlayer.pitchCents) cents, reminder \(model.captureReminder.map { $0.rawValue } ?? "none")")
+                AudioCapturePermission.asked = 0
+            }
+            func wait(_ seconds: Double, _ done: () -> Bool) async -> Double {
+                let began = Date()
+                while !done(), Date().timeIntervalSince(began) < seconds { try? await Task.sleep(for: .milliseconds(20)) }
+                return Date().timeIntervalSince(began)
+            }
+            func gain(_ stem: Stem) -> Float? {
+                guard let request = filePlayer.stems, let held = playerStems?.cache.held, let i = held.firstIndex(of: stem) else { return nil }
+                return request.gains[i]
+            }
+            func place() -> Double { nowPlaying.track?.position(at: Date()) ?? 0 }
+            let undetermined = AudioCapturePermission.status == .undetermined
+            model.stemsAvailable = StemModel.installed
+
+            filePlayer.open([URL(fileURLWithPath: path)])
+            _ = await wait(10) { filePlayer.hasSong }
+            now(own)
+            check("the song plays with nothing changed", filePlayer.hasSong && !stemsInPlayer && filePlayer.stems == nil)
+            separate()
+            let first = await wait(20) { filePlayer.stems != nil && playerStemsReady(from: place()) }
+            check(String(format: "Separate plays the stems after %.1f s", first), stemsInPlayer && model.stemsEngaged && gain(.vocals) == 1)
+            setStems([.vocals])
+            check("the vocals are muted", gain(.vocals) == 0 && gain(.drums) == 1)
+            setStemVolume(.drums, 0.5)
+            check("the drums play at half volume", gain(.vocals) == 0 && gain(.drums) == 0.5)
+            playSpeed(0.8)
+            check("a slower tempo keeps the key and the stems", filePlayer.pitchCents == 386 && stemsInPlayer && gain(.vocals) == 0)
+            let whole = await wait(30) { playerStems?.ready.first == 0 ..< (playerStems?.cache.frames ?? 0) && stemsCache.path == nil }
+            check(String(format: "the whole song is separated after %.1f s more", whole), gain(.vocals) == 0 && gain(.drums) == 0.5 && filePlayer.stems?.ready.count == 1)
+            now(other)
+            check("another app's song ends the stems", !stemsInPlayer && !model.stemsEngaged && filePlayer.stems == nil && model.captureReminder == nil && !model.pitchFailed)
+            setStems([.vocals])
+            _ = await wait(0.2) { false }
+            check("its stems need the permission", !stemsInPlayer && !model.stemsEngaged && model.captureReminder == .stems, asked: undetermined ? 1 : 0)
+            now(own)
+            check("the reminder leaves with the other song", model.captureReminder == nil)
+            setStems([.vocals])
+            check("a mute plays from the cache at once", stemsInPlayer && gain(.vocals) == 0 && playerStemsReady(from: place()))
+            closeStems()
+            check("the stems close", !stemsInPlayer && !model.stemsEngaged && filePlayer.stems == nil)
+            restartForKaraoke()
+            setStems([.vocals])
+            restartForKaraoke()
+            _ = await wait(3) { karaokeRestart == nil }
+            check("karaoke starts the song over", karaokeRestart == nil && place() < 4 && gain(.vocals) == 0)
+            resetAll()
+            check("a reset plays the song as it was", !stemsInPlayer && filePlayer.stems == nil && filePlayer.pitchCents == 0)
+            exit(failures == 0 ? 0 : 1)
+        }
+    }
 }

@@ -105,7 +105,15 @@ final class NowPlaying {
     private var failures = 0
     private var startedAt = Date.distantPast
 
+    /// Takes the place of what the players report, for a test.
+    func simulate(_ track: Track) {
+        simulated = true
+        update(track, cover: nil, from: "a test")
+    }
+    private var simulated = false
+
     private func start() {
+        guard !simulated else { return }
         retry?.cancel()
         retry = nil
         let process = Process()

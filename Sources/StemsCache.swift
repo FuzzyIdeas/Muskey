@@ -1098,7 +1098,8 @@ final class StemsCacheBuilder {
         DispatchQueue.global(qos: place() == nil ? .utility : .userInitiated).async { [weak self] in
             let began = Date()
             var ok = false
-            var alone = !StemsSpeed.live()
+            // A separation that follows the song as it plays isn't one pass over it, so its speed doesn't count.
+            var alone = place() == nil && !StemsSpeed.live()
             let cold = !StemModel.prepared
             // The first window also loads the models when they aren't loaded, which takes much longer than a window.
             var first: (at: TimeInterval, fraction: Double)?

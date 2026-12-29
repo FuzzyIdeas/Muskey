@@ -12,8 +12,9 @@
 //                 (Muskey's pitch change shifts the pitch back to the key)
 //   pitch <cents> every song plays this many cents higher or lower from then on, for a Mac where Muskey can't
 //                 record the system's audio and its own pitch change can't run. 0 plays the songs in their key.
-//   changes on    every song opened from then on is ready for a pitch or for stems from its start, for the same Mac. A
-//                 song that gets them later falls silent for a moment. `changes off` plays the songs untouched.
+//   prepare <what>  how the songs opened from then on get ready for their stems, for the same Mac. With `places`, a
+//                 seek lands exactly at its place. With `stems`, they also have the tap that plays the stems from their
+//                 start, since a song that gets it later falls silent for half a second. `off` is for neither.
 //   stems <json>  the stems of the song that plays take its place, each at its volume, for the same Mac: a
 //                 `StemsRequest`, sent again at every change. `stems off` plays the song itself.
 //   next <json>   the song that plays right after this one, with no gap, in the form of `open`; `next off` drops it
@@ -91,8 +92,8 @@ final class Player: NSObject, NSApplicationDelegate {
     /// The cents from `pitch`, and the tap that shifts the song that plays by them, once one had to.
     private var pitchCents: Float = 0
     private var pitchTap: PitchTap?
-    /// Every song gets its tap when it opens, from `changes`.
-    private var changes = false
+    /// From `prepare`: the songs that open get exact places, and the tap of the stems.
+    private var exactPlaces = false, stemsAhead = false
     /// The stems from `stems`, and their file.
     private var stems: StemsRequest?
     private var stemsFile: StemsFile?
@@ -177,7 +178,9 @@ final class Player: NSObject, NSApplicationDelegate {
             if parts.count == 2, let rate = Float(parts[1]), (0.25 ... 4).contains(rate) { setSpeed(rate) }
         case "pitch":
             if parts.count == 2, let cents = Float(parts[1]), (-2400 ... 2400).contains(cents) { setPitch(cents) }
-        case "changes": changes = parts.count == 2 && parts[1] == "on"
+        case "prepare":
+            stemsAhead = parts.count == 2 && parts[1] == "stems"
+            exactPlaces = stemsAhead || parts.count == 2 && parts[1] == "places"
         case "stems":
             setStems(parts.count == 2 ? try? JSONDecoder().decode(StemsRequest.self, from: Data(parts[1].utf8)) : nil)
         case "tags":
@@ -253,7 +256,7 @@ final class Player: NSObject, NSApplicationDelegate {
         let url = URL(fileURLWithPath: request.path)
         // Without the precise timing, a seek in a FLAC or in an MP3 with a variable bit rate lands beside its place, and the
         // stems no longer match the song. With it, the first long seek in such a file of an hour takes 1 to 2 seconds.
-        let asset = AVURLAsset(url: url, options: changes ? [AVURLAssetPreferPreciseDurationAndTimingKey: true] : nil)
+        let asset = AVURLAsset(url: url, options: exactPlaces ? [AVURLAssetPreferPreciseDurationAndTimingKey: true] : nil)
         let playable = try await asset.load(.isPlayable)
         guard still() else { return nil }
         guard playable else { throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "not playable"]) }
@@ -278,9 +281,10 @@ final class Player: NSObject, NSApplicationDelegate {
         // change: of the stretches tried, this one kept the sound closest to the original.
         item.audioTimePitchAlgorithm = .varispeed
         var tap: PitchTap?
-        if pitchCents != 0 || changes {
-            let pitch = PitchTap(cents: pitchCents, early: changes)
+        if pitchCents != 0 || stemsAhead {
+            let pitch = PitchTap(cents: cents(early: stemsAhead), early: stemsAhead)
             if let mix = await pitch.mix(for: asset) {
+                if stemsAhead { item.audioTimePitchAlgorithm = .spectral }
                 item.audioMix = mix
                 tap = pitch
             }
@@ -351,7 +355,7 @@ final class Player: NSObject, NSApplicationDelegate {
         }
         info = upcoming.info
         pitchTap = upcoming.tap
-        pitchTap?.cents = pitchCents
+        syncCents()
         path = upcoming.path
         applyStems()
         watchEnd(of: upcoming.item)
@@ -520,13 +524,37 @@ final class Player: NSObject, NSApplicationDelegate {
         speed = rate
         player.defaultRate = rate
         if player.rate > 0 { player.rate = rate }
+        if pitchTap?.early == true { syncCents() }
         report()
     }
+
+    /// The cents that a tap shifts the song by. The tap of the stems comes before the rate change, where a slowed song that
+    /// is shifted up to its key would lose its treble. So AVPlayer keeps the key of those songs at every rate, and `pitch`,
+    /// which counts on a song that drops with its rate, is taken off by that much.
+    private func cents(early: Bool) -> Float {
+        guard early else { return pitchCents }
+        let cents = pitchCents + 1200 * log2(speed)
+        return abs(cents) < 1.5 ? 0 : cents
+    }
+
+    /// Sets the cents of the song's tap. A tempo change arrives as a rate and a pitch, one right after the other, and the
+    /// tap of the stems waits for both.
+    private func syncCents() {
+        guard let pitchTap else { return }
+        guard pitchTap.early else { return pitchTap.cents = pitchCents }
+        centsSync?.cancel()
+        centsSync = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(40))
+            guard !Task.isCancelled, let self, let pitchTap = self.pitchTap else { return }
+            pitchTap.cents = cents(early: pitchTap.early)
+        }
+    }
+    private var centsSync: Task<Void, Never>?
 
     /// The tap goes on the song that plays the first time its pitch has to change, and stays on it after that.
     private func setPitch(_ cents: Float) {
         pitchCents = cents
-        if let pitchTap { return pitchTap.cents = cents }
+        if pitchTap != nil { return syncCents() }
         guard cents != 0, let item = player.currentItem else { return }
         attach(PitchTap(cents: cents), to: item)
     }
@@ -536,6 +564,7 @@ final class Player: NSObject, NSApplicationDelegate {
         Task { @MainActor [weak self] in
             guard let mix = await tap.mix(for: item.asset) else { return }
             guard let self, self.pitchTap === tap, self.player.currentItem === item else { return }
+            if tap.early { item.audioTimePitchAlgorithm = .spectral }
             item.audioMix = mix
         }
     }
@@ -562,7 +591,7 @@ final class Player: NSObject, NSApplicationDelegate {
             pitchTap?.mixer.play(nil, from: nil)
             return
         }
-        if pitchTap?.early != true { attach(PitchTap(cents: pitchCents, early: true), to: item) }
+        if pitchTap?.early != true { attach(PitchTap(cents: cents(early: true), early: true), to: item) }
         pitchTap?.mixer.play(stems, from: stemsFile)
     }
 

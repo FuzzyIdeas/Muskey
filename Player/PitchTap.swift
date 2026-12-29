@@ -12,8 +12,7 @@ import Synchronization
 ///
 /// The tap of a pitch change comes after AVPlayer's rate change, close to the moment that is heard. The place in the song
 /// that AVPlayer gives for the samples there is a little off, by another amount after each seek. Before the rate change
-/// it is exact, which the stems need, so their tap sits there (`early`). A pitch shifted before the rate change comes out
-/// the same.
+/// it is exact, which the stems need, so their tap sits there (`early`).
 final class PitchTap: @unchecked Sendable {
     let mixer = StemsMixer()
     /// The tap sits before the rate change, where the stems can play.

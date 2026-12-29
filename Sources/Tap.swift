@@ -201,7 +201,7 @@ enum AudioProcess {
 /// System audio capture sits behind TCC's kTCCServiceAudioCapture, which has no public preflight API.
 ///
 /// Without it, Muskey works with files and links only: Muskey Player plays them, their key is read from the file, and
-/// Muskey Player changes their key and keeps their pitch at another tempo itself. Muskey asks for it only when a
+/// Muskey Player changes their key, keeps their pitch at another tempo and plays their stems itself. Muskey asks for it only when a
 /// feature that hears other apps is used, never at launch or for a file.
 enum AudioCapturePermission {
     enum Status { case granted, denied, undetermined }
@@ -238,7 +238,11 @@ enum AudioCapturePermission {
         guard granted else { throw TapError(step: "System audio recording is not allowed", status: -1) }
     }
 
+    /// How often a feature asked, for `--player-stems`.
+    nonisolated(unsafe) static var asked = 0
+
     static func request(_ completion: @escaping (Bool) -> Void) {
+        asked += 1
         captureLog.notice("asking for System Audio Recording")
         if let simulated {
             captureLog.notice("System Audio Recording is simulated as \(String(describing: simulated), privacy: .public), answering \(simulated == .granted ? "allowed" : "not allowed", privacy: .public)")

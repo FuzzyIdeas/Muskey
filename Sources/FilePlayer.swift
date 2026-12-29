@@ -205,9 +205,12 @@ final class FilePlayer {
         send("stems \(json)")
     }
 
-    /// A song that opens while Muskey can't record the system's audio is ready for a change of its key or its stems, which
-    /// Muskey Player then makes itself. Read before each song, since the permission can come at any time.
-    private func sendChanges() { send("changes \(AudioCapturePermission.granted ? "off" : "on")") }
+    /// The next songs keep the stems that play, from Lock Instruments.
+    var keepsStems: () -> Bool = { false }
+
+    /// While Muskey can't record the system's audio, a song opens ready for the stems that Muskey Player may play itself.
+    /// Sent before each song, since the permission can come at any time.
+    private func sendPrepare() { send("prepare \(AudioCapturePermission.granted ? "off" : keepsStems() ? "stems" : "places")") }
 
     /// The path that Muskey Player knows its song by, also after the file moved.
     private(set) var openedPath: String?
@@ -253,7 +256,9 @@ final class FilePlayer {
     private let cache = LinkCache()
 
     private static var playerURL: URL {
-        Bundle.main.bundleURL.appending(path: "Contents/Helpers/Muskey Player.app/Contents/MacOS/Muskey Player")
+        // `--player-app PATH` plays the songs in another build of it, such as a silent one.
+        if let path = TestFlags.value("--player-app") { return URL(fileURLWithPath: path) }
+        return Bundle.main.bundleURL.appending(path: "Contents/Helpers/Muskey Player.app/Contents/MacOS/Muskey Player")
     }
 
     private static func playable(_ urls: [URL]) -> [URL] {
@@ -470,7 +475,7 @@ final class FilePlayer {
         if let following { sentNext[following.song.path] = following }
         guard process?.isRunning == true else { return }
         if let following, let data = try? JSONEncoder().encode(following.song), let json = String(data: data, encoding: .utf8) {
-            sendChanges()
+            sendPrepare()
             send("next \(json)")
         } else {
             send("next off")
@@ -740,7 +745,7 @@ final class FilePlayer {
             log.info("opening \(song.title == nil ? "a file" : "a downloaded song", privacy: .public) in Muskey Player")
             starting = song
             reading = true
-            sendChanges()
+            sendPrepare()
             try? input.fileHandleForWriting.write(contentsOf: Data("open \(json)\n".utf8))
         }
     }
