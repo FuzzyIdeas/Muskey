@@ -250,10 +250,18 @@ struct WebNotes: Encodable {
             let parts: Parts
         }
 
-        enum CodingKeys: CodingKey {
+        /// Every field but `file`. The self-test fails when a new field is missing here, since the page would never get it.
+        enum CodingKeys: CodingKey, CaseIterable {
             case title, artist, app, playing, listening, key, shift, relative, bpm, speed, cover, muted, relativeKeys, song, position, duration,
                  seekable, mac, mutedStems, stemVolumes, stems, separating, hasNext, hasPrevious, listeners, loop, mic, recording, wave, source, sourceApp, rewinds, rewindAgo, rewindSoon,
-                 keepKey, keepTempo, keepInstruments
+                 keepKey, keepTempo, keepInstruments, recordingDenied, album, preset, judges, verdict
+        }
+
+        /// The fields that no answer has, though they aren't left out on purpose.
+        static var unsent: [String] {
+            let state = State(playing: false, listening: false, shift: 0, relative: false, speed: 1, cover: false, relativeKeys: false, seekable: false, mac: "")
+            let sent = Set(CodingKeys.allCases.map(\.stringValue) + ["file"])
+            return Mirror(reflecting: state).children.compactMap(\.label).filter { !sent.contains($0) }
         }
     }
 

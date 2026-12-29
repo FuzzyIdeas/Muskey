@@ -969,6 +969,8 @@ enum PitchSelfTest {
         AlbumAddSelfTest.run(report: report)
         SourceLinksSelfTest.run(report: report)
         OpenInSelfTest.run(report: report)
+        let unsent = WebRemote.State.unsent
+        report(unsent.isEmpty, "web remote       every field of the state is sent\(unsent.isEmpty ? "" : ", but not \(unsent.joined(separator: ", "))")")
         AccurateFitSelfTest.run(report: report)
 
         // A pinch and a ⌘ scroll zoom the waveform by a few percent an event, from the whole song and back to it.

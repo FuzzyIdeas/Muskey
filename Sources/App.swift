@@ -5304,7 +5304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebRemote.shared.songShown = { [weak self] in self?.remoteSongShown() }
         WebRemote.shared.loop = { [weak self] in self?.remoteLoop($0) }
         WebRemote.shared.shuffle = { [weak self] in self?.remoteShuffle() }
-        WebRemote.shared.playPreset = { [weak self] id in self?.playPreset(id) ?? "Muskey is closing" }
+        WebRemote.shared.playPreset = { [weak self] id in self.map { $0.playPreset(id) } ?? "Muskey is closing" }
         WebRemote.shared.judge = { [weak self] kind in self.map { $0.judge(kind) } ?? "Muskey is closing" }
         WebRemote.shared.mic = { [weak self] in self?.remoteMic($0) }
         WebRemote.shared.volume = { [weak self] stem, volume in self?.setStemVolume(stem, (volume * 100).rounded() / 100) }
@@ -5801,9 +5801,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private static let phonePatience = 2.0
-    /// Another app plays a song, and no song opens in Muskey Player.
+    /// Muskey Player's song runs, also while macOS names another app as the one that plays.
+    private var playerRuns = false {
+        didSet { if playerRuns != oldValue, phoneListening { syncPhone() } }
+    }
+    /// Another app plays a song, no song opens in Muskey Player, and none runs there that the phone still hears.
     private var otherAppPlays: Bool {
-        model.opening == nil && nowPlaying.player.map { $0.playing && $0.bundleID != FilePlayer.bundleID } == true
+        model.opening == nil && !(playerRuns && filePlayer.hasSong)
+            && nowPlaying.player.map { $0.playing && $0.bundleID != FilePlayer.bundleID } == true
     }
 
     private func forgetPhoneWait() {
@@ -12689,6 +12694,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         filePlayer.onClock = { [weak self] elapsed, at, rate in
             self?.stemsPlace.report(elapsed: elapsed, at: at, rate: rate)
             self?.nowPlaying.clock(elapsed: elapsed, at: at, rate: rate, bundleID: FilePlayer.bundleID)
+            self?.playerRuns = rate > 0
         }
         stemsCache.live = { [separating = pitch.separatingLive] in separating.value }
         stemsCache.place = { [stemsPlace] in stemsPlace.now }
@@ -14469,6 +14475,9 @@ extension AppDelegate {
             check(String(format: "and its stems at a slower tempo, %.2f s in 2 seconds", changed), abs(changed - 2) < 0.1 && stemsInPlayer && gain(.vocals) == 0)
             resetAll()
             now(other)
+            _ = await wait(2.5) { phoneDeaf }
+            check("a phone keeps the song that it hears when another app plays too", !phoneDeaf && filePlayer.phone != nil)
+            filePlayer.pause()
             _ = await wait(3) { phoneDeaf }
             check("another app's song sends the phone back to the Mac", phoneDeaf && !phoneHearsMac && remoteState().recordingDenied == true)
             now(own)
@@ -14491,6 +14500,7 @@ extension AppDelegate {
 
             // The whole way to the phone, over a connection as the web remote has it.
             now(own)
+            filePlayer.toggle()
             WebStream.shared.onListening = { [weak self] on in MainActor.assumeIsolated { self?.phoneListens(on) } }
             if let phone = try? PhoneStandIn() {
                 _ = await wait(3) { phoneListening }
