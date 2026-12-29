@@ -113,9 +113,16 @@ final class LyricsStore {
     /// When the shift was set, 0 when none was or when that isn't known. Timings removed in Settings were removed for
     /// the files' tags too, so the time of that counts as well.
     func shiftTime(for id: String, key: String, file: String) -> Double {
-        max(load()[id]?.shifts?.last { $0.key == key && $0.file == file }?.at ?? 0, UserDefaults.standard.double(forKey: Self.removedKey))
+        max(load()[id]?.shifts?.last { $0.key == key && $0.file == file }?.at ?? 0, removedAt)
     }
 
+    /// When every timing was removed. A store of a test keeps it to itself, since the real one makes Muskey ignore the
+    /// timings that the files' tags had before.
+    private var removedAt: Double {
+        get { self === Self.main ? UserDefaults.standard.double(forKey: Self.removedKey) : testRemovedAt }
+        set { if self === Self.main { UserDefaults.standard.set(newValue, forKey: Self.removedKey) } else { testRemovedAt = newValue } }
+    }
+    private var testRemovedAt = 0.0
     private static let removedKey = "lyricsTimingsRemoved"
 
     /// Forgets the fit and the shift of one text on one file or player.
@@ -183,7 +190,7 @@ final class LyricsStore {
 
     /// Forgets every fit and every shift.
     func removeTimings() {
-        UserDefaults.standard.set(Date().timeIntervalSince1970.rounded(), forKey: Self.removedKey)
+        removedAt = Date().timeIntervalSince1970.rounded()
         var entries = load()
         for (id, var entry) in entries {
             entry.fits = nil
