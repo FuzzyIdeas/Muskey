@@ -96,8 +96,8 @@ $(WHISPER_LIB): | $(WHISPER)
 	cmake --build $(WHISPER_BUILD) --config Release --target whisper -j8
 
 # Sparkle checks for updates. The release archive holds the framework and the appcast tools.
-SPARKLE_VERSION := 2.11.1
-SPARKLE_SHA256 := d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98
+SPARKLE_VERSION := 2.11.2
+SPARKLE_SHA256 := 5bf1bedbee125ed4de7fa2499969976ba5bd8e2a5bd0c2e3a6ad8757178ac528
 SPARKLE := $(VENDOR)/Sparkle-$(SPARKLE_VERSION)
 SPARKLE_FRAMEWORK := $(BUNDLE)/Contents/Frameworks/Sparkle.framework
 
