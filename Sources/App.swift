@@ -4280,6 +4280,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.refreshStatus()
         }
         model.onUpdate = { Updates.shared.check() }
+        MainActor.assumeIsolated {
+            StagedUpdate.shared.busy = { [weak self] in self?.updateHold }
+            StagedUpdate.shared.willQuit = { UserDefaults.standard.set(true, forKey: Updates.relaunchedKey) }
+        }
         Updates.shared.start()
         MainActor.assumeIsolated { AppStoreLink.shared.start() }
         // Keep debug logs: the time that the old Settings row kept, and the state of a daemon that ran out while Muskey
@@ -8327,6 +8331,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showSettings() { settingsWindow.show() }
+
+    /// What a restart for a silent update would interrupt, or nil. Music often plays while the screens sleep.
+    @MainActor private var updateHold: String? {
+        if model.playing { return "a song plays" }
+        if model.mic != nil { return "the microphone records" }
+        if WebStream.shared.listeners > 0 { return "a phone plays the sound of the Mac" }
+        if LinkAdder.shared.busy || AlbumAdder.shared.busy { return "songs are being added" }
+        if StemsSpeed.busy { return "a song is being separated" }
+        return nil
+    }
 
     /// A view of the View menu: the library opens on it, or shows it while it is open.
     @objc private func showLibraryView(_ item: NSMenuItem) {

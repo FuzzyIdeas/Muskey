@@ -45,6 +45,12 @@ final class Updates: NSObject, SPUStandardUserDriverDelegate, SPUUpdaterDelegate
         UserDefaults.standard.set(true, forKey: Self.relaunchedKey)
     }
 
+    /// Install silently downloaded an update. `StagedUpdate` installs it while the screens sleep.
+    func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock _: @escaping () -> Void) -> Bool {
+        MainActor.assumeIsolated { StagedUpdate.shared.staged(item, updater: updater) }
+        return false
+    }
+
     /// Betas are published on the beta channel of the same feed.
     func allowedChannels(for _: SPUUpdater) -> Set<String> {
         UserDefaults.standard.bool(forKey: Self.channelKey) ? ["beta"] : []
