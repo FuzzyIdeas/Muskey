@@ -336,6 +336,7 @@ html.offline #output-button.phone { color: var(--failed); background: color-mix(
 .row + .row { position: relative; }
 .row + .row::before { content: ""; position: absolute; top: 0; right: 0; left: var(--inset, 14px); border-top: 0.5px solid var(--sep); }
 .row:has(> .icon:first-child) { --inset: 44px; }
+.tv-row:has(> .icon:first-child) { --inset: 46px; }
 .song-row { --inset: 74px; }
 .row .grow { flex: 1; min-width: 0; }
 .row-label { font-weight: 500; font-size: 17px; }
@@ -769,7 +770,7 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .tv-pin input::placeholder { color: color-mix(in srgb, var(--muted) 60%, transparent); }
 .tv-pin .hint { flex: 1; min-width: 0; font-size: 15px; color: var(--muted); }
 .tv-pin .small-button { height: 38px; border-radius: 19px; font-size: 16px; }
-.tv-speaker { display: flex; flex-basis: 100%; align-items: center; gap: 10px; min-height: 36px; }
+.tv-speaker { display: flex; flex-basis: 100%; align-items: center; gap: 12px; min-height: 36px; }
 .tv-speaker .icon { width: 20px; height: 20px; color: color-mix(in srgb, var(--muted) 80%, transparent); }
 .tv-speaker select { max-width: 50%; border: 0; background: none; color: var(--honey-text); text-align: right; text-align-last: right; }
 .tv-volume input { width: 50%; accent-color: var(--honey-text); }
