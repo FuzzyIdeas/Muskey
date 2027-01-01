@@ -35,9 +35,10 @@ final class TVEngine {
     private var paused = false
     /// Fade on pause in the iPhone's Settings.
     private var fadesPauses: Bool { UserDefaults.standard.object(forKey: "pauseFade") as? Bool ?? true }
-    private static let pauseFade = 0.25
-    /// How long a song takes to fade out, and the next one to fade in, as on the iPhone.
-    private static let songFade = 0.5
+    /// Longer than on the iPhone, since a short fade isn't noticed from across the room.
+    private static let pauseFade = 0.6
+    /// How long a song takes to fade out, and the next one to fade in.
+    private static let songFade = 1.0
     private var latencyRead: (value: Double, at: Date) = (0, .distantPast)
     private var observers: [NSObjectProtocol] = []
 
