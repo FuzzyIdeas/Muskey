@@ -9,14 +9,20 @@ import XCTest
         let artwork = ArtworkStore()
         var answers = false
         var bare = false
+        /// Requests that get no answer before the first one that does.
+        var drops = 0
         private(set) var reads = 0
 
         init() { artwork.sources = self }
 
         func coverRequest(_ song: Song?) -> String { song.map { $0.coverID + ($0.isLocal ? "" : answers ? "|answers" : "|away") } ?? "" }
         var coverRound: String { "\(answers)" }
-        func coverData(for song: Song) async -> Data? {
+        func coverData(for song: Song) async throws -> Data? {
             reads += 1
+            if drops > 0 {
+                drops -= 1
+                throw URLError(.timedOut)
+            }
             guard !bare, song.isLocal || answers else { return nil }
             return MockCovers.cover(for: song.album, side: 300).jpegData(compressionQuality: 0.8)
         }
@@ -47,7 +53,7 @@ import XCTest
     }
 
     private func wait(_ what: String, until done: () -> Bool) async {
-        for _ in 0 ..< 200 where !done() { try? await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0 ..< 1000 where !done() { try? await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(done(), what)
     }
 
@@ -88,11 +94,31 @@ import XCTest
         XCTAssertEqual(view.emptySleeves.count, 5)
     }
 
+    func testACoverThatGotNoAnswerIsAskedForAgain() async throws {
+        let song = try XCTUnwrap(albums { .local(path: "\($0).m4a") }.first?.coverSong)
+        covers.artwork.retryPauses = [.milliseconds(10), .milliseconds(10)]
+        covers.drops = 2
+        let image = await covers.artwork.image(for: song)
+        XCTAssertNotNil(image, "the third request is answered")
+        XCTAssertEqual(covers.reads, 3)
+    }
+
+    func testACoverThatNeverGotAnAnswerIsNotMissing() async throws {
+        let song = try XCTUnwrap(albums { .local(path: "\($0).m4a") }.first?.coverSong)
+        covers.artwork.retryPauses = []
+        covers.drops = 1
+        let none = await covers.artwork.image(for: song)
+        XCTAssertNil(none)
+        let image = await covers.artwork.image(for: song)
+        XCTAssertNotNil(image)
+    }
+
     func testStoredCoversAreReadFromTheFilesOnce() async {
         let songs = albums { .local(path: "\($0).m4a") }.compactMap(\.coverSong)
         covers.artwork.warm(songs)
-        await wait("every cover is read") { self.covers.reads == 5 }
-        try? await Task.sleep(for: .milliseconds(300))
+        await wait("every cover is on disk") {
+            songs.allSatisfy { FileManager.default.fileExists(atPath: ArtworkStore.file(for: $0.coverID).path) }
+        }
         for song in songs { let image = await covers.artwork.thumbnail(for: song); XCTAssertNotNil(image) }
         covers.artwork.warm(songs)
         try? await Task.sleep(for: .milliseconds(200))

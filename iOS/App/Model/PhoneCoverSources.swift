@@ -13,26 +13,26 @@ import Foundation
 
     /// The cover is kept for the whole album, so any of its songs asks for the one that stands for the album. A song that
     /// shows its own cover shows the album's when its file has none.
-    func coverData(for song: Song) async -> Data? {
+    func coverData(for song: Song) async throws -> Data? {
         if song.ownCover == true, song.coverOfShelf == nil {
-            if let data = await data(for: song) { return data }
-            return await coverData(for: song.withAlbumCover)
+            if let data = try await data(for: song) { return data }
+            return try await coverData(for: song.withAlbumCover)
         }
         if let picked = song.coverOfShelf != nil ? song : library?.album(id: song.albumID)?.pickedCover, song.coverID == picked.withAlbumCover.coverID,
-           let name = picked.albumPicture, let picture = await picture(name, of: picked) { return picture }
+           let name = picked.albumPicture, let picture = try await picture(name, of: picked) { return picture }
         if song.coverID == song.albumID, let cover = library?.album(id: song.albumID)?.coverSong, cover.id != song.id,
-           let data = await data(for: cover) { return data }
-        return await data(for: song)
+           let data = try await data(for: cover) { return data }
+        return try await data(for: song)
     }
 
     /// The picture that the album or the shelf of `song` shows in place of its cover.
-    private func picture(_ name: String, of song: Song) async -> Data? {
+    private func picture(_ name: String, of song: Song) async throws -> Data? {
         if let data = MockCovers.pictures[name] { return data }
-        guard case let .local(path) = song.source else { return await mac?.cover(for: song) }
+        guard case let .local(path) = song.source else { return try await mac?.cover(for: song) }
         return await TagEdit.albumPicture(of: Library.folder.appendingPathComponent(path))
     }
 
-    private func data(for song: Song) async -> Data? {
+    private func data(for song: Song) async throws -> Data? {
         switch song.source {
         case let .local(path):
             // Mock songs have no files; with `--mock-covers` their covers come from that folder.
@@ -40,7 +40,7 @@ import Foundation
             return await ArtworkStore.embeddedData(in: Library.folder.appendingPathComponent(path))
         case .mac, .macStream:
             if let file = mac?.cachedFile(for: song), let data = await ArtworkStore.embeddedData(in: file) { return data }
-            return await mac?.cover(for: song)
+            return try await mac?.cover(for: song)
         }
     }
 

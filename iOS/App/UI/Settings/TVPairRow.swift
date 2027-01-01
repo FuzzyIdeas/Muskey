@@ -20,7 +20,7 @@ struct TVPairRow: View {
     private var reason: String? {
         if let pairing, pairing.phase == .failed { return pairing.error }
         if let notice = output.notice, notice.tv == tv.id { return notice.text }
-        return nil
+        return pairing == nil ? tv.speakerError : nil
     }
 
     var body: some View {
@@ -37,6 +37,7 @@ struct TVPairRow: View {
             }
             .frame(minHeight: 44)
             if pairing?.phase == .pin { pinRow }
+            if tv.paired, pairing == nil, !speakers.isEmpty { speakerMenu }
             if let reason, !reason.isEmpty {
                 Text(reason)
                     .themeFont(13)
@@ -127,15 +128,62 @@ struct TVPairRow: View {
                 }
                 .accessibilityIdentifier("tv-pin")
             Text("PIN shown on the TV")
-                .themeFont(13)
+                .themeFont(15)
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
-            SongsCapsuleButton(title: String(localized: "Pair"), tint: Theme.honeyTint, textColor: Theme.honeyText, action: submit)
+            SongsCapsuleButton(title: String(localized: "Pair"), tint: Theme.honeyTint, textColor: Theme.honeyText, height: 38, textSize: 16, action: submit)
                 .disabled(pin.count != 4)
                 .accessibilityIdentifier("tv-pin-pair")
         }
-        .padding(.bottom, 6)
+        .padding(.bottom, 10)
+    }
+
+    /// The speakers that the Mac sees, and the picked one also while it is away.
+    private var speakers: [TVOutput.Speaker] {
+        guard let picked = tv.speaker, !output.speakers.contains(where: { $0.id == picked.id }) else { return output.speakers }
+        return [picked] + output.speakers
+    }
+
+    /// The speaker that the TV plays Muskey's music on. Films and calls keep the one that is set on the TV.
+    private var speakerMenu: some View {
+        let selection = Binding(get: { tv.speaker?.id ?? "" }, set: { id in
+            Haptics.tap()
+            Task { await output.choose(speakers.first { $0.id == id }, for: tv) }
+        })
+        return Menu {
+            Picker("Speaker for music", selection: selection) {
+                Text("Set on the TV").tag("")
+                ForEach(speakers) { Text(verbatim: $0.name).tag($0.id) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 10) {
+                SettingsMacSymbol(name: "hifispeaker")
+                Text("Speaker for music")
+                    .themeFont(16)
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                HStack(spacing: 5) {
+                    Text(tv.speaker?.name ?? String(localized: "Set on the TV"))
+                        .themeFont(16)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .symbolFont(12, .semibold)
+                }
+                .foregroundStyle(Theme.honeyText)
+            }
+            .frame(minHeight: 36)
+            .contentShape(.rect)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Speaker for music")
+        .accessibilityValue(tv.speaker?.name ?? String(localized: "Set on the TV"))
+        .accessibilityIdentifier("tv-speaker")
+        .padding(.bottom, 4)
     }
 
     private func progress(_ text: LocalizedStringKey) -> some View {

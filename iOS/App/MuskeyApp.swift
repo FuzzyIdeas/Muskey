@@ -14,6 +14,7 @@ struct MuskeyApp: App {
                 // A link that the Share sheet couldn't open the app with waits in the App Group.
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                     AppModel.shared.takeSharedLink()
+                    AppModel.shared.tvResumed()
                     #if !APPSTORE
                         // A setup of the language model copied into the app's container from a Mac.
                         LanguageSettings.shared.importIfThere()

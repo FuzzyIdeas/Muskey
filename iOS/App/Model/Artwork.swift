@@ -7,8 +7,9 @@ import UniformTypeIdentifiers
 /// Where the covers come from: the files of the Muskey folder and the paired Macs on the iPhone (PhoneCoverSources), and
 /// the paired Mac on the Apple TV (TVLibrary). The store keeps, trims and styles them the same way on both.
 @MainActor protocol CoverSources: AnyObject {
-    /// The encoded cover of a song: from its file's tags, or from its Mac.
-    func coverData(for song: Song) async -> Data?
+    /// The encoded cover of a song: from its file's tags, or from its Mac. Nil when it has none. Throws when the Mac didn't
+    /// answer, so the song may have one.
+    func coverData(for song: Song) async throws -> Data?
     /// The cover's source was asked: the song's file, or a Mac that answers. A cover of a Mac that doesn't answer isn't
     /// counted as missing, so it is asked again once the Mac answers.
     func asked(_ song: Song) -> Bool
@@ -40,6 +41,10 @@ final class ArtworkStore {
     /// The front sleeve's cover at full size with its styles drawn in: the one before and after it, while it turns.
     private let wornLarge = ArtworkStore.cache(megabytes: 16)
     private var missing: Set<String> = []
+    /// Covers whose Mac didn't answer, also after the pauses. They aren't missing, and are asked for the next time.
+    private var unanswered: Set<String> = []
+    /// The pauses before a cover is asked for again from a Mac that didn't answer, as a busy one.
+    var retryPauses: [Duration] = [.seconds(1), .seconds(3), .seconds(8), .seconds(20)]
     private var pending: [String: Task<UIImage?, Never>] = [:]
     private var pendingSmall: [String: Task<UIImage?, Never>] = [:]
     private var pendingWorn: [String: Task<UIImage?, Never>] = [:]
@@ -114,7 +119,7 @@ final class ArtworkStore {
         if let task = pending[key] { return await task.value }
         let task = Task { [sources, shelf = sources?.shelf(of: song)] () -> UIImage? in
             if let image = await Self.fromDisk(key: key, pixels: Self.largePixels) { return image }
-            if let data = await sources?.coverData(for: song) {
+            if let data = await self.coverData(for: song, from: sources) {
                 return await Task.detached(priority: .userInitiated) { () -> UIImage? in
                     guard let image = Self.prepared(data) else { return nil }
                     Self.writeToDisk(image, key: key)
@@ -130,10 +135,23 @@ final class ArtworkStore {
         pending[key] = nil
         if let image {
             large.setObject(image, forKey: key as NSString, cost: picture(image) == nil ? Self.cost(of: image) : 0)
-        } else if asked(song) {
+        } else if unanswered.remove(key) == nil, asked(song) {
             missing.insert(key)
         }
         return image
+    }
+
+    /// The encoded cover, asked for again after each pause while the Mac doesn't answer.
+    private func coverData(for song: Song, from sources: CoverSources?) async -> Data? {
+        guard let sources else { return nil }
+        for pause in retryPauses + [nil] {
+            do { return try await sources.coverData(for: song) } catch {
+                guard let pause else { break }
+                try? await Task.sleep(for: pause)
+            }
+        }
+        unanswered.insert(song.coverID)
+        return nil
     }
 
     /// Writes the covers of these songs' albums that aren't on disk yet, one at a time in the background, so that the vinyl
@@ -147,7 +165,7 @@ final class ArtworkStore {
                 guard !Task.isCancelled, let self, let song = songs[key] else { return }
                 guard given(song) == nil, !missing.contains(key), pending[key] == nil else { continue }
                 let edit = edits[key]
-                guard let data = await sources?.coverData(for: song),
+                guard let data = try? await sources?.coverData(for: song),
                       let image = await Task.detached(priority: .utility, operation: { Self.prepared(data) }).value,
                       // Forgotten while it was read, so this may be the old cover.
                       edits[key] == edit, pending[key] == nil else { continue }
@@ -325,7 +343,7 @@ final class ArtworkStore {
     /// The disk cache stays under this size; the covers used longest ago go first.
     private nonisolated static let diskLimit = 120 << 20
 
-    private nonisolated static func file(for key: String) -> URL {
+    nonisolated static func file(for key: String) -> URL {
         let name = SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
         return folder.appendingPathComponent(name + ".jpg")
     }

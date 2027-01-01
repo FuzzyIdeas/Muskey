@@ -66,7 +66,7 @@ extension AppModel {
                                     cover: await tvCover(for: song), key: song.key.flatMap(MusicKey.init),
                                     bpm: song.bpm.flatMap { $0 > 0 ? $0 : nil })
         do {
-            try await tvOutput.play(handed, mac: source.mac, base: macLink.answers(source.mac)?.base, position: resume?.time ?? 0,
+            try await tvOutput.play(handed, id: song.id, mac: source.mac, base: macLink.answers(source.mac)?.base, position: resume?.time ?? 0,
                                     playing: resume?.playing ?? true, changes: tvChanges(of: player), level: player.tvLevel(of: song),
                                     on: tv, macLink: macLink)
         } catch {
@@ -84,7 +84,21 @@ extension AppModel {
 
     /// The cover as a JPEG for the TV, at most `TVHandoff.coverSide` pixels on its longest side.
     private func tvCover(for song: Song) async -> Data? {
-        guard let image = await artwork.image(for: song) else { return nil }
+        // The song doesn't wait for a cover that a busy Mac takes long to send. The load goes on for the player face.
+        let artwork = artwork
+        let image = await withCheckedContinuation { (continuation: CheckedContinuation<UIImage?, Never>) in
+            var waiting: CheckedContinuation<UIImage?, Never>? = continuation
+            func finish(_ image: UIImage?) {
+                waiting?.resume(returning: image)
+                waiting = nil
+            }
+            Task { @MainActor in finish(await artwork.image(for: song) ?? artwork.cachedThumbnail(song)) }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                finish(artwork.cachedThumbnail(song))
+            }
+        }
+        guard let image else { return nil }
         let width = image.size.width * image.scale, height = image.size.height * image.scale
         guard width > 0, height > 0 else { return nil }
         let scale = min(1, TVHandoff.coverSide / max(width, height))
@@ -190,6 +204,11 @@ extension AppModel {
                                     trackNumber: song.trackNumber, macID: mac?.id, macSong: mac?.song)
         }
         queue.index = index - window.lowerBound
+        if let entry = tvOutput.source?.entry, tvOutput.songID == song.id {
+            queue.entry = entry
+            queue.next = tvFollowing(song)
+            queue.repeats = player.repeatSong
+        }
         switch player.context {
         case let .album(id):
             if let album = library.album(id: id) {
@@ -202,6 +221,63 @@ extension AppModel {
         default: break
         }
         return queue
+    }
+
+    /// The songs after this one that a Mac has, for the TV to play while the iPhone is locked. They are looked up again only
+    /// when the songs change.
+    private func tvFollowing(_ song: Song) -> [TVHandoff.Following] {
+        let songs = Array(player.upNext.prefix(Self.tvFollowingReach))
+        let ids = [song.id] + songs.map(\.id)
+        if tvOutput.following.ids == ids { return tvOutput.following.songs }
+        let entries = macLink?.libraryEntries(of: songs) ?? [:]
+        let playing = tvOutput.source?.mac.id
+        let following = songs.compactMap { song -> TVHandoff.Following? in
+            guard let (mac, entry) = entries[song.id] else { return nil }
+            let ext = (entry.path as NSString).pathExtension
+            let start = player.tvStart(of: song)
+            return TVHandoff.Following(
+                id: song.id,
+                song: TVHandoff.Song(entry: entry.id, title: song.title, artist: song.artist, album: song.album,
+                                     duration: song.duration > 0 ? song.duration : entry.duration, ext: ext.isEmpty ? nil : ext, cover: nil,
+                                     key: song.key.flatMap(MusicKey.init), bpm: song.bpm.flatMap { $0 > 0 ? $0 : nil }),
+                mac: mac.id == playing ? nil : mac, changes: start.changes, gain: start.gain
+            )
+        }
+        tvOutput.following = (ids, following)
+        return following
+    }
+
+    /// Several hours of songs, in a message of well under 100 KB.
+    static let tvFollowingReach = 200
+
+    /// The TV went on to a song of the list without the iPhone. False when the song isn't in the list anymore.
+    func tvMovedOn(to id: String) -> Bool {
+        // Also a song that can't play here now, as while the Mac hasn't answered since the iPhone woke up.
+        guard player.streaming, player.streamOutput == .tv,
+              let song = library.queue.first(where: { $0.id == id }) ?? player.contextSongs.first(where: { $0.id == id }) else { return false }
+        tvResume = nil
+        tvPill = nil
+        if player.activity != nil { player.setActivity(nil) }
+        lyrics = .loading
+        player.followTV(song)
+        fetchLyrics(song, audio: nil)
+        return true
+    }
+
+    /// Muskey is in front again. iOS ends the connection to the TV while the iPhone is locked, and the TV plays on.
+    func tvResumed() {
+        guard player.streamOutput == .tv, let tv = tvOutput.current, !tvOutput.connected(to: tv), let song = player.song else { return }
+        Task { @MainActor in
+            // The first attempt can be one that started before the iPhone locked, whose time is over.
+            for _ in 0 ..< 2 {
+                guard player.song?.id == song.id, player.streamOutput == .tv else { return }
+                if await tvOutput.reconnect(within: 6) {
+                    tvResume = nil
+                    if player.activity?.failed == true { player.setActivity(nil) }
+                    return
+                }
+            }
+        }
     }
 
     /// How many songs on each side of the one that plays the TV gets: a long playlist would make each message large.

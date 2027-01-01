@@ -18,13 +18,19 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
     /// The look to draw. Another look fades in over the one before for `fadeLength` seconds.
     var effect = 1 {
         didSet {
-            guard effect != oldValue else { return }
-            // The first look shows at once. During a fade that hasn't reached its middle, the look before keeps fading
-            // out.
-            guard drawn > 0 else { previous = effect; return }
-            if fade >= 0.5 { previous = oldValue }
-            fade = 0
+            // The first look shows at once.
+            if drawn == 0 { (shown, previous) = (effect, effect) } else { fadeLook() }
         }
+    }
+    /// The look that shows, or that fades in.
+    private var shown = 1
+
+    /// Starts the fade to `effect`. A fade that runs ends first, since a look taken away in the middle of one would jump.
+    private func fadeLook() {
+        guard effect != shown, fade >= 1 else { return }
+        previous = shown
+        shown = effect
+        fade = 0
     }
     /// With Reduce Motion on, the backdrop is drawn only when something changes, so each frame shows its colours at once.
     var still = false
@@ -58,6 +64,11 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
     private var coverFade: Float = 1
     private var coverRequest = 0
     private static let coverLength: Float = 1.2
+    /// The cover that fades in once the fade that runs ends.
+    private var waiting: (picture: TVCoverBase.Picture?, ())?
+    /// The cover of the song before stays this long for a song whose cover is still on its way, and fades to the dark base
+    /// after it. A screen that turned dark for a second between two covers would look like a flash.
+    private static let coverWait: Duration = .seconds(4)
     private let blank: MTLTexture
 
     private static let history = 256
@@ -111,6 +122,17 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
     /// The colours move to the new cover's over about a second, the way the record's label changes. The first cover's
     /// colours show at once.
     func setCover(_ image: UIImage?) {
+        coverRequest += 1
+        guard image == nil, coloured else { return take(image) }
+        let request = coverRequest
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.coverWait)
+            guard let self, request == coverRequest else { return }
+            take(nil)
+        }
+    }
+
+    private func take(_ image: UIImage?) {
         targetPalette = image?.cgImage.flatMap(TVBackdropPalette.init(cover:)) ?? .fallback
         let first = !coloured
         if !coloured, image != nil {
@@ -118,7 +140,6 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
             coloured = true
         }
         guard coverStyle != nil else { return }
-        coverRequest += 1
         let request = coverRequest, device = device
         guard let cover = image?.cgImage else {
             show(nil, at: once(first))
@@ -137,6 +158,11 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
 
     /// The new blurred cover fades in over the one that shows, or shows at once on the first song.
     private func show(_ picture: TVCoverBase.Picture?, at once: Bool) {
+        if !once, !still, coverFade < 1 {
+            waiting = (picture, ())
+            return
+        }
+        waiting = nil
         let texture = picture?.texture
         if let picture {
             targetSwatches = picture.swatches
@@ -152,8 +178,7 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
             coverFade = 1
             return
         }
-        // During a fade that hasn't reached its middle, the cover before keeps fading out.
-        if coverFade >= 0.5 { coverBefore = coverNow }
+        coverBefore = coverNow
         coverNow = texture
         coverFade = 0
     }
@@ -210,7 +235,7 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
             res: SIMD2(Float(size.width), Float(size.height)), time: time, gain: gain,
             levels: light.value,
             c0: lights[0], c1: lights[1], c2: lights[2], c3: lights[3],
-            bg: palette.base, rec: SIMD4(record, 0), effect: Int32(effect),
+            bg: palette.base, rec: SIMD4(record, 0), effect: Int32(shown),
             phase: Float(historyClock / Self.historyStep),
             previous: Int32(previous), fade: fade, follow: follow, frost: frost,
             coverFade: coverFade, coverHas: SIMD2(coverBefore == nil ? 0 : 1, coverNow == nil ? 0 : 1),
@@ -241,7 +266,9 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         let frostStep = dt / Self.frostLength
         frost = still ? frostTarget : frost + max(-frostStep, min(frostStep, frostTarget - frost))
         fade = min(1, fade + dt / Self.fadeLength)
+        fadeLook()
         coverFade = still ? 1 : min(1, coverFade + dt / Self.coverLength)
+        if coverFade >= 1, let waiting { show(waiting.picture, at: false) }
         for k in 0 ..< 4 { palette.colours[k] += (targetPalette.colours[k] - palette.colours[k]) * blend }
         for k in 0 ..< 4 { coverLight[k] += (targetLight[k] - coverLight[k]) * blend }
         for k in 0 ..< 6 { swatches[k] += (targetSwatches[k] - swatches[k]) * blend }

@@ -202,7 +202,7 @@ final class LiveTagBackend: TagBackend {
             let groups: [TagWire.Cover] = await (try? link.get("/api/tags/covers", query: [URLQueryItem(name: "songs", value: entries.joined(separator: ","))],
                                                                mac: mac, timeout: 60)) ?? []
             for group in groups {
-                guard !Task.isCancelled, let data = await link.songCover(entry: group.id, mac: mac) else { continue }
+                guard !Task.isCancelled, let data = try? await link.songCover(entry: group.id, mac: mac) else { continue }
                 found.append(CoverPrint.Group(ids: group.songs.compactMap { songOf[$0] }, data: data))
             }
         }

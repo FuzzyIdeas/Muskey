@@ -174,7 +174,7 @@ enum MacSelfTest {
             log("library macSongs \(model.library.macSongs.count) albums \(model.library.artists.flatMap(\.albums).count)")
             var seen: Set<String> = []
             for song in songs where seen.insert(song.albumID).inserted {
-                let cover = await link.cover(for: song)
+                let cover = try? await link.cover(for: song)
                 log("cover \(song.artist) / \(song.album): \(cover.map { "\($0.count) bytes" } ?? "none")")
             }
 

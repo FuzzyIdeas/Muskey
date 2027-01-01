@@ -426,7 +426,7 @@ protocol MacService: AnyObject {
     /// -1 for a moment that the Mac hasn't heard yet. Nil while the Mac has none of the song.
     func streamWaveform() async -> [Float]?
     /// Cover art of a Mac song's album.
-    func cover(for song: Song) async -> Data?
+    func cover(for song: Song) async throws -> Data?
     /// Copies the stems that the Mac already separated for a song, if it has them.
     func stems(for song: Song) async -> URL?
     /// Keeps the cached copy of a Mac song on the iPhone (swipe left), so it never expires from the cache.

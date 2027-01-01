@@ -54,6 +54,10 @@ enum TVHandoff {
         var pauseFade: Bool?
         /// Loudness normalization for the song. Missing from an older iPhone.
         var level: Level?
+        /// Another number for each play, which the TV's reports repeat, so the iPhone knows the plays that a report came after.
+        var turn: Int?
+        /// The entry of the song that ended, when this one follows it. A TV that moved on by then ignores the play.
+        var after: String?
     }
 
     /// Loudness normalization in the iPhone's Settings, which the TV keeps, and the linear gain of the song that plays.
@@ -144,6 +148,24 @@ enum TVHandoff {
         /// The list's name and artist, for the back of the TV's record: an album's, an artist's, or the Queue.
         var title: String?
         var artist: String?
+        /// The entry of the song that plays, and the songs after it, in the order that they play. The TV plays them without
+        /// the iPhone, which iOS stops soon after its screen locks. Missing from an older iPhone.
+        var entry: String?
+        var next: [Following]?
+        /// The song repeats.
+        var repeats: Bool?
+    }
+
+    /// A song that the TV can play after the one that plays, without the iPhone.
+    struct Following: Codable, Equatable, Sendable {
+        /// The iPhone's id of the song.
+        var id: String
+        var song: Song
+        /// The Mac that has the song, when it isn't the Mac of the song that plays.
+        var mac: MacInfo?
+        /// The key, the tempo and the instruments from the song's memory on the iPhone.
+        var changes: Changes?
+        var gain: Float?
     }
 
     /// A song of the list of the iPhone that drives the TV.
@@ -205,6 +227,10 @@ enum TVHandoff {
         /// instruments or a lock. When it goes up, the iPhone takes the changes and the locks of this report into its
         /// player.
         var remoteChanges: Int?
+        /// The number of the last play that the TV got.
+        var turn: Int?
+        /// The iPhone's id of the song, when the TV moved on to it without the iPhone.
+        var movedTo: String?
     }
 
     struct Message: Codable, Sendable {

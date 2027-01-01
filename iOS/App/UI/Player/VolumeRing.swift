@@ -5,7 +5,7 @@ import SwiftUI
 
 private let log = Logger(subsystem: "com.lowtechguys.Muskey", category: "Volume")
 
-/// Play or Pause with this device's volume as a ring around it: a slide up or down on the button changes the volume, for
+/// Play or Pause with the volume as a ring around it, this device's or the one of the Apple TV that plays the song: a slide up or down on the button changes the volume, for
 /// an iPhone or iPad on a stand, where the volume buttons are awkward to press. The ring is faint until a finger slides
 /// or a volume button is pressed.
 ///
@@ -56,7 +56,8 @@ struct VolumeOrb: View {
             .animation(.easeOut(duration: 0.2), value: bright)
             .contentShape(.circle)
             .gesture(InstrumentTouch(scrolls: false, circle: size, moved: moved, ended: ended))
-            .background { if settled, !model.recordingScreen { VolumeLink() } }
+            // While a TV plays, `TVVolumeKeys` has the control.
+            .background { if settled, !model.recordingScreen, volume.tvLevel == nil { VolumeLink() } }
             .onAppear { volume.read() }
             .onChange(of: volume.presses) { light() }
             .onChange(of: volume.sliding) { _, sliding in if !sliding { light() } }
@@ -156,7 +157,7 @@ private struct VolumeReadout: View {
 
 /// The system's volume control, one point large behind Play. It is in the window only while the ring can be seen, since
 /// iOS leaves out its own volume display while it is there.
-private struct VolumeLink: View {
+struct VolumeLink: View {
     var body: some View {
         Control()
             .frame(width: 1, height: 1)
@@ -187,8 +188,16 @@ final class SystemVolume {
     /// One press of a volume button.
     static let step = 1.0 / 16
 
-    /// From 0 to 1.
-    private(set) var level: Double
+    /// This device's volume, from 0 to 1.
+    private var own: Double
+    /// The volume of the Apple TV that plays the song, while its Mac can set it. The ring, the slides and the volume buttons
+    /// are then about the TV.
+    private(set) var tvLevel: Double?
+    @ObservationIgnored private var sendToTV: ((Double) -> Void)?
+    /// This device's volume from before the TV's, when it had no room for a press of a button up or down.
+    @ObservationIgnored private var kept: Double?
+    /// The volume that the ring shows.
+    var level: Double { tvLevel ?? own }
     /// How many times something other than `set` changed the volume.
     private(set) var presses = 0
     /// A finger beside the record changes the volume (`VolumeSlideRecognizer`).
@@ -203,9 +212,9 @@ final class SystemVolume {
 
     private init() {
         #if targetEnvironment(simulator)
-            level = 0.6
+            own = 0.6
         #else
-            level = Double(AVAudioSession.sharedInstance().outputVolume)
+            own = Double(AVAudioSession.sharedInstance().outputVolume)
             watch = AVAudioSession.sharedInstance().observe(\.outputVolume) { [weak self] _, _ in
                 Task { @MainActor in self?.reported() }
             }
@@ -214,6 +223,7 @@ final class SystemVolume {
 
     private func reported() {
         guard settling == nil else { return }
+        if tvLevel != nil { return pressedForTV(heard: Double(AVAudioSession.sharedInstance().outputVolume)) }
         let before = level
         read()
         if level != before { presses += 1 }
@@ -222,12 +232,63 @@ final class SystemVolume {
     func read() {
         #if !targetEnvironment(simulator)
             let heard = Double(AVAudioSession.sharedInstance().outputVolume)
-            if heard != level { level = heard }
+            if tvLevel == nil, heard != own { own = heard }
         #endif
     }
 
     func set(_ wanted: Double) {
-        level = max(0, min(1, wanted))
+        let next = max(0, min(1, wanted))
+        if tvLevel != nil {
+            tvLevel = next
+            sendToTV?(next)
+            return
+        }
+        own = next
+        setDevice(next)
+    }
+
+    // MARK: The Apple TV's volume
+
+    /// The ring shows the TV's volume from now on, and `send` sets it.
+    func showTV(_ level: Double, send: @escaping (Double) -> Void) {
+        sendToTV = send
+        guard tvLevel != level else { return }
+        let first = tvLevel == nil
+        tvLevel = level
+        guard first else { return }
+        // iOS reports a press only when it changes this device's volume, which stays one press away from both ends.
+        let room = max(Self.step, min(1 - Self.step, own))
+        guard room != own else { return }
+        kept = own
+        own = room
+        Task { [weak self] in
+            // The control that sets it comes into the window with the TV's volume.
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let self, self.tvLevel != nil else { return }
+            self.setDevice(room)
+        }
+    }
+
+    func leaveTV() {
+        guard tvLevel != nil else { return }
+        if let kept {
+            own = kept
+            setDevice(kept)
+        }
+        kept = nil
+        tvLevel = nil
+        sendToTV = nil
+    }
+
+    /// A volume button changed this device's volume: the TV's moves one step that way, and this device's goes back.
+    func pressedForTV(heard: Double) {
+        guard let tv = tvLevel, abs(heard - own) > 0.001 else { return }
+        set(tv + (heard > own ? Self.step : -Self.step))
+        presses += 1
+        setDevice(own)
+    }
+
+    private func setDevice(_ level: Double) {
         #if !targetEnvironment(simulator)
             if let slider = control?.subviews.lazy.compactMap({ $0 as? UISlider }).first {
                 slider.setValue(Float(level), animated: false)
@@ -235,7 +296,10 @@ final class SystemVolume {
             } else {
                 log.error("the volume can't be set: \(self.control == nil ? "no volume view" : "the volume view has no slider", privacy: .public)")
             }
+            // While a TV plays, the next press counts at once.
             settling?.cancel()
+            settling = nil
+            guard tvLevel == nil else { return }
             settling = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(0.5))
                 guard let self, !Task.isCancelled else { return }

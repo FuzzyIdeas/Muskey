@@ -69,6 +69,30 @@ final class ScratchTests: XCTestCase {
         XCTAssertNil(upright(90, far: 10), "too short to tell")
     }
 
+    /// While an Apple TV plays the song, the ring and the volume buttons are about the TV, and this device's volume comes
+    /// back after it.
+    func testVolumeButtonsChangeTheVolumeOfTheTV() {
+        let volume = SystemVolume.shared
+        volume.leaveTV()
+        volume.set(1)
+        var sent: [Double] = []
+        volume.showTV(0.5) { sent.append($0) }
+        XCTAssertEqual(volume.level, 0.5)
+        let presses = volume.presses
+        // This device's volume stays one step below the top, so a press up is a change too.
+        volume.pressedForTV(heard: 1)
+        XCTAssertEqual(volume.level, 0.5 + SystemVolume.step)
+        volume.pressedForTV(heard: 1 - 2 * SystemVolume.step)
+        volume.pressedForTV(heard: 1 - SystemVolume.step)
+        XCTAssertEqual(volume.level, 0.5, "the report of its own way back isn't a press")
+        XCTAssertEqual(sent, [0.5 + SystemVolume.step, 0.5])
+        XCTAssertEqual(volume.presses, presses + 2)
+        volume.set(2)
+        XCTAssertEqual(sent.last, 1)
+        volume.leaveTV()
+        XCTAssertEqual(volume.level, 1)
+    }
+
     /// The scratch and the volume get the same finger. A slide changes the volume and never shuffles, and a scratch that
     /// starts straight up puts the volume back.
     func testAFingerBesideTheRecordScratchesOrChangesTheVolume() throws {

@@ -189,6 +189,18 @@ final class TVPlayer {
         if let fade = request.pauseFade { UserDefaults.standard.set(fade, forKey: "pauseFade") }
         if let level = request.level { UserDefaults.standard.set(level.on, forKey: "loudnessNormalization") }
         if let shelves = request.shelves { macs.keep(shelves, of: request.mac.id) }
+        turn = request.turn
+        awaited?.cancel()
+        if movedTo != nil, let song {
+            // The iPhone was late with the song that the TV went on to, which plays on.
+            if song.entry == request.song.entry, Date.now.timeIntervalSince(movedAt) < 15 {
+                if let changes = request.changes { apply(changes) }
+                return
+            }
+            // The TV went past this song while the iPhone was away. The report tells the iPhone which one plays.
+            if let after = request.after, after != song.entry { return changed() }
+        }
+        movedTo = nil
         endQueue()
         starts += 1
         begin(request, cover: request.song.cover.flatMap(UIImage.init(data:)))
@@ -216,6 +228,7 @@ final class TVPlayer {
         duration = request.song.duration
         position = max(0, request.position)
         wantsPlaying = request.playing
+        if wantsPlaying { takeSpeaker() }
         playing = false
         ended = false
         loaded = nil
@@ -240,6 +253,7 @@ final class TVPlayer {
         switch control {
         case .play:
             wantsPlaying = true
+            takeSpeaker()
             if ended {
                 ended = false
                 position = 0
@@ -249,6 +263,7 @@ final class TVPlayer {
         case .pause:
             wantsPlaying = false
             engine.pause()
+            if UIApplication.shared.applicationState == .background { letGoOfSpeaker() }
         case .seek:
             guard let seconds else { return }
             position = max(0, duration > 0 ? min(seconds, duration) : seconds)
@@ -398,6 +413,10 @@ final class TVPlayer {
     /// Back to waiting for an iPhone.
     func stop() {
         endQueue()
+        awaited?.cancel()
+        movedTo = nil
+        phoneQueue = TVHandoff.Queue()
+        letGoOfSpeaker()
         load?.cancel()
         load = nil
         lyrics = nil
@@ -430,7 +449,7 @@ final class TVPlayer {
         return TVHandoff.Report(entry: song?.entry, playing: playing, position: currentPosition, duration: duration > 0 ? duration : nil,
                                 loading: phase == .connecting || phase == .loading, ended: ended, failure: failure, changes: changes,
                                 separating: separating, stemsFailed: stemsFailed ? true : nil, locks: locks,
-                                remoteChanges: remoteChanges)
+                                remoteChanges: remoteChanges, turn: turn, movedTo: movedTo)
     }
 
     /// The engine's time while the song is open, which is fresher than the last tick.
@@ -590,16 +609,20 @@ final class TVPlayer {
             engine.play()
             return
         }
+        if !phoneConnected, playOn() { return }
         ended = true
         wantsPlaying = false
         playing = false
         if duration > 0 { position = duration }
         updateNowPlaying()
         changed()
+        // The iPhone hands over the next song, unless it is locked.
+        if phoneConnected { waitForPhone { [weak self] in if self?.ended == true { self?.playOn() } } }
     }
 
     private func interrupted() {
         wantsPlaying = false
+        letGoOfSpeaker()
         refreshPlaying()
         updateNowPlaying()
         changed()
@@ -629,6 +652,113 @@ final class TVPlayer {
     }
 
     private func changed() { onChange?() }
+
+    // MARK: Without the iPhone
+
+    /// An iPhone is connected, which may still be locked and not answer.
+    @ObservationIgnored private(set) var phoneConnected = false
+    /// The number of the iPhone's last play.
+    @ObservationIgnored private var turn: Int?
+    /// The iPhone's id of the song that the TV went on to without it, and when.
+    @ObservationIgnored private var movedTo: String?
+    @ObservationIgnored private var movedAt = Date.distantPast
+    @ObservationIgnored private var awaited: Task<Void, Never>?
+    /// The time that the iPhone gets to hand a song over before the TV goes on alone.
+    private static let phonePatience: Duration = .seconds(3)
+
+    func phoneCame() { phoneConnected = true }
+
+    /// The connection ended, as it does a while after the iPhone locks. The songs after this one stay, and the iPhone's
+    /// Previous and Shuffle go.
+    func phoneLeft() {
+        phoneConnected = false
+        phoneQueue.hasPrevious = false
+        phoneQueue.canShuffle = false
+        phoneQueue.shuffled = false
+        phoneQueue.hasNext = phoneQueue.entry == song?.entry && phoneQueue.next?.isEmpty == false
+    }
+
+    /// The iPhone's list. One that belongs to another song than the one that plays is late.
+    func take(_ queue: TVHandoff.Queue) {
+        if let entry = queue.entry, entry != song?.entry { return }
+        phoneQueue = queue
+    }
+
+    /// Runs `alone` when the iPhone hands no song over in time.
+    private func waitForPhone(_ alone: @escaping @MainActor () -> Void) {
+        awaited?.cancel()
+        let entry = song?.entry
+        awaited = Task { [weak self] in
+            try? await Task.sleep(for: Self.phonePatience)
+            guard let self, !Task.isCancelled, song?.entry == entry, queue.isEmpty else { return }
+            alone()
+        }
+    }
+
+    /// After the end of a song: the iPhone's next song, or this one again while it repeats. False at the end of the list, or from an
+    /// iPhone that doesn't send the songs.
+    @discardableResult
+    private func playOn() -> Bool {
+        guard let song, phoneQueue.entry == song.entry else { return false }
+        if phoneQueue.repeats == true {
+            ended = true
+            control(.play)
+            return true
+        }
+        return playFollowing(at: 0)
+    }
+
+    private func playFollowing(at index: Int) -> Bool {
+        guard let song, let source, phoneQueue.entry == song.entry, let songs = phoneQueue.next, songs.indices.contains(index) else { return false }
+        let following = songs[index]
+        phoneQueue.entry = following.song.entry
+        phoneQueue.next = Array(songs[(index + 1)...])
+        phoneQueue.hasNext = index + 1 < songs.count
+        if let place = phoneQueue.songs?.firstIndex(where: { $0.id == following.id }) { phoneQueue.index = place }
+        step = (1, song.entry, .now)
+        movedTo = following.id
+        movedAt = .now
+        let kept = keptChanges(for: following.song)
+        var changes = following.changes ?? kept
+        if locks.key { changes.semitones = kept.semitones }
+        if locks.tempo { changes.speed = kept.speed }
+        if locks.instruments { changes.volumes = kept.volumes }
+        let request = TVHandoff.Play(mac: following.mac ?? source.mac, base: following.mac == nil ? source.base : nil, song: following.song, position: 0,
+                                     playing: true, changes: changes, level: TVHandoff.Level(on: normalizesLoudness, gain: following.gain))
+        let listed = library?.song(of: following.song.entry)
+        begin(request, cover: listed.flatMap { library?.artwork.cached($0) ?? library?.artwork.cachedThumbnail($0) })
+        guard let listed, let artwork = library?.artwork, artwork.cached(listed) == nil else { return true }
+        let entry = following.song.entry
+        Task { [weak self] in
+            guard let image = await artwork.image(for: listed), let self, self.song?.entry == entry else { return }
+            cover = image
+            updateNowPlaying()
+        }
+        return true
+    }
+
+    // MARK: Speaker
+
+    /// The Mac was asked for the speaker that was picked for music in its settings.
+    @ObservationIgnored private var holdsSpeaker = false
+
+    private func takeSpeaker() {
+        guard !holdsSpeaker, Self.mock == nil else { return }
+        holdsSpeaker = true
+        library?.tellMusic(playing: true)
+    }
+
+    /// The music stopped and something else may play, a film for example, on the speaker from before.
+    private func letGoOfSpeaker() {
+        guard holdsSpeaker else { return }
+        holdsSpeaker = false
+        library?.tellMusic(playing: false)
+    }
+
+    /// Muskey left the screen. Music that plays goes on.
+    func leftScreen() {
+        if paused { letGoOfSpeaker() }
+    }
 
     // MARK: Queue
 
@@ -666,6 +796,8 @@ final class TVPlayer {
     }
 
     private func startQueue(_ songs: [Song], at index: Int, album: String? = nil, preset: String? = nil) {
+        awaited?.cancel()
+        movedTo = nil
         queue = songs
         queueInOrder = songs
         queueAlbumID = album
@@ -697,6 +829,10 @@ final class TVPlayer {
     func playListed(at index: Int) {
         guard queue.isEmpty else { return playQueuedSong(at: index) }
         guard let songs = phoneQueue.songs, songs.indices.contains(index), index != listedIndex else { return }
+        if !phoneConnected {
+            if let place = phoneQueue.next?.firstIndex(where: { $0.id == songs[index].id }) { _ = playFollowing(at: place) }
+            return
+        }
         onPick?(songs[index].id)
     }
 
@@ -714,7 +850,14 @@ final class TVPlayer {
     func nextSong() -> Bool {
         guard let song, songsAround.hasNext else { return false }
         step = (1, song.entry, .now)
-        if queue.isEmpty { askPhone(.next) } else { playQueued(at: queueIndex + 1) }
+        if !queue.isEmpty {
+            playQueued(at: queueIndex + 1)
+        } else if phoneConnected || Self.mock != nil {
+            askPhone(.next)
+            waitForPhone { [weak self] in _ = self?.playFollowing(at: 0) }
+        } else {
+            return playFollowing(at: 0)
+        }
         return true
     }
 

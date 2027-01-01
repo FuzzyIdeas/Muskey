@@ -32,6 +32,7 @@ struct MuskeyTVApp: App {
                 .environment(macs)
                 .environment(\.covers, library)
                 .onOpenURL { TVShelfLinks.handle(url: $0) }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in player.leftScreen() }
         }
     }
 }

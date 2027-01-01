@@ -10,6 +10,18 @@ final class PlaybackOrderTests: XCTestCase {
         XCTAssertEqual(failures, [])
     }
 
+    /// An iPhone and a TV of different versions read each other's messages.
+    func testTVListIsOptional() throws {
+        var lines = TVHandoff.Lines()
+        let old = #"{"version":1,"queue":{"hasPrevious":false,"hasNext":true,"canShuffle":true,"shuffled":false}}"# + "\n"
+        XCTAssertNil(try XCTUnwrap(lines.append(Data(old.utf8))?.first?.queue).next)
+        var queue = TVHandoff.Queue(hasNext: true)
+        queue.entry = "1"
+        queue.next = [TVHandoff.Following(id: "b", song: TVHandoff.Song(entry: "2", title: "B", artist: "", album: "", duration: 3, ext: nil, cover: nil, key: nil, bpm: nil))]
+        let sent = try XCTUnwrap(TVHandoff.encode(TVHandoff.Message(queue: queue)))
+        XCTAssertEqual(lines.append(sent)?.first?.queue, queue)
+    }
+
     /// A long album or playlist reads in hours and days, not in thousands of minutes.
     func testListLengths() {
         var failures: [String] = []

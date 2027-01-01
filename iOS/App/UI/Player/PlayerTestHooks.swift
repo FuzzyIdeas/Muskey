@@ -7,7 +7,7 @@ import UIKit
 ///     --title=below|cover|top|grooves   --page-turn=slide|tilt|zoom|flip   --seek=40   --shift=2   --relatives   --suggest=3   --loop=10-20
 ///     --repeat   --speed=0.9   --mute=vocals,drums   --solo=vocals   --volume=bass:0.8   --paused   --hot   --keep=key,tempo,instruments
 ///     --key-row-awake (the key row under the title fully shown, as while a finger is on it)
-///     --share=0.6   --share-failed   --tracks   --flip=0.4   --activity=copying|failed   --notes   --transcribing=0.4
+///     --share=0.6   --share-failed   --tracks   --flip=0.4   --activity=copying|failed|tv   --notes   --transcribing=0.4
 ///     --transcribe-failed=model|separation|copy|download|mac|memory|unreadable|error   --transcribe-separating=0.4
 ///     --transcribe-place=here|mac   --transcribed   --slow-notes=6   --skip-buttons=seconds|songs
 ///     --test-background-task[=gpu]   --test-background-expire=3   --test-background-gpu-refused (BackgroundWork)
@@ -100,7 +100,13 @@ enum PlayerTestHooks {
         switch value("activity") {
         case "copying": player.setActivity(.init(title: "Copying", progress: 0.4))
         case "failed": player.setActivity(.init(title: player.song?.title ?? "", progress: nil, failed: true))
+        case "tv": player.setActivity(.init(title: "Living Room not reachable", progress: nil, failed: true))
         default: break
+        }
+        // `--on-tv`, with `--mock-tv`: the song plays on the TV, whose volume the ring shows.
+        if flag("on-tv") {
+            player.setStreaming(true)
+            player.streamOutput = .tv
         }
         if let progress = value("transcribing").flatMap(Double.init) { ui.transcribe = .working(progress) }
         if let progress = value("transcribe-separating").flatMap(Double.init) { ui.transcribe = .separating(progress) }

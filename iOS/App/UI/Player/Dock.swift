@@ -313,8 +313,8 @@ struct PlayPauseOrb: View {
     @Environment(AppModel.self) private var model
     var size: CGFloat = 56
     var identifier = "playButton"
-    /// A ring around the button shows this device's volume, and a slide on the button changes it. A song that plays on a
-    /// Mac or an Apple TV has no ring, since this device's volume doesn't reach it.
+    /// A ring around the button shows the volume of this device or of the Apple TV that plays the song, and a slide on the
+    /// button changes it. A song on a Mac has no ring, and neither has one on a TV whose volume the Mac can't set.
     var volume = false
 
     var body: some View {
@@ -332,7 +332,7 @@ struct PlayPauseOrb: View {
     }
 
     private var elsewhere: Bool {
-        model.player.streaming && (model.player.streamOutput == .mac || model.player.streamOutput == .tv)
+        model.player.streaming && (model.player.streamOutput == .mac || model.player.streamOutput == .tv && SystemVolume.shared.tvLevel == nil)
     }
 
     private func toggle() {

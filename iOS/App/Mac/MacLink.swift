@@ -808,7 +808,8 @@ final class MacLink: MacService {
 
     /// A cover is only asked from a Mac that answered: one that doesn't, or that the first probe of the launch still
     /// asks, would hold up the covers queued behind it, and the covers are asked again once the Mac answers.
-    func cover(for song: Song) async -> Data? {
+    /// Throws when the Mac didn't answer this request, so the cover isn't taken for missing.
+    func cover(for song: Song) async throws -> Data? {
         switch song.source {
         case .local:
             return nil
@@ -816,24 +817,32 @@ final class MacLink: MacService {
             guard let mac = mac(macID), statuses[macID] == .connected else { return nil }
             if song.coverOfShelf != nil {
                 guard let entry = await entry(of: song) else { return nil }
-                return await songCover(entry: entry.id, mac: mac, album: true)
+                return try await songCover(entry: entry.id, mac: mac, album: true)
             }
-            if song.ownCover == true, let entry = await entry(of: song), entry.cover, let data = await songCover(entry: entry.id, mac: mac) { return data }
+            if song.ownCover == true, let entry = await entry(of: song), entry.cover, let data = try await songCover(entry: entry.id, mac: mac) { return data }
             // Albums without a cover in any of their songs aren't asked for.
             let songs = listings[macID]?.songs ?? []
             guard songs.isEmpty || songs.contains(where: { ($0.cover || $0.albumPicture != nil) && $0.song(macID: macID).albumID == song.albumID }) else { return nil }
-            return try? await call("/api/albumcover", query: [URLQueryItem(name: "artist", value: song.albumOwner), URLQueryItem(name: "album", value: song.album)],
-                                   mac: mac).0
+            return try await coverAnswer("/api/albumcover", query: [URLQueryItem(name: "artist", value: song.albumOwner),
+                                                                    URLQueryItem(name: "album", value: song.album)], mac: mac)
         case let .macStream(macID):
             guard let mac = mac(macID), statuses[macID] == .connected else { return nil }
-            return try? await call("/api/nowcover", mac: mac).0
+            return try await coverAnswer("/api/nowcover", mac: mac)
         }
     }
 
     /// The cover that one song's file carries, by the Mac's id of the song. The cover of `cover(for:)` is its album's.
     /// With `album`, the picture that the song's album or shelf shows in place of it, when there is one.
-    func songCover(entry id: String, mac: MacInfo, album: Bool = false) async -> Data? {
-        try? await call("/api/cover/\(id)", query: album ? [URLQueryItem(name: "album", value: "1")] : [], mac: mac).0
+    func songCover(entry id: String, mac: MacInfo, album: Bool = false) async throws -> Data? {
+        try await coverAnswer("/api/cover/\(id)", query: album ? [URLQueryItem(name: "album", value: "1")] : [], mac: mac)
+    }
+
+    /// Nil when the Mac answered that there is no cover.
+    private func coverAnswer(_ path: String, query: [URLQueryItem] = [], mac: MacInfo) async throws -> Data? {
+        do { return try await call(path, query: query, mac: mac).0 } catch {
+            if Self.dropped(error) { throw error }
+            return nil
+        }
     }
 
     // MARK: Copies
@@ -1050,6 +1059,33 @@ final class MacLink: MacService {
         if let hash = hash ?? song.contentHash, let found = songs.first(where: { $0.hash == hash }) { return found }
         guard song.size > 0, let name = song.source.path.map({ ($0 as NSString).lastPathComponent }) else { return nil }
         return songs.first { $0.size == song.size && ($0.path as NSString).lastPathComponent == name }
+    }
+
+    /// The Macs' entries of many songs, by the songs' ids, as `libraryEntry` finds each: a song of a Mac on that Mac, and one of
+    /// the Muskey folder on the current Mac.
+    func libraryEntries(of songs: [Song]) -> [String: (mac: MacInfo, entry: MacWire.LibrarySong)] {
+        var paths: [String: [String: MacWire.LibrarySong]] = [:]
+        var hashes: [String: MacWire.LibrarySong]?, files: [String: MacWire.LibrarySong] = [:]
+        var found: [String: (mac: MacInfo, entry: MacWire.LibrarySong)] = [:]
+        for song in songs {
+            switch song.source {
+            case let .mac(id, path):
+                if paths[id] == nil { paths[id] = Dictionary((listings[id]?.songs ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first }) }
+                if let mac = mac(id), let entry = paths[id]?[path] { found[song.id] = (mac, entry) }
+            case let .local(path):
+                guard let mac = current else { continue }
+                if hashes == nil {
+                    let listed = listings[mac.id]?.songs ?? []
+                    hashes = Dictionary(listed.compactMap { entry in entry.hash.map { ($0, entry) } }, uniquingKeysWith: { first, _ in first })
+                    files = Dictionary(listed.map { ("\($0.size)|" + ($0.path as NSString).lastPathComponent, $0) }, uniquingKeysWith: { first, _ in first })
+                }
+                let entry = song.contentHash.flatMap { hashes?[$0] } ?? (song.size > 0 ? files["\(song.size)|" + (path as NSString).lastPathComponent] : nil)
+                if let entry { found[song.id] = (mac, entry) }
+            case .macStream:
+                continue
+            }
+        }
+        return found
     }
 
     enum StemsStep: Sendable {

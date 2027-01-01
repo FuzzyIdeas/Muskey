@@ -17,6 +17,16 @@ final class TVOutput {
         let model: String?
         let paired: Bool
         let found: Bool
+        /// The speaker that the Mac has the TV play Muskey's music on, or nil for the one that is set on the TV.
+        var speaker: Speaker?
+        /// The reason that the TV didn't switch to it the last time.
+        var speakerError: String?
+    }
+
+    /// A speaker on the network that a TV can play on.
+    struct Speaker: Identifiable, Equatable, Decodable, Sendable {
+        let id: String
+        let name: String
     }
 
     /// The pairing that runs on the Mac: the Mac connects to the TV, the TV shows its PIN, the Mac sends the PIN, or
@@ -47,6 +57,8 @@ final class TVOutput {
         let tvs: [TV]
         /// Nil from a Mac that pairs only in its own Settings.
         let pairing: WirePairing?
+        /// Nil from a Mac that can't pick a TV's speaker.
+        let speakers: [Speaker]?
     }
 
     /// The answer of `POST /api/tv/open`, `pair`, `pin`, `cancel` and `unpair`.
@@ -89,6 +101,8 @@ final class TVOutput {
     /// The pairing that runs on the current Mac, from this device or another one.
     private(set) var pairing: Pairing?
     private(set) var notice: Notice?
+    /// The speakers that the current Mac sees.
+    private(set) var speakers: [Speaker] = []
     /// The TV that the Output menu picked last, among `tvs`.
     private var pickedID: String?
     /// The TV that plays the songs while the output is the TV.
@@ -120,6 +134,12 @@ final class TVOutput {
     /// The title of the song on the TV, which the player's song has once it is handed over.
     var title: String? { lastPlay?.song.title }
     @ObservationIgnored private var resyncing = false
+    /// The player's id of the song on the TV.
+    @ObservationIgnored private(set) var songID: String?
+    /// The entry of the song whose end made the player go to the next one.
+    @ObservationIgnored private var endedEntry: String?
+    /// The songs that the TV can go on to without the iPhone, with the ids of the songs that they were made for.
+    @ObservationIgnored var following: (ids: [String], songs: [TVHandoff.Following]) = ([], [])
     /// The lyrics sent last, so the same ones go out once.
     @ObservationIgnored private var lastLyrics: TVHandoff.Lyrics?
     /// How many changes the Siri Remote made on the TV, as its last report counted them, nil before the first report of
@@ -146,6 +166,7 @@ final class TVOutput {
         if mock == "unpaired" || mock == "pin" {
             all.append(TV(id: "mock-living-room", name: "Living Room", model: "AppleTV11,1", paired: false, found: true))
         }
+        speakers = [Speaker(id: "mock-pod", name: "HomePod"), Speaker(id: "mock-kitchen", name: "Kitchen")]
         if mock == "pin" { pairing = Pairing(tv: "mock-living-room", phase: .pin) }
     }
 
@@ -167,6 +188,7 @@ final class TVOutput {
             listedMac = mac.id
             listedAt = nil
             all = []
+            speakers = []
             pairing = nil
             notice = nil
         }
@@ -177,7 +199,9 @@ final class TVOutput {
             do {
                 let answer: Listing = try await macLink.get("/api/tv", mac: mac, timeout: 10)
                 guard let self, self.listedMac == mac.id else { return }
+                guard self.choosing == 0 else { return }
                 if answer.tvs != self.all { self.all = answer.tvs }
+                if let speakers = answer.speakers, speakers != self.speakers { self.speakers = speakers }
                 guard self.acting == 0 else { return }
                 let pairing = answer.pairing.flatMap { wire in
                     Pairing.Phase(rawValue: wire.phase).map { Pairing(tv: wire.tv, phase: $0, error: wire.error) }
@@ -256,6 +280,31 @@ final class TVOutput {
         if tv.found { replace(tv, paired: false) } else { all.removeAll { $0.id == tv.id } }
     }
 
+    /// A speaker is on its way to the Mac, whose listing from before it mustn't undo the pick.
+    @ObservationIgnored private var choosing = 0
+
+    /// Picks the speaker for music on a paired TV, or none to leave the TV on its own. The TV switches at once while it
+    /// plays Muskey's music.
+    func choose(_ speaker: Speaker?, for tv: TV) async {
+        guard let index = all.firstIndex(where: { $0.id == tv.id }) else { return }
+        let before = all[index].speaker
+        all[index].speaker = speaker
+        all[index].speakerError = nil
+        guard !mocked else { return }
+        choosing += 1
+        defer { choosing -= 1 }
+        var body = ["tv": tv.id, "now": connected(to: tv) && playback?.playing == true ? "true" : "false"]
+        if let speaker {
+            body["speaker"] = speaker.id
+            body["name"] = speaker.name
+        }
+        let (answered, error) = await reply("/api/tv/speaker", body, timeout: 25)
+        guard let error, let index = all.firstIndex(where: { $0.id == tv.id }) else { return }
+        // The Mac keeps a pick that the TV didn't take yet. A pick that never reached the Mac is taken back.
+        if !answered { all[index].speaker = before }
+        all[index].speakerError = error
+    }
+
     private func replace(_ tv: TV, paired: Bool) {
         guard let index = all.firstIndex(where: { $0.id == tv.id }) else { return }
         all[index] = TV(id: tv.id, name: tv.name, model: tv.model, paired: paired, found: tv.found)
@@ -264,18 +313,24 @@ final class TVOutput {
     /// A POST about pairing to the current Mac, which answers `{"ok": …, "error": …}`. Returns the reason when it
     /// failed, or nil.
     private func ask(_ path: String, _ json: [String: Any], timeout: TimeInterval) async -> String? {
-        guard let macLink = model?.macLink, let mac = macLink.current else { return String(localized: "No Mac") }
+        await reply(path, json, timeout: timeout, failure: String(localized: "Pairing failed")).error
+    }
+
+    /// The same, with whether the Mac took the request at all.
+    private func reply(_ path: String, _ json: [String: Any], timeout: TimeInterval,
+                       failure: String = String(localized: "Couldn't set the speaker")) async -> (answered: Bool, error: String?) {
+        guard let macLink = model?.macLink, let mac = macLink.current else { return (false, String(localized: "No Mac")) }
         do {
             let (data, _) = try await macLink.call(path, method: "POST", json: json, mac: mac, timeout: timeout, asks: true)
             let answer = try JSONDecoder().decode(Opened.self, from: data)
-            return answer.ok ? nil : answer.error ?? String(localized: "Pairing failed")
+            return (true, answer.ok ? nil : answer.error ?? failure)
         } catch {
             log.error("\(path, privacy: .public) on \(mac.name, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             // The errors' own descriptions are sentences for the log. A Mac that answers 404 is older than pairing
             // from a phone.
-            if MacLink.dropped(error) || SongsFailure.of(error) == .notReachable { return String(localized: "\(mac.name) not reachable") }
-            if SongsFailure.of(error) == .pairAgain { return SongsFailure.pairAgain.text }
-            return String(localized: "Pairing failed")
+            if MacLink.dropped(error) || SongsFailure.of(error) == .notReachable { return (false, String(localized: "\(mac.name) not reachable")) }
+            if SongsFailure.of(error) == .pairAgain { return (false, SongsFailure.pairAgain.text) }
+            return (false, failure)
         }
     }
 
@@ -286,10 +341,13 @@ final class TVOutput {
     // MARK: Playing
 
     /// Hands the song to the TV, after opening Muskey there and connecting when the TV isn't connected.
-    func play(_ song: TVHandoff.Song, mac: MacInfo, base: URL?, position: Double, playing: Bool, changes: TVHandoff.Changes,
+    func play(_ song: TVHandoff.Song, id: String, mac: MacInfo, base: URL?, position: Double, playing: Bool, changes: TVHandoff.Changes,
               level: TVHandoff.Level, on tv: TV, macLink: MacLink) async throws {
         let channel = try await connect(to: tv, opening: mac, macLink: macLink, seconds: Self.findSeconds)
+        let after = endedEntry
+        endedEntry = nil
         entry = song.entry
+        songID = id
         endReported = false
         endTaken = false
         resyncing = false
@@ -298,9 +356,11 @@ final class TVOutput {
                                duration: song.duration > 0 ? song.duration : nil, speed: changes.speed, shift: changes.semitones, at: Date())
         let play = TVHandoff.Play(mac: mac, base: base?.absoluteString, song: song, position: position, playing: playing, changes: changes,
                                   shelves: model?.library.tvShelves, fade: model?.settings.songFade,
-                                  pauseFade: model?.settings.pauseFade, level: level)
+                                  pauseFade: model?.settings.pauseFade, level: level, turn: .random(in: 1 ... 1 << 50), after: after)
         lastPlay = play
         channel.send(TVHandoff.Message(play: play))
+        // The iPhone can lock at any moment, so the songs after this one go along.
+        if let model { sendQueue(model.tvQueue) }
         // A play hides the lyrics on the TV, which get them again while the iPhone shows them.
         lastLyrics = nil
         model?.tvLyricsChanged()
@@ -360,6 +420,9 @@ final class TVOutput {
         channel = nil
         channelTV = nil
         entry = nil
+        songID = nil
+        endedEntry = nil
+        following = ([], [])
         lastPlay = nil
         playback = nil
         Task { @MainActor in
@@ -381,6 +444,7 @@ final class TVOutput {
     func songEnded() -> Bool {
         guard endReported, !endTaken else { return false }
         endTaken = true
+        endedEntry = entry
         return true
     }
 
@@ -497,13 +561,41 @@ final class TVOutput {
         channelTV = nil
     }
 
+    /// The TV went on to another song of the list since the last play, while the iPhone was away: the player takes it.
+    private func follow(_ report: TVHandoff.Report) -> Bool {
+        guard let id = report.movedTo, let now = report.entry, now != entry, report.turn != nil, report.turn == lastPlay?.turn,
+              let moved = following.songs.first(where: { $0.id == id && $0.song.entry == now }), model?.tvMovedOn(to: id) == true else { return false }
+        log.notice("the TV went on to another song")
+        entry = now
+        songID = id
+        resyncing = false
+        endReported = false
+        endTaken = false
+        endedEntry = nil
+        lastFailure = nil
+        lastPlay?.song = moved.song
+        if let mac = moved.mac {
+            lastPlay?.mac = mac
+            lastPlay?.base = nil
+        }
+        lastPlay?.changes = report.changes ?? moved.changes
+        lastPlay?.level?.gain = moved.gain
+        lastLyrics = nil
+        playback = nil
+        if let changes = report.changes { model?.tvRemoteChanged(changes, locks: report.locks) }
+        remoteSeen = report.remoteChanges ?? 0
+        return true
+    }
+
     private func received(_ report: TVHandoff.Report) {
+        guard entry != nil else { return }
+        let followed = follow(report)
         guard let entry else { return }
         if resyncing {
             resyncing = false
             // The TV plays another song, or waits after it was opened again: the song goes to it again from the moment
             // that the player face shows.
-            if report.entry != entry, var play = lastPlay, play.song.entry == entry {
+            if report.entry != entry, report.movedTo == nil, var play = lastPlay, play.song.entry == entry {
                 play.position = playback?.heard(output: .tv) ?? play.position
                 play.playing = playback?.playing ?? play.playing
                 channel?.send(TVHandoff.Message(play: play))
@@ -524,25 +616,30 @@ final class TVOutput {
         syncRemote(report, adopted: adopted)
         // The iPhone's changes win over the report's until the TV took them, so the time on screen doesn't jump back.
         let changes = lastPlay?.changes ?? report.changes
-        playback = MacPlayback(song: report.entry, title: playback?.title, playing: report.playing, position: report.position,
+        playback = MacPlayback(song: report.entry, title: playback?.title ?? lastPlay?.song.title, playing: report.playing, position: report.position,
                                duration: report.duration ?? playback?.duration, speed: changes?.speed ?? 1, shift: changes?.semitones ?? 0,
                                separating: report.separating, at: Date())
         playback?.stemsFailure = report.stemsFailed == true ? TVOutput.stemsFailure : nil
-        if report.ended { endReported = true }
+        // A report that waited while the iPhone was away can tell of an end that the TV has moved past since.
+        if report.ended { endReported = true } else if !endTaken { endReported = false }
         let repeated = report.failure != nil && report.failure == lastFailure
         lastFailure = report.failure
         if !repeated { model?.tvReported(report) }
+        if followed { model?.tvLyricsChanged() }
+    }
+
+    private func sendQueue(_ queue: TVHandoff.Queue) {
+        guard queue != sentQueue, let channel else { return }
+        sentQueue = queue
+        channel.send(TVHandoff.Message(queue: queue))
     }
 
     /// The TV gets the songs that its Siri Remote can go to whenever they change, and the iPhone's locks when they
     /// differ from the TV's, unless the Siri Remote just changed them. A TV that doesn't report locks doesn't get them.
     private func syncRemote(_ report: TVHandoff.Report, adopted: Bool) {
         guard let model, let channel else { return }
-        let queue = model.tvQueue
-        if queue != sentQueue {
-            sentQueue = queue
-            channel.send(TVHandoff.Message(queue: queue))
-        }
+        // While the next song is on its way to the TV, the player is a song ahead.
+        if songID == model.player.song?.id { sendQueue(model.tvQueue) }
         let locks = model.tvLocks
         if let theirs = report.locks, theirs != locks, !adopted { channel.send(TVHandoff.Message(locks: locks)) }
     }

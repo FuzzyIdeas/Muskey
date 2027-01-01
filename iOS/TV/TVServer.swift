@@ -42,6 +42,10 @@ final class TVServer {
             listener.stateUpdateHandler = { [weak self] state in
                 MainActor.assumeIsolated { self?.changed(state) }
             }
+            listener.serviceRegistrationUpdateHandler = { [weak self] change in
+                guard case let .add(endpoint) = change, case let .service(name, _, _, _) = endpoint else { return }
+                MainActor.assumeIsolated { self?.player.library?.tvName = name }
+            }
             listener.newConnectionHandler = { [weak self] connection in
                 MainActor.assumeIsolated { self?.accept(connection) }
             }
@@ -96,11 +100,11 @@ final class TVServer {
         channel.onClose = { [weak self, weak channel] in
             guard let self, self.channel === channel else { return }
             self.channel = nil
-            // Without the iPhone, the TV has no songs before or after this one.
-            player.phoneQueue = TVHandoff.Queue()
+            player.phoneLeft()
         }
         self.channel = channel
         channel.start()
+        player.phoneCame()
         log.notice("iPhone connected")
     }
 
@@ -118,7 +122,7 @@ final class TVServer {
         if message.retryStems == true { player.retryStems() }
         if let lyrics = message.lyrics { player.showLyrics(lyrics) }
         if let locks = message.locks { player.adoptLocks(locks) }
-        if let queue = message.queue { player.phoneQueue = queue }
+        if let queue = message.queue { player.take(queue) }
     }
 
     private func report() {

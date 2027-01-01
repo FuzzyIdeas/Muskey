@@ -123,7 +123,8 @@ final class ScratchZoneView: UIView {
             slide?.giveWay()
             AppModel.shared?.playRandomAlbum(over: preset)
         }
-        // Where the ring around Play shows, and so not while the song plays on a Mac or an Apple TV.
+        // Where the ring around Play shows, and so not while the song plays on a Mac, or on an Apple TV whose volume
+        // can't be set.
         slide.accepts = { [weak window] point in
             guard let window, SystemVolume.shared.reachable else { return false }
             return Self.zone(in: window) { $0.takesVolume($0.convert(point, from: nil)) }

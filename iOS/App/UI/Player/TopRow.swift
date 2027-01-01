@@ -16,6 +16,10 @@ struct TopRow: View {
 
     @Environment(\.tallLyrics) private var tallLyrics
 
+    @State private var width: CGFloat = 0
+    /// The pill gets the room of Open in and Share on an iPhone, where the middle of the row is too narrow for its words.
+    private var wide: Bool { model.player.activity != nil && width < 560 }
+
     private var full: Bool { ui.lyricsFull && model.discFace == .lyrics }
     private var singing: Bool { tallLyrics && model.discFace == .lyrics && !notesOpen }
 
@@ -51,21 +55,25 @@ struct TopRow: View {
             }
             .frame(maxWidth: .infinity)
             // Its place stays taken without a song, as Share's does, so the title doesn't move when one loads.
-            OpenInButton(subjects: model.player.song.map { OpenIn.song($0) } ?? [], style: .glass, song: model.player.song,
-                         places: { model.player.song.map(model.openInPlaces) ?? [] })
-                .frame(width: 44, height: 44)
-            ZStack {
-                if singing {
-                    LyricsChordsButton().transition(.opacity)
-                } else {
-                    ShareButton(ui: ui).transition(.opacity)
+            if !wide {
+                OpenInButton(subjects: model.player.song.map { OpenIn.song($0) } ?? [], style: .glass, song: model.player.song,
+                             places: { model.player.song.map(model.openInPlaces) ?? [] })
+                    .frame(width: 44, height: 44)
+                ZStack {
+                    if singing {
+                        LyricsChordsButton().transition(.opacity)
+                    } else {
+                        ShareButton(ui: ui).transition(.opacity)
+                    }
                 }
+                .opacity(model.player.song == nil ? 0 : 1)
+                .allowsHitTesting(model.player.song != nil)
+                .animation(.smooth(duration: 0.25), value: singing)
             }
-            .opacity(model.player.song == nil ? 0 : 1)
-            .allowsHitTesting(model.player.song != nil)
-            .animation(.smooth(duration: 0.25), value: singing)
         }
+        .animation(.snappy(duration: 0.25), value: wide)
         .frame(minHeight: 48)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .padding(.top, 6)
         // The Mac's Apple TVs, for the Output menu, asked again at most once a minute as songs change.
         .task(id: model.player.song?.id) { model.tvOutput.refreshIfStale(model.macLink) }
@@ -332,16 +340,20 @@ struct ActivityPill: View {
 
     var body: some View {
         let player = model.player
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         ZStack {
             if let activity = player.activity {
                 HStack(spacing: 8) {
                     if activity.failed {
                         Text(activity.title)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.85)
+                            .fixedSize(horizontal: false, vertical: true)
                         Button("Retry") {
                             Task { await player.retry() }
                         }
                         .buttonStyle(.plain)
+                        .fixedSize()
                         .font(Theme.font(13, .bold))
                         .padding(.horizontal, 10)
                         .frame(height: 24)
@@ -360,25 +372,29 @@ struct ActivityPill: View {
                     } else {
                         Text(activity.title + (activity.progress.map { " \(Int(($0 * 100).rounded()))%" } ?? ""))
                             .monospacedDigit()
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .font(Theme.font(13, .semibold))
                 .foregroundStyle(activity.failed ? Theme.redText : Theme.ink)
                 .padding(.leading, 12)
                 .padding(.trailing, activity.failed ? 4 : 12)
-                .frame(height: 32)
+                .padding(.vertical, 4)
+                .frame(minHeight: 32)
                 .background {
                     if activity.failed {
-                        Capsule().fill(Theme.redTint)
+                        shape.fill(Theme.redTint)
                     } else {
-                        Capsule().fill(Theme.card)
+                        shape.fill(Theme.card)
                             .overlay(alignment: .leading) {
                                 GeometryReader { box in
                                     Theme.honeyTint.frame(width: box.size.width * (activity.progress ?? 0))
                                 }
-                                .clipShape(.capsule)
+                                .clipShape(shape)
                             }
-                            .overlay(Capsule().strokeBorder(Theme.cardLine, lineWidth: 0.5))
+                            .overlay(shape.strokeBorder(Theme.cardLine, lineWidth: 0.5))
                             .shadow(color: Theme.shadow, radius: 8, y: 3)
                     }
                 }

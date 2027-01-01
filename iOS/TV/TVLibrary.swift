@@ -463,6 +463,11 @@ final class TVLibrary: CoverSupply, CoverSources {
         return entries[song.id]?.id
     }
 
+    /// The song that the Mac has under this id.
+    func song(of entry: String) -> Song? {
+        albums.lazy.flatMap(\.songs).first { self.entry(of: $0) == entry }
+    }
+
     /// The timing of the lyrics in the tags of the Mac's song with this id.
     func lyricsTiming(of entry: String) -> LyricsTiming? {
         LyricsTiming(text: entries.values.first { $0.id == entry }?.lyricsTiming)
@@ -494,16 +499,21 @@ final class TVLibrary: CoverSupply, CoverSources {
         return song.coverID + (answers ? "|answers" : "|away") + (coverEdits == 0 ? "" : "|\(coverEdits)")
     }
 
-    func coverData(for song: Song) async -> Data? {
+    func coverData(for song: Song) async throws -> Data? {
         if TVMockLibrary.enabled { return TVMockLibrary.cover(for: song) }
         guard let mac, song.macID == mac.id, covered.contains(song.albumID) else { return nil }
         if song.coverOfShelf != nil {
             guard let entry = entries[song.id] else { return nil }
-            return try? await get("/api/cover/\(entry.id)", query: [URLQueryItem(name: "album", value: "1")], mac: mac)
+            return try await cover("/api/cover/\(entry.id)", query: [URLQueryItem(name: "album", value: "1")], mac: mac)
         }
-        if song.ownCover == true, let entry = entries[song.id], entry.cover, let data = try? await get("/api/cover/\(entry.id)", mac: mac) { return data }
+        if song.ownCover == true, let entry = entries[song.id], entry.cover, let data = try await cover("/api/cover/\(entry.id)", mac: mac) { return data }
         let query = [URLQueryItem(name: "artist", value: song.albumOwner), URLQueryItem(name: "album", value: song.album)]
-        return try? await get("/api/albumcover", query: query, mac: mac)
+        return try await cover("/api/albumcover", query: query, mac: mac)
+    }
+
+    /// Nil when the Mac answered that there is no cover. Throws when it didn't answer.
+    private func cover(_ path: String, query: [URLQueryItem] = [], mac: MacInfo) async throws -> Data? {
+        do { return try await get(path, query: query, mac: mac) } catch let error as URLError where error.code == .badServerResponse { return nil }
     }
 
     func asked(_ song: Song) -> Bool { answers || TVMockLibrary.enabled }
@@ -548,6 +558,15 @@ final class TVLibrary: CoverSupply, CoverSources {
             setAnswers(false)
             throw error
         }
+    }
+
+    /// The name of this TV on the network, which is its name on the Mac too.
+    @ObservationIgnored var tvName: String?
+
+    /// Music starts or stopped on this TV. The Mac switches the TV to the speaker picked for music, and back.
+    func tellMusic(playing: Bool) {
+        guard let mac, let tvName, let body = try? JSONEncoder().encode(["tv": tvName, "playing": playing ? "true" : "false"]) else { return }
+        Task { _ = try? await send("/api/tv/music", body: body, timeout: 20, mac: mac) }
     }
 
     private func setAnswers(_ now: Bool) {

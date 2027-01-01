@@ -1695,6 +1695,26 @@ final class Player {
     /// The first song of the Queue that can play now, other than the one that plays.
     private var nextInQueue: Song? { library.queue.first { $0.id != song?.id && canPlay($0) } }
 
+    /// The songs that play after this one, in their order: the Queue's, or else the rest of the list.
+    var upNext: [Song] {
+        guard let song else { return [] }
+        let queued = library.queue.filter { $0.id != song.id && canPlay($0) }
+        if context == .queue || !queued.isEmpty { return queued }
+        let list = contextSongs
+        guard let i = list.firstIndex(where: { $0.id == song.id }) else { return [] }
+        return list[(i + 1)...].filter(canPlay)
+    }
+
+    /// The Apple TV moved on to `next`, a song of `upNext`, without the iPhone: the player takes it, and the songs that
+    /// played leave the Queue.
+    func followTV(_ next: Song) {
+        let queued = library.queueIDs.contains(next.id) && (context == .queue || library.queue.contains { $0.id != song?.id })
+        if context == .queue, let ended = song, let i = library.queueIDs.firstIndex(of: ended.id) { library.queueIDs.remove(at: i) }
+        let remembered = begin(next, context: queued ? .queue : context)
+        setDuration(next.duration)
+        Task { await opened(next, remembered: remembered) }
+    }
+
     /// Takes the songs before `index` out of the Queue, except the ones that wait for a Mac that doesn't answer, which
     /// play once it answers again.
     func dropQueue(before index: Int) {
@@ -1821,6 +1841,14 @@ final class Player {
     /// Loudness normalization for the TV that plays `song`. The TV measures a song whose loudness isn't known here.
     func tvLevel(of song: Song) -> TVHandoff.Level {
         TVHandoff.Level(on: model?.settings.loudnessNormalization ?? true, gain: knownLevel(of: song, context: context))
+    }
+
+    /// What the iPhone remembers of a song that the TV may play later, and its loudness.
+    func tvStart(of song: Song) -> (changes: TVHandoff.Changes, gain: Float?) {
+        let remembered = memory[song] ?? SongMemory()
+        return (TVHandoff.Changes(semitones: remembered.semitones, speed: remembered.speed,
+                                  volumes: Stem.allCases.map { remembered.volumes[$0.rawValue] ?? 1 }),
+                knownLevel(of: song, context: context))
     }
 
     /// Sets the level of the song that plays again, after its loudness was measured or the setting changed.

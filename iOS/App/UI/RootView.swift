@@ -48,6 +48,7 @@ struct RootView: View {
 
     var body: some View {
         pages
+        .background { TVVolumeKeys() }
         // Record on the songs face opens the recording screen over both faces, and stays open while an iPad's window
         // changes from one layout to the other.
         .fullScreenCover(isPresented: Binding(get: { recordingShown },
