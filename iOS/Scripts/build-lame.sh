@@ -4,7 +4,7 @@
 # Session screen write MP3 with it.
 #
 # LAME is LGPL 2. The app's whole source is public, so anyone can build it again against another LAME. Only the
-# encoder is built: the decoder would need mpglib, and the app never reads MP3 through LAME.
+# encoder is built: the decoder would need mpg123, and the app never reads MP3 through LAME.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

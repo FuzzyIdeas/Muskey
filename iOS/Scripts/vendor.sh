@@ -10,9 +10,9 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 VENDOR="${VENDOR:-$ROOT/vendor}"
 RUBBERBAND_COMMIT=1d95888bec3ae0a17c0c4af791810d5a63f6bc35
-LAME_VERSION=3.100
+LAME_VERSION=4.1
 LAME_URL="https://downloads.sourceforge.net/project/lame/lame/$LAME_VERSION/lame-$LAME_VERSION.tar.gz"
-LAME_SHA256=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+LAME_SHA256=9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11
 
 mkdir -p "$VENDOR"
 
