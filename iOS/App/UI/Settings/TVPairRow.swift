@@ -33,11 +33,11 @@ struct TVPairRow: View {
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 status
+                if tv.paired, pairing == nil, !speakers.isEmpty { speakerMenu }
                 action
             }
             .frame(minHeight: 44)
             if pairing?.phase == .pin { pinRow }
-            if tv.paired, pairing == nil, !speakers.isEmpty { speakerMenu }
             if let reason, !reason.isEmpty {
                 Text(reason)
                     .themeFont(13)
@@ -145,45 +145,35 @@ struct TVPairRow: View {
         return [picked] + output.speakers
     }
 
-    /// The speaker that the TV plays Muskey's music on. Films and calls keep the one that is set on the TV.
+    /// The speaker that the TV plays Muskey's music on. Films and calls keep the one that is set on the TV. The symbol is
+    /// filled while one is picked.
     private var speakerMenu: some View {
         let selection = Binding(get: { tv.speaker?.id ?? "" }, set: { id in
             Haptics.tap()
             Task { await output.choose(speakers.first { $0.id == id }, for: tv) }
         })
         return Menu {
-            Picker("Speaker for music", selection: selection) {
-                Text("Set on the TV").tag("")
-                ForEach(speakers) { Text(verbatim: $0.name).tag($0.id) }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        } label: {
-            HStack(spacing: 10) {
-                SettingsMacSymbol(name: "hifispeaker")
-                Text("Speaker for music")
-                    .themeFont(16)
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 6)
-                HStack(spacing: 5) {
-                    Text(tv.speaker?.name ?? String(localized: "Set on the TV"))
-                        .themeFont(16)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .symbolFont(12, .semibold)
+            Section("Speaker for music") {
+                Picker("Speaker for music", selection: selection) {
+                    Text("Set on the TV").tag("")
+                    ForEach(speakers) { Text(verbatim: $0.name).tag($0.id) }
                 }
-                .foregroundStyle(Theme.honeyText)
+                .pickerStyle(.inline)
+                .labelsHidden()
             }
-            .frame(minHeight: 36)
-            .contentShape(.rect)
+        } label: {
+            Image(systemName: tv.speaker == nil ? "hifispeaker" : "hifispeaker.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tv.speaker == nil ? Theme.ink.opacity(0.8) : Theme.honeyText)
+                .frame(width: 30, height: 30)
+                .background(tv.speaker == nil ? Theme.fill : Theme.honeyTint, in: .circle)
+                .contentShape(.circle)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .accessibilityLabel("Speaker for music")
         .accessibilityValue(tv.speaker?.name ?? String(localized: "Set on the TV"))
         .accessibilityIdentifier("tv-speaker")
-        .padding(.bottom, 4)
     }
 
     private func progress(_ text: LocalizedStringKey) -> some View {

@@ -770,9 +770,15 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .tv-pin input::placeholder { color: color-mix(in srgb, var(--muted) 60%, transparent); }
 .tv-pin .hint { flex: 1; min-width: 0; font-size: 15px; color: var(--muted); }
 .tv-pin .small-button { height: 38px; border-radius: 19px; font-size: 16px; }
-.tv-speaker { display: flex; flex-basis: 100%; align-items: center; gap: 12px; min-height: 36px; }
-.tv-speaker .icon { width: 20px; height: 20px; color: color-mix(in srgb, var(--muted) 80%, transparent); }
-.tv-speaker select { max-width: 50%; border: 0; background: none; color: var(--honey-text); text-align: right; text-align-last: right; }
+/* Speaker for music: a round button, with the browser's menu under a transparent select. */
+.tv-speaker { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; corner-shape: round; background: var(--fill); color: var(--ink); }
+.tv-speaker.picked { background: var(--honey-tint); color: var(--honey-text); }
+.tv-speaker:has(select:focus-visible) { outline: 2px solid var(--honey); outline-offset: 2px; }
+.tv-speaker .icon { width: 17px; height: 17px; }
+/* A finger reaches it from 44 points around. */
+.tv-speaker select { position: absolute; inset: -6px -5px; width: 42px; height: 44px; border: 0; opacity: 0; cursor: pointer; }
+.tv-volume { display: flex; flex-basis: 100%; align-items: center; gap: 12px; min-height: 36px; }
+.tv-volume .icon { width: 20px; height: 20px; color: color-mix(in srgb, var(--muted) 80%, transparent); }
 .tv-volume input { width: 50%; accent-color: var(--honey-text); }
 .tv-reason { flex-basis: 100%; font-size: 13px; line-height: 1.35; color: var(--failed-text); }
 

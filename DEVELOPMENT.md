@@ -483,7 +483,7 @@ A Mac can be paired with a TV from an iPhone, an iPad or the web remote, so a Ma
 - `POST /api/tv/cancel` ends the pairing and the TV hides its PIN, and `POST /api/tv/unpair` with `{"tv": id}` forgets the pairing.
 - `GET /api/tv` also has `pairing` while a pairing runs: the TV, and the phase `connecting`, `pin`, `finishing` or `failed` with its reason, so a second device or a screen that was opened again shows the PIN field.
 
-**Speaker for music**, on a paired TV's row in the same three settings, picks an AirPlay speaker that the TV plays Muskey's music on. The TV goes back to its earlier speaker when the music stops, or when Muskey leaves the screen while it is paused.
+**Speaker for music**, the menu of the speaker button on a paired TV's row in the same three settings, picks an AirPlay speaker that the TV plays Muskey's music on. The TV goes back to its earlier speaker when the music stops, or when Muskey leaves the screen while it is paused.
 
 - `GET /api/tv` lists the speakers that the Mac sees as `speakers`, and each TV has its `speaker` and the reason of the last failure.
 - `POST /api/tv/speaker` with `{"tv": id, "speaker": id, "name": name}` picks one, and without `speaker` the TV stays as it is. With `"now": "true"`, the TV switches at once.

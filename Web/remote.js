@@ -8841,7 +8841,7 @@
     /** The volume of the speaker that the TV plays on, while music plays there. */
     function volumeRow(tv) {
         const line = document.createElement("label");
-        line.className = "tv-speaker tv-volume";
+        line.className = "tv-volume";
         const icon = document.createElement("span");
         icon.className = "icon";
         icon.style.setProperty("--symbol", "url(/api/symbol/speaker.wave.2)");
@@ -8941,22 +8941,23 @@
 
     /** The speaker that a paired TV plays Muskey's music on: the ones that the Mac sees, and the picked one also while it
      * is away. */
-    function speakerRow(tv) {
-        const line = document.createElement("label");
-        line.className = "tv-speaker";
+    function speakerButton(tv) {
+        const button = document.createElement("label");
+        button.className = `tv-speaker${tv.speaker ? " picked" : ""}`;
         const icon = document.createElement("span");
         icon.className = "icon";
-        icon.style.setProperty("--symbol", "url(/api/symbol/hifispeaker)");
-        const title = document.createElement("span");
-        title.className = "grow";
-        title.textContent = "Speaker for music";
+        icon.style.setProperty("--symbol", `url(/api/symbol/hifispeaker${tv.speaker ? ".fill" : ""})`);
         const select = document.createElement("select");
+        select.setAttribute("aria-label", "Speaker for music");
+        const group = document.createElement("optgroup");
+        group.label = "Speaker for music";
         const listed = tv.speaker && !tvSpeakers.some((item) => item.id === tv.speaker.id) ? [tv.speaker, ...tvSpeakers] : tvSpeakers;
-        select.append(new Option("Set on the TV", ""), ...listed.map((item) => new Option(item.name, item.id)));
+        group.append(new Option("Set on the TV", ""), ...listed.map((item) => new Option(item.name, item.id)));
+        select.append(group);
         select.value = tv.speaker?.id ?? "";
         select.onchange = () => chooseSpeaker(tv, select.value);
-        line.append(icon, title, select);
-        return line;
+        button.append(icon, select);
+        return button;
     }
 
     function tvStatus(kind, text, spinning) {
@@ -9001,6 +9002,7 @@
             else if (phase === "pin") row.append(tvButton("Cancel", "", cancelTVPairing));
             else if (tv.paired) {
                 row.append(tv.found ? tvStatus("paired", "Paired") : tvStatus("", "Not found"));
+                if (tvSpeakers.length || tv.speaker) row.append(speakerButton(tv));
                 const unpair = tvButton("Unpair", "", () => unpairTV(tv));
                 unpair.disabled = tvUnpairing === tv.id;
                 row.append(unpair);
@@ -9031,7 +9033,6 @@
                 line.append(field, hint, pair);
                 row.append(line);
             }
-            if (!phase && tv.paired && (tvSpeakers.length || tv.speaker)) row.append(speakerRow(tv));
             if (!phase && tv.paired && tv.playing && tvLevels.get(tv.id) != null) row.append(volumeRow(tv));
             const reason = phase === "failed" ? pairing.error : tvNotice?.tv === tv.id ? tvNotice.text : !phase ? tv.speakerError : null;
             if (reason) {

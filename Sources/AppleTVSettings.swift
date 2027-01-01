@@ -42,18 +42,15 @@ struct AppleTVSection: View {
                 }
             }
             ForEach(rows) { row in
-                AppleTVRow(row: row)
-                if row.paired, search == nil {
-                    AppleTVSpeakerRow(tv: row.id)
-                    if tvs.musicOn.contains(row.id) { AppleTVVolumeRow(tv: row.id) }
-                }
+                AppleTVRow(row: row, searches: search == nil)
+                if row.paired, search == nil, tvs.musicOn.contains(row.id) { AppleTVVolumeRow(tv: row.id) }
             }
         }
     }
 }
 
 /// The speaker that a paired TV plays Muskey's music on. Films and calls keep the one that is set on the TV.
-private struct AppleTVSpeakerRow: View {
+private struct AppleTVSpeakerButton: View {
     let tv: String
     @ObservedObject private var tvs = AppleTVs.shared
 
@@ -64,23 +61,31 @@ private struct AppleTVSpeakerRow: View {
     }
 
     var body: some View {
-        LabeledContent {
-            Picker("Speaker for music", selection: Binding(
-                get: { TVSpeaker.chosen(for: tv)?.id ?? "" },
-                set: { id in
-                    let speaker = choices.first { $0.id == id }
-                    Task { _ = await tvs.choose(speaker, for: tv, now: false) }
+        let chosen = TVSpeaker.chosen(for: tv)
+        Menu {
+            Section("Speaker for music") {
+                Picker("Speaker for music", selection: Binding(
+                    get: { chosen?.id ?? "" },
+                    set: { id in
+                        let speaker = choices.first { $0.id == id }
+                        Task { _ = await tvs.choose(speaker, for: tv, now: false) }
+                    }
+                )) {
+                    Text("Set on the TV").tag("")
+                    ForEach(choices) { Text(verbatim: $0.name).tag($0.id) }
                 }
-            )) {
-                Text("Set on the TV").tag("")
-                ForEach(choices) { Text(verbatim: $0.name).tag($0.id) }
+                .pickerStyle(.inline)
+                .labelsHidden()
             }
-            .labelsHidden()
-            .fixedSize()
         } label: {
-            Label("Speaker for music", systemImage: "hifispeaker")
-            if let error = tvs.speakerErrors[tv] { Text(error) }
+            Image(systemName: chosen == nil ? "hifispeaker" : "hifispeaker.fill")
         }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Speaker for music: \(chosen?.name ?? String(localized: "Set on the TV"))")
+        .accessibilityLabel("Speaker for music")
+        .accessibilityValue(chosen?.name ?? String(localized: "Set on the TV"))
         .task {
             while !Task.isCancelled {
                 await tvs.findSpeakers()
@@ -141,6 +146,8 @@ private struct AppleTVVolumeRow: View {
 
 private struct AppleTVRow: View {
     let row: AppleTVSection.Row
+    /// The pane searches the network, which the list of speakers needs too.
+    let searches: Bool
     @ObservedObject private var tvs = AppleTVs.shared
     @State private var pin = ""
     @FocusState private var pinFocused: Bool
@@ -154,12 +161,14 @@ private struct AppleTVRow: View {
         LabeledContent {
             HStack(spacing: 10) {
                 status
+                if row.paired, searches, pairing == nil { AppleTVSpeakerButton(tv: row.id) }
                 actions
             }
         } label: {
             Text(verbatim: row.name)
             // The code is on the TV's screen, which the Mac can't show.
             if waitsForPIN { Text("PIN shown on the TV") }
+            if let error = tvs.speakerErrors[row.id] { Text(error) }
         }
     }
 
