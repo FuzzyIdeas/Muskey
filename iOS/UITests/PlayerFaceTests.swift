@@ -1357,6 +1357,9 @@ final class PlayerInstrumentTests: PlayerFaceTestCase {
         launch("--activity=failed")
         let retry = element("activityRetry")
         XCTAssertTrue(retry.appears(within: 3))
+        // In the middle of the row, with Songs on one side and Share on the other. AirPlay and Open in make room for it.
+        XCTAssertEqual(element("activity").frame.midX, app.frame.midX, accuracy: 1)
+        XCTAssertTrue(element("songsButton").isHittable)
         retry.tap()
         XCTAssertTrue(element("activity").disappears(within: 4))
     }

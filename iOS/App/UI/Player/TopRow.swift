@@ -17,7 +17,8 @@ struct TopRow: View {
     @Environment(\.tallLyrics) private var tallLyrics
 
     @State private var width: CGFloat = 0
-    /// The pill gets the room of Open in and Share on an iPhone, where the middle of the row is too narrow for its words.
+    /// The pill gets the room of AirPlay (or Output) and Open in on an iPhone, where the middle of the row is too narrow for
+    /// its words. One button goes on each side, so the pill stays in the middle of the screen.
     private var wide: Bool { model.player.activity != nil && width < 560 }
 
     private var full: Bool { ui.lyricsFull && model.discFace == .lyrics }
@@ -44,6 +45,11 @@ struct TopRow: View {
                 if showsOutput { OutputButton() } else { AirPlayButton() }
             }
             .frame(width: 44, height: 44)
+            // Out of sight rather than gone, so a menu or the pairing sheet that it opened stays when the pill comes.
+            .opacity(wide ? 0 : 1)
+            .allowsHitTesting(!wide)
+            .accessibilityHidden(wide)
+            .frame(width: wide ? 0 : 44)
             // What the app is doing before the song plays takes the middle of the row, over the title when the
             // title sits there, so it never covers the ring.
             ZStack {
@@ -54,22 +60,24 @@ struct TopRow: View {
                 ActivityPill()
             }
             .frame(maxWidth: .infinity)
+            // The hidden button still has the row's gap beside it, which would push the pill off the middle.
+            .padding(.leading, wide ? -10 : 0)
             // Its place stays taken without a song, as Share's does, so the title doesn't move when one loads.
             if !wide {
                 OpenInButton(subjects: model.player.song.map { OpenIn.song($0) } ?? [], style: .glass, song: model.player.song,
                              places: { model.player.song.map(model.openInPlaces) ?? [] })
                     .frame(width: 44, height: 44)
-                ZStack {
-                    if singing {
-                        LyricsChordsButton().transition(.opacity)
-                    } else {
-                        ShareButton(ui: ui).transition(.opacity)
-                    }
-                }
-                .opacity(model.player.song == nil ? 0 : 1)
-                .allowsHitTesting(model.player.song != nil)
-                .animation(.smooth(duration: 0.25), value: singing)
             }
+            ZStack {
+                if singing {
+                    LyricsChordsButton().transition(.opacity)
+                } else {
+                    ShareButton(ui: ui).transition(.opacity)
+                }
+            }
+            .opacity(model.player.song == nil ? 0 : 1)
+            .allowsHitTesting(model.player.song != nil)
+            .animation(.smooth(duration: 0.25), value: singing)
         }
         .animation(.snappy(duration: 0.25), value: wide)
         .frame(minHeight: 48)
