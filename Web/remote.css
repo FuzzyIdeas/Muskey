@@ -767,7 +767,12 @@ html.has-install-pill #home { padding-bottom: calc(24px + 66px + var(--safe-bott
 .tv-pin { display: flex; flex-basis: 100%; align-items: center; gap: 10px; }
 .tv-pin input { flex: none; width: 96px; height: 38px; border: 0; border-radius: calc(10px * var(--rk, 1)); background: var(--fill); color: var(--ink); font: 600 20px/1 ui-monospace, monospace; text-align: center; font-variant-numeric: tabular-nums; }
 .tv-pin input::placeholder { color: color-mix(in srgb, var(--muted) 60%, transparent); }
-.tv-pin .hint { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); }
+.tv-pin .hint { flex: 1; min-width: 0; font-size: 15px; color: var(--muted); }
+.tv-pin .small-button { height: 38px; border-radius: 19px; font-size: 16px; }
+.tv-speaker { display: flex; flex-basis: 100%; align-items: center; gap: 10px; min-height: 36px; }
+.tv-speaker .icon { width: 20px; height: 20px; color: color-mix(in srgb, var(--muted) 80%, transparent); }
+.tv-speaker select { max-width: 50%; border: 0; background: none; color: var(--honey-text); text-align: right; text-align-last: right; }
+.tv-volume input { width: 50%; accent-color: var(--honey-text); }
 .tv-reason { flex-basis: 100%; font-size: 13px; line-height: 1.35; color: var(--failed-text); }
 
 .small-button { position: relative; height: 32px; padding: 0 14px; border-radius: 16px; corner-shape: round; background: var(--fill); font-size: 14px; font-weight: 700; color: var(--ink); }

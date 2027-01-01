@@ -26,6 +26,132 @@ enum AppleTVSelfTest {
         exit(2)
     }
 
+    /// `--tv-speaker`: sets the first paired TV to the one speaker that it plays on already, so nothing changes for a
+    /// person, and prints the speakers on the network. A TV that plays on more than one is left alone.
+    static func speaker() -> Never {
+        Task { @MainActor in
+            do {
+                for speaker in await TVSpeaker.scan() { print("speaker \(speaker.name) \(speaker.id)") }
+                guard let item = AppleTVKeychain.list().first, let credentials = AppleTVKeychain.credentials(item.id) else {
+                    print("FAIL no paired TV")
+                    exit(1)
+                }
+                let playing = try await TVSpeaker.select([], only: [], on: item.name, credentials: credentials, identity: .current)
+                print("ok   \(item.name) plays on \(playing)")
+                guard playing.count == 1 else { exit(0) }
+                let started = Date()
+                _ = try await TVSpeaker.select(playing, force: true, on: item.name, credentials: credentials, identity: .current)
+                print(String(format: "ok   the TV took the change in %.2f s", Date().timeIntervalSince(started)))
+                exit(0)
+            } catch {
+                print("FAIL \((error as? AppleTVError)?.detail ?? "\(error)")")
+                exit(1)
+            }
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(60))
+        print("FAIL the check took longer than 60 seconds")
+        exit(2)
+    }
+
+    /// The messages and the blocks of the session that sets a speaker, read back.
+    /// `--tv-volume`: sets the volume of the first paired TV to the level that it has already, so nothing changes for a person.
+    static func volume() -> Never {
+        Task { @MainActor in
+            do {
+                guard let item = AppleTVKeychain.list().first else {
+                    print("FAIL no paired TV")
+                    exit(1)
+                }
+                let started = Date()
+                guard let level = try await AppleTVs.shared.volume(of: item.id) else {
+                    print("ok   only the remote of \(item.name) changes its volume")
+                    exit(0)
+                }
+                print(String(format: "ok   \(item.name) is at %.3f after %.2f s", level, Date().timeIntervalSince(started)))
+                let asked = Date()
+                let set = try await AppleTVs.shared.volume(of: item.id, setting: level)
+                print(String(format: "ok   set to the same in %.3f s", Date().timeIntervalSince(asked)))
+                try await Task.sleep(for: .seconds(1))
+                let after = try await AppleTVs.shared.volume(of: item.id)
+                let same = after.map { abs($0 - level) < 0.01 } == true && set != nil
+                print("\(same ? "ok  " : "FAIL") still at the same level")
+                exit(same ? 0 : 1)
+            } catch {
+                print("FAIL \((error as? AppleTVError)?.detail ?? "\(error)")")
+                exit(1)
+            }
+        }
+        RunLoop.main.run()
+        exit(1)
+    }
+
+    private static func volumeChecks(_ check: (Bool, String) -> Void) {
+        let sent = ProtoFields(TVSpeakerMessage.volume(0.35, of: "a", id: "set"))?.message(55)
+        check(sent?.floats[1] == 0.35 && sent?.text(2) == "a", "a volume reads back")
+        var levels = TVVolumeLink.Levels()
+        func take(_ field: Int, _ fill: (inout ProtoWriter) -> Void) {
+            var body = ProtoWriter(), message = ProtoWriter()
+            fill(&body)
+            message.bytes(field, body.data)
+            if let read = ProtoFields(message.data) { _ = levels.take(read) }
+        }
+        func can(_ speaker: String, _ capability: Int) {
+            var ability = ProtoWriter()
+            ability.flag(1, true)
+            ability.number(2, capability)
+            take(68) { $0.bytes(1, ability.data); $0.text(4, speaker) }
+        }
+        func at(_ speaker: String, _ level: Float) { take(56) { $0.float(1, level); $0.text(3, speaker) } }
+        take(20) { info in
+            for speaker in ["a", "b"] {
+                var grouped = ProtoWriter()
+                grouped.text(19, speaker)
+                info.bytes(28, grouped.data)
+            }
+        }
+        can("a", 1)
+        at("a", 0.5)
+        check(levels.level == nil, "a speaker that only takes steps has no level")
+        can("a", 2)
+        can("b", 3)
+        at("b", 0.25)
+        at("c", 0.9)
+        check(levels.level == 0.5, "the level of the first speaker that plays")
+        let changes = levels.set(0.75)
+        check(changes.map(\.speaker) == ["A", "B"] && changes.map(\.level) == [0.75, 0.5], "speakers that play together keep their distance")
+    }
+
+    private static func speakerChecks(_ check: (Bool, String) -> Void) {
+        let ids = ["5C21A730-0000-4B8F-AB26-E849EF2079B5"]
+        let message = TVSpeakerMessage.speakers(ids, id: "change")
+        let read = ProtoFields(message)
+        check(read?.numbers[1] == 48 && read?.text(2) == "change" && read?.message(52)?.text(4) == ids[0] && read?.message(52)?.text(7) == ids[0],
+              "the change of speaker reads back")
+        let frame = try? TVSpeakerMessage.frame(message, sequence: 7)
+        check(frame.map { TVSpeakerMessage.messages(in: Data($0.dropFirst(32))).first?.text(2) } == "change", "a frame's message reads back")
+        check(frame.map { Int($0[2]) << 8 | Int($0[3]) } == frame?.count, "the frame says its size")
+        func playing(proxy: Bool) -> [String]? {
+            var pod = ProtoWriter(), info = ProtoWriter(), message = ProtoWriter()
+            pod.text(19, ids[0])
+            info.text(1, "tv")
+            info.flag(24, proxy)
+            info.bytes(28, pod.data)
+            info.flag(29, true)
+            message.bytes(20, info.data)
+            return ProtoFields(message.data).flatMap(TVSpeakerMessage.playing)
+        }
+        check(playing(proxy: true) == ids && playing(proxy: false) == ["tv"] + ids, "a TV that plays through a speaker isn't a speaker too")
+        volumeChecks(check)
+        let shared = Data(repeating: 7, count: 32), long = Data((0 ..< 3000).map { UInt8(truncatingIfNeeded: $0) })
+        var ours = HAPBlocks(shared: shared, salt: "s", out: "a", in: "b"), theirs = HAPBlocks(shared: shared, salt: "s", out: "b", in: "a")
+        let sealed = (try? ours.seal(long)) ?? Data()
+        let first = (try? theirs.open(Data(sealed.prefix(1500)))) ?? Data(), rest = (try? theirs.open(Data(sealed.dropFirst(1500)))) ?? Data()
+        check(first.count == 1024 && first + rest == long, "blocks that arrive in pieces open")
+        let found = TVSpeaker.speakers(in: [("Pod", ["model": "AudioAccessory5,1", "psi": ids[0]]), ("TV", ["model": "AppleTV14,1", "psi": "x"]),
+                                            ("desk", ["model": "Mac17,8", "psi": "y"])])
+        check(found == [TVSpeaker(id: ids[0], name: "Pod")], "only speakers are offered")
+    }
+
     @MainActor private static func probeRun() async -> Int32 {
         let environment = ProcessInfo.processInfo.environment
         guard let path = environment["MUSKEY_TV_CREDENTIALS"], let text = try? String(contentsOfFile: path, encoding: .utf8),
@@ -113,6 +239,7 @@ enum AppleTVSelfTest {
     private static func hex(_ name: String) -> Data { Data(hexString: vectors[name]!)! }
 
     static func run(report: (Bool, String) -> Void) {
+        speakerChecks(report)
         opack(report)
         tlv(report)
         bigNumbers(report)

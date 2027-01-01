@@ -63,6 +63,7 @@
 	<array>
 		<string>_muskey._tcp</string>
 		<string>_companion-link._tcp</string>
+		<string>_airplay._tcp</string>
 	</array>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Alin Panaitiu</string>

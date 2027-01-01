@@ -8776,6 +8776,10 @@
      * TV from here. They are read when Settings opens and every 10 seconds while it shows, which also brings the PIN
      * field of a pairing that started on another device. The Mac looks for TVs for 2 seconds before each answer. */
     let tvs = [];
+    /** The speakers that the Mac sees, as `{id, name}`. */
+    let tvSpeakers = [];
+    /** A speaker on its way to the Mac, which a listing that answers meanwhile mustn't undo. */
+    let tvChoosing = 0;
     /** The pairing that runs on the Mac: `{tv, phase, error}`, with the phase `connecting`, `pin`, `finishing` or
      * `failed`. */
     let tvPairing = null;
@@ -8783,6 +8787,9 @@
     let tvNotice = null;
     /** A Pair, PIN or Cancel waits for the Mac's answer, which a listing that answers meanwhile mustn't undo. */
     let tvActing = 0;
+    /** The volume of the TVs that play music, from 0 to 1, by their ids, and the change that waits for the Mac. */
+    const tvLevels = new Map();
+    let tvVolume = null;
     let tvUnpairing = null;
     let tvTimer = null;
     let tvDrawn = "";
@@ -8791,10 +8798,62 @@
         if ($("settings").hidden) return watchTVs(false);
         try {
             const answer = await api("/api/tv", undefined, 15000);
+            if (tvChoosing) return;
             tvs = Array.isArray(answer?.tvs) ? answer.tvs : [];
+            tvSpeakers = Array.isArray(answer?.speakers) ? answer.speakers : [];
             if (!tvActing) tvPairing = answer?.pairing ?? null;
         } catch {}
         drawTVs();
+        readTVVolumes();
+    }
+
+    async function readTVVolumes() {
+        for (const tv of tvs.filter((item) => item.paired && item.playing)) {
+            if (tvVolume) return;
+            try {
+                const answer = await api("/api/tv/volume", { tv: tv.id }, 12000);
+                if (!tvVolume) tvLevels.set(tv.id, answer?.level ?? null);
+            } catch {}
+        }
+        drawTVs();
+        for (const slider of document.querySelectorAll(".tv-volume input")) {
+            const level = tvLevels.get(slider.dataset.tv);
+            if (!tvVolume && level != null) slider.value = level;
+        }
+    }
+
+    /** Sends the last place of the slider, one request at a time. */
+    async function setTVVolume(tv, level) {
+        tvLevels.set(tv.id, level);
+        if (tvVolume) {
+            tvVolume.level = level;
+            return;
+        }
+        tvVolume = { level };
+        while (tvVolume.level != null) {
+            const next = tvVolume.level;
+            tvVolume.level = null;
+            await askTV("/api/tv/volume", { tv: tv.id, level: String(next) }, 12000);
+        }
+        tvVolume = null;
+    }
+
+    /** The volume of the speaker that the TV plays on, while music plays there. */
+    function volumeRow(tv) {
+        const line = document.createElement("label");
+        line.className = "tv-speaker tv-volume";
+        const icon = document.createElement("span");
+        icon.className = "icon";
+        icon.style.setProperty("--symbol", "url(/api/symbol/speaker.wave.2)");
+        const title = document.createElement("span");
+        title.className = "grow";
+        title.textContent = "Volume";
+        const slider = document.createElement("input");
+        Object.assign(slider, { type: "range", min: 0, max: 1, step: 0.01, value: tvLevels.get(tv.id) });
+        slider.dataset.tv = tv.id;
+        slider.oninput = () => setTVVolume(tv, slider.valueAsNumber);
+        line.append(icon, title, slider);
+        return line;
     }
     function watchTVs(on) {
         clearInterval(tvTimer);
@@ -8867,6 +8926,39 @@
         drawTVs();
     }
 
+    async function chooseSpeaker(tv, id) {
+        const speaker = tvSpeakers.find((item) => item.id === id) ?? (tv.speaker?.id === id ? tv.speaker : null);
+        const change = (fields) => {
+            tvs = tvs.map((item) => (item.id === tv.id ? { ...item, ...fields } : item));
+            drawTVs();
+        };
+        tvChoosing++;
+        change({ speaker, speakerError: null });
+        const error = await askTV("/api/tv/speaker", { tv: tv.id, ...(speaker ? { speaker: speaker.id, name: speaker.name } : {}) }, 25000);
+        tvChoosing--;
+        if (error) change({ speaker: tv.speaker, speakerError: error });
+    }
+
+    /** The speaker that a paired TV plays Muskey's music on: the ones that the Mac sees, and the picked one also while it
+     * is away. */
+    function speakerRow(tv) {
+        const line = document.createElement("label");
+        line.className = "tv-speaker";
+        const icon = document.createElement("span");
+        icon.className = "icon";
+        icon.style.setProperty("--symbol", "url(/api/symbol/hifispeaker)");
+        const title = document.createElement("span");
+        title.className = "grow";
+        title.textContent = "Speaker for music";
+        const select = document.createElement("select");
+        const listed = tv.speaker && !tvSpeakers.some((item) => item.id === tv.speaker.id) ? [tv.speaker, ...tvSpeakers] : tvSpeakers;
+        select.append(new Option("Set on the TV", ""), ...listed.map((item) => new Option(item.name, item.id)));
+        select.value = tv.speaker?.id ?? "";
+        select.onchange = () => chooseSpeaker(tv, select.value);
+        line.append(icon, title, select);
+        return line;
+    }
+
     function tvStatus(kind, text, spinning) {
         const status = document.createElement("span");
         status.className = `tv-status ${kind}`;
@@ -8887,7 +8979,7 @@
     function drawTVs() {
         const list = $("tv-list");
         $("tv-section").hidden = tvs.length === 0;
-        const drawn = JSON.stringify([tvs, tvPairing, tvNotice, tvUnpairing]);
+        const drawn = JSON.stringify([tvs, tvSpeakers, tvPairing, tvNotice, tvUnpairing, tvs.map((tv) => tvLevels.get(tv.id) != null)]);
         if (drawn === tvDrawn) return;
         tvDrawn = drawn;
         const sorted = [...tvs].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
@@ -8939,7 +9031,9 @@
                 line.append(field, hint, pair);
                 row.append(line);
             }
-            const reason = phase === "failed" ? pairing.error : tvNotice?.tv === tv.id ? tvNotice.text : null;
+            if (!phase && tv.paired && (tvSpeakers.length || tv.speaker)) row.append(speakerRow(tv));
+            if (!phase && tv.paired && tv.playing && tvLevels.get(tv.id) != null) row.append(volumeRow(tv));
+            const reason = phase === "failed" ? pairing.error : tvNotice?.tv === tv.id ? tvNotice.text : !phase ? tv.speakerError : null;
             if (reason) {
                 const line = document.createElement("div");
                 line.className = "tv-reason";

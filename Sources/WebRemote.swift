@@ -284,6 +284,8 @@ struct WebNotes: Encodable {
         "arrow.triangle.2.circlepath", "tray.and.arrow.down",
         // The finer stems of the accurate separation, as the iPhone app draws them.
         "pianokeys.inverse", "tuningfork", "bell.fill", "sparkles",
+        // The speaker of an Apple TV and its volume.
+        "appletv", "hifispeaker", "speaker.wave.2",
         // The Shuffling glyph of the record's long press.
         "shuffle",
         // Like and Dislike while a preset plays.
@@ -654,6 +656,28 @@ struct WebNotes: Encodable {
             guard let tv = body["tv"], !tv.isEmpty else { return json(WebTVOpen(ok: false, tv: nil, error: "No Apple TV in the request")) }
             await AppleTVs.shared.unpair(tv)
             return json(WebTVOpen(ok: true, tv: nil, error: nil))
+        case "api/tv" where request.method == "POST" && id == "music":
+            // From Muskey on a TV, with the TV's name: music starts there, or it stopped.
+            let body = (try? JSONDecoder().decode([String: String].self, from: request.body)) ?? [:]
+            if let tv = body["tv"], !tv.isEmpty { await AppleTVs.shared.music(playing: body["playing"] == "true", on: tv) }
+            return json(WebTVOpen(ok: true, tv: nil, error: nil))
+        case "api/tv" where request.method == "POST" && id == "volume":
+            // The volume of the speaker that the paired Apple TV named by `tv` plays on, from 0 to 1, set to `level` first if
+            // that is given. An answer without a level means that only the TV's own remote changes it.
+            let body = (try? JSONDecoder().decode([String: String].self, from: request.body)) ?? [:]
+            guard let tv = body["tv"], !tv.isEmpty else { return json(WebTVVolume(ok: false, error: "No Apple TV in the request")) }
+            let wanted = body["level"].flatMap(Double.init).flatMap { $0.isFinite ? $0 : nil }
+            do { return json(WebTVVolume(ok: true, level: try await AppleTVs.shared.volume(of: tv, setting: wanted))) } catch {
+                return json(WebTVVolume(ok: false, error: error.localizedDescription))
+            }
+        case "api/tv" where request.method == "POST" && id == "speaker":
+            // The speaker that music plays on, for the paired Apple TV named by `tv`: its `speaker` and `name`, or neither to
+            // leave the TV as it is. With `now`, the TV switches before the next song that is handed to it.
+            let body = (try? JSONDecoder().decode([String: String].self, from: request.body)) ?? [:]
+            guard let tv = body["tv"], !tv.isEmpty else { return json(WebTVOpen(ok: false, tv: nil, error: "No Apple TV in the request")) }
+            let speaker = body["speaker"].flatMap { id in id.isEmpty ? nil : TVSpeaker(id: id, name: body["name"] ?? id) }
+            let error = await AppleTVs.shared.choose(speaker, for: tv, now: body["now"] == "true")
+            return json(WebTVOpen(ok: error == nil, tv: nil, error: error))
         case "api/linkcover" where reads && parts.count == 2:
             // A cover that `/api/link` named, since the page may only load pictures from the Mac.
             guard let url = request.query["url"], let cover = await LinkReader.shared.cover(url) else { return .notFound }
@@ -2645,6 +2669,13 @@ private final class BoundedOnce: @unchecked Sendable {
             return !done
         }
     }
+}
+
+/// The answer of `POST /api/tv/volume`.
+private struct WebTVVolume: Encodable {
+    let ok: Bool
+    var level: Double?
+    var error: String?
 }
 
 /// The answer of `POST /api/tv/open`, `pair`, `pin`, `cancel` and `unpair`.

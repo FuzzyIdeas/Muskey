@@ -2059,6 +2059,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The Apple TV link's encodings and cryptography, offline, and a read-only check against a TV that pyatv paired.
         if TestFlags.has("--tv-selftest") { exit(AppleTVSelfTest.run()) }
         if TestFlags.has("--tv-probe") { AppleTVSelfTest.probe() }
+        if TestFlags.has("--tv-speaker") { AppleTVSelfTest.speaker() }
+        if TestFlags.has("--tv-volume") { AppleTVSelfTest.volume() }
         if TestFlags.has("--jump-selftest") { exit(JumpSelfTest.run()) }
         // The ✕ of downloads: songs of links, the queue, and Keep and Delete of albums, with a stand-in for yt-dlp.
         if TestFlags.has("--download-cancel-selftest") { DownloadCancelSelfTest.run() }

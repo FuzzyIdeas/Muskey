@@ -41,7 +41,100 @@ struct AppleTVSection: View {
                     Text(tvs.searching ? "Searching" : "No Apple TV found").foregroundStyle(.secondary)
                 }
             }
-            ForEach(rows) { AppleTVRow(row: $0) }
+            ForEach(rows) { row in
+                AppleTVRow(row: row)
+                if row.paired, search == nil {
+                    AppleTVSpeakerRow(tv: row.id)
+                    if tvs.musicOn.contains(row.id) { AppleTVVolumeRow(tv: row.id) }
+                }
+            }
+        }
+    }
+}
+
+/// The speaker that a paired TV plays Muskey's music on. Films and calls keep the one that is set on the TV.
+private struct AppleTVSpeakerRow: View {
+    let tv: String
+    @ObservedObject private var tvs = AppleTVs.shared
+
+    /// The speakers on the network, and the chosen one also while it is away.
+    private var choices: [TVSpeaker] {
+        guard let chosen = TVSpeaker.chosen(for: tv), !tvs.speakers.contains(where: { $0.id == chosen.id }) else { return tvs.speakers }
+        return [chosen] + tvs.speakers
+    }
+
+    var body: some View {
+        LabeledContent {
+            Picker("Speaker for music", selection: Binding(
+                get: { TVSpeaker.chosen(for: tv)?.id ?? "" },
+                set: { id in
+                    let speaker = choices.first { $0.id == id }
+                    Task { _ = await tvs.choose(speaker, for: tv, now: false) }
+                }
+            )) {
+                Text("Set on the TV").tag("")
+                ForEach(choices) { Text(verbatim: $0.name).tag($0.id) }
+            }
+            .labelsHidden()
+            .fixedSize()
+        } label: {
+            Label("Speaker for music", systemImage: "hifispeaker")
+            if let error = tvs.speakerErrors[tv] { Text(error) }
+        }
+        .task {
+            while !Task.isCancelled {
+                await tvs.findSpeakers()
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
+    }
+}
+
+/// The volume of the speaker that the TV plays on, while music plays there. A TV set that only its own remote turns up or
+/// down has no row.
+private struct AppleTVVolumeRow: View {
+    let tv: String
+    @State private var level: Double?
+    @State private var wanted: Double?
+    @State private var sending = false
+
+    var body: some View {
+        // The task needs a view also before the first answer.
+        ZStack {
+            if let level {
+                LabeledContent {
+                    Slider(value: Binding(get: { level }, set: set), in: 0 ... 1)
+                        .frame(width: 180)
+                        .accessibilityLabel("Volume")
+                } label: {
+                    Label("Volume", systemImage: "speaker.wave.2")
+                }
+            } else {
+                Color.clear.frame(height: 0)
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                if !sending {
+                    let answer = try? await AppleTVs.shared.volume(of: tv)
+                    if !sending { level = answer ?? nil }
+                }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    private func set(_ next: Double) {
+        level = next
+        wanted = next
+        guard !sending else { return }
+        sending = true
+        Task {
+            while let next = wanted {
+                wanted = nil
+                _ = try? await AppleTVs.shared.volume(of: tv, setting: next)
+            }
+            sending = false
         }
     }
 }

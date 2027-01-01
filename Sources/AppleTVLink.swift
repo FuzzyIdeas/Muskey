@@ -28,6 +28,7 @@ enum AppleTVError: LocalizedError, Equatable {
     case notFound(String)
     case commandFailed(String, String)
     case notBundleID
+    case speakerRefused(String)
 
     /// For Settings and the web remote's answer: what happened, in the words of the copy draft.
     var errorDescription: String? {
@@ -48,6 +49,7 @@ enum AppleTVError: LocalizedError, Equatable {
         case let .commandFailed(command, message):
             command == "_launchApp" ? "The Apple TV couldn't open the app: \(message)" : "The Apple TV answered \(command) with: \(message)"
         case .notBundleID: "That isn't the bundle ID of an app"
+        case let .speakerRefused(name): "The Apple TV didn't switch to \(name)"
         }
     }
 
@@ -689,6 +691,10 @@ enum AppleTVKeychain {
 
     func unpair(_ id: String) {
         AppleTVKeychain.delete(id)
+        TVSpeaker.choose(nil, for: id)
+        speakerErrors[id] = nil
+        volumeLinks[id] = nil
+        musicOn.remove(id)
         paired = AppleTVKeychain.list()
         if pairing?.id == id { cancelPairing() }
         log.notice("unpaired an Apple TV")
@@ -783,6 +789,8 @@ enum AppleTVKeychain {
             try? await connection.stopSession(session)
             await connection.close()
             log.notice("\(String(format: "opened %@ on %@ in %.2f s", bundle, device.name, Date().timeIntervalSince(started)), privacy: .public)")
+            // The music doesn't wait for its speaker.
+            if bundle == Self.muskeyBundle { Task { await selectSpeaker(of: item.id, name: device.name, credentials: credentials) } }
             return device.name
         } catch {
             await connection.close()
@@ -790,6 +798,103 @@ enum AppleTVKeychain {
             log.error("opening \(bundle, privacy: .public) on \(device.name, privacy: .public) failed: \(failure.detail, privacy: .public)")
             throw failure
         }
+    }
+
+    // MARK: Speaker
+
+    /// Why a TV didn't switch to its speaker the last time, by the TV's identifier, until it does.
+    @Published private(set) var speakerErrors: [String: String] = [:]
+
+    /// The speaker that each TV was last switched to for music.
+    private var heldSpeakers: [String: String] = [:]
+    /// The speakers on the network, for Settings.
+    @Published private(set) var speakers: [TVSpeaker] = []
+
+    func findSpeakers() async {
+        let found = await TVSpeaker.scan()
+        if found != speakers { speakers = found }
+    }
+
+    /// The last change of a speaker, which the next one waits for.
+    private var speakerChange: Task<Void, Never>?
+
+    /// Has the TV play on the speaker that was chosen for music, if one was, or with `back` on the ones from before it.
+    private func selectSpeaker(of tv: String, name: String, credentials: HAPCredentials, back: Bool = false) async {
+        let earlier = speakerChange
+        let task = Task {
+            await earlier?.value
+            await changeSpeaker(of: tv, name: name, credentials: credentials, back: back)
+        }
+        speakerChange = task
+        await task.value
+    }
+
+    private func changeSpeaker(of tv: String, name: String, credentials: HAPCredentials, back: Bool) async {
+        guard let speaker = TVSpeaker.chosen(for: tv) else { return }
+        let started = Date()
+        do {
+            if back {
+                guard let before = TVSpeaker.before(on: tv) else { return }
+                TVSpeaker.keep(before: nil, on: tv)
+                try await TVSpeaker.select(before, only: [speaker.id], on: name, credentials: credentials, identity: .current)
+            } else {
+                let before = try await TVSpeaker.select([speaker.id], on: name, credentials: credentials, identity: .current)
+                // A change from one speaker for music to another keeps the one from before both.
+                let ours = TVSpeaker.before(on: tv) != nil && heldSpeakers[tv].map { TVSpeaker.same(before, [$0]) } == true
+                if !before.isEmpty, !ours, !TVSpeaker.same(before, [speaker.id]) { TVSpeaker.keep(before: before, on: tv) }
+                heldSpeakers[tv] = speaker.id
+            }
+            speakerErrors[tv] = nil
+            log.notice("\(String(format: "the speaker of %@ was set %@ in %.2f s", name, back ? "back" : "for music", Date().timeIntervalSince(started)), privacy: .public)")
+        } catch {
+            let failure = error as? AppleTVError ?? .unreadable("\(error)")
+            if !back { speakerErrors[tv] = AppleTVError.speakerRefused(speaker.name).errorDescription }
+            log.error("the speaker of \(name, privacy: .public) wasn't set: \(failure.detail, privacy: .public)")
+        }
+    }
+
+    /// Music starts or stopped in Muskey on the TV with this name, which Muskey there tells.
+    func music(playing: Bool, on name: String) async {
+        guard let item = AppleTVKeychain.list().first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { return }
+        if playing { musicOn.insert(item.id) } else { musicOn.remove(item.id) }
+        guard TVSpeaker.chosen(for: item.id) != nil, let credentials = AppleTVKeychain.credentials(item.id) else { return }
+        await selectSpeaker(of: item.id, name: name, credentials: credentials, back: !playing)
+    }
+
+    /// The paired TVs that play music in Muskey, as Muskey there last told.
+    @Published private(set) var musicOn: Set<String> = []
+    private var volumeLinks: [String: TVVolumeLink] = [:]
+
+    /// The volume of the speaker that a paired TV plays on, from 0 to 1, set to `wanted` first if that is given. Nil when only
+    /// the TV's own remote changes it, as with the speakers of a TV set.
+    func volume(of id: String, setting wanted: Double? = nil) async throws -> Double? {
+        guard let item = AppleTVKeychain.list().first(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame }),
+              let credentials = AppleTVKeychain.credentials(item.id) else { throw AppleTVError.notPaired }
+        if let link = volumeLinks[item.id] { return try await link.level(setting: wanted) }
+        guard let device = await device(item.id) else { throw AppleTVError.notFound(item.name) }
+        let link = volumeLinks[item.id] ?? TVVolumeLink(name: device.name, credentials: credentials)
+        volumeLinks[item.id] = link
+        do { return try await link.level(setting: wanted) } catch {
+            // The TV can have another name by the next time.
+            if volumeLinks[item.id] === link { volumeLinks[item.id] = nil }
+            throw error
+        }
+    }
+
+    /// The speaker for music on a paired TV, or nil to leave the TV on the one that it plays on. With `now`, a TV that plays
+    /// a song switches at once. Returns the reason when that failed, or nil.
+    func choose(_ speaker: TVSpeaker?, for id: String, now: Bool) async -> String? {
+        guard let item = AppleTVKeychain.list().first(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame }) else {
+            return AppleTVError.notPaired.errorDescription
+        }
+        objectWillChange.send()
+        TVSpeaker.choose(speaker, for: item.id)
+        speakerErrors[item.id] = nil
+        guard now, speaker != nil else { return nil }
+        guard let credentials = AppleTVKeychain.credentials(item.id) else { return AppleTVError.notPaired.errorDescription }
+        guard let device = await device(item.id) else { return AppleTVError.notFound(item.name).errorDescription }
+        await selectSpeaker(of: item.id, name: device.name, credentials: credentials)
+        return speakerErrors[item.id]
     }
 
     /// The apps that a paired TV can open, for checks: nothing changes on the TV.
@@ -823,6 +928,11 @@ enum AppleTVKeychain {
             let model: String?
             let paired: Bool
             let found: Bool
+            /// The speaker that music plays on, and why the TV didn't switch to it the last time.
+            var speaker: TVSpeaker?
+            var speakerError: String?
+            /// Muskey there plays music.
+            var playing: Bool?
         }
 
         /// The pairing that runs, so a second phone, or Settings opened again, shows the PIN field while the TV shows
@@ -837,15 +947,19 @@ enum AppleTVKeychain {
 
         let tvs: [TV]
         let pairing: PairingState?
+        /// The speakers on the network, for a paired TV.
+        let speakers: [TVSpeaker]
     }
 
     func listing() async -> Listing {
-        let devices = await scan()
         let items = AppleTVKeychain.list()
+        async let speakers = items.isEmpty ? [] : TVSpeaker.scan()
+        let devices = await scan()
         paired = items
         var tvs = items.map { item in
             let device = devices.first { $0.matches(item.id) }
-            return Listing.TV(id: item.id, name: device?.name ?? item.name, model: device?.model, paired: true, found: device != nil)
+            return Listing.TV(id: item.id, name: device?.name ?? item.name, model: device?.model, paired: true, found: device != nil,
+                              speaker: TVSpeaker.chosen(for: item.id), speakerError: speakerErrors[item.id], playing: musicOn.contains(item.id))
         }
         for device in devices where !items.contains(where: { device.matches($0.id) }) {
             tvs.append(Listing.TV(id: device.id, name: device.name, model: device.model, paired: false, found: true))
@@ -863,6 +977,6 @@ enum AppleTVKeychain {
             case let .failed(reason): state = .init(tv: pairing.id, name: pairing.name, phase: "failed", error: reason)
             }
         }
-        return Listing(tvs: tvs, pairing: state)
+        return await Listing(tvs: tvs, pairing: state, speakers: speakers)
     }
 }
