@@ -66,6 +66,9 @@ struct TVRootView: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
             .opacity(screen == .library ? 0 : 1)
+            // With the screens in front of it, which the animation above doesn't reach back here from: a bright backdrop
+            // appeared and went away from one frame to the next.
+            .animation(.easeInOut(duration: 0.4), value: screen)
         }
         .onPreferenceChange(TVBackdropBlur.self) { backdropBlurred = $0 }
         .background(TVScratch())

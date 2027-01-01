@@ -66,10 +66,6 @@ private struct TVBackdropMetal: UIViewRepresentable {
     let frosted: Bool
     let player: TVPlayer
 
-    /// Every look is blurry, so it is drawn small and the screen scales it up. The size is the one that the dots and the
-    /// thin strings need, since one view draws every look.
-    static let drawableSize = CGSize(width: 768, height: 432)
-
     final class Coordinator {
         var renderer: TVBackdropRenderer?
         var cover: UIImage?
@@ -81,9 +77,14 @@ private struct TVBackdropMetal: UIViewRepresentable {
         let view = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.colorPixelFormat = .bgra8Unorm
         view.framebufferOnly = true
-        view.autoResizeDrawable = false
-        view.drawableSize = Self.drawableSize
-        view.isOpaque = true
+        // tvOS can hand an opaque layer that fills the screen straight to the display instead of drawing it with the rest of
+        // the screen. The display scales and colours it in another way, so the whole screen flickered, dimmer and coarser,
+        // each time tvOS changed between the two. The view draws every pixel of the screen, says what its colours are, and
+        // isn't opaque, so tvOS always draws it with the rest.
+        view.autoResizeDrawable = true
+        (view.layer as? CAMetalLayer)?.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        view.isOpaque = false
+        view.layer.isOpaque = false
         view.backgroundColor = .black
         view.preferredFramesPerSecond = 60
         if let device = view.device, let renderer = TVBackdropRenderer(device: device) {

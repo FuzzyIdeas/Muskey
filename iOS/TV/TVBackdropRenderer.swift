@@ -1,7 +1,7 @@
 import MetalKit
 import UIKit
 
-/// Draws the backdrop from TVBackdrop.metal into a small drawable that the screen scales up.
+/// Draws the backdrop from TVBackdrop.metal small, and scales it up to every pixel of the screen.
 ///
 /// The levels are read once a frame from `source` rather than pushed through SwiftUI, so the music moving the
 /// backdrop never invalidates a view. One renderer draws every song: a new look fades in over the one before, the
@@ -35,8 +35,10 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
     /// With Reduce Motion on, the backdrop is drawn only when something changes, so each frame shows its colours at once.
     var still = false
     var gain: Float = 1
-    /// Record centre x, y and radius in the shader's space (height 1, centred).
-    var record = SIMD3<Float>(-0.44, 0, 0.3)
+    /// Record centre x, y and radius in the shader's space (height 1, centred). The light moves to a new place over about
+    /// a second, since the looks are drawn around it and all of them would jump with it.
+    var record = SIMD3<Float>(0, 0.06, 0.25)
+    private var centre: SIMD3<Float>?
     var source: () -> Frame = { Frame(levels: .zero, playing: false) }
     /// How fast the looks move: a song's tempo over 100, kept between 0.75 and 1.3.
     var pace: Float = 1
@@ -48,6 +50,11 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
 
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
+    /// Scales the eased picture up to the screen.
+    private let screenPipeline: MTLRenderPipelineState
+    /// Every look is blurry, so it is drawn small. The size is the one that the dots and the thin strings need, since one
+    /// renderer draws every look.
+    static let pictureSize = CGSize(width: 768, height: 432)
     private let device: MTLDevice
     /// The main colours of the cover that shows, which move to the new cover's as the palette does.
     private var swatches = [SIMD4<Float>](repeating: .zero, count: 6)
@@ -101,20 +108,26 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         guard let queue = device.makeCommandQueue(),
               let library = device.makeDefaultLibrary(),
               let vertex = library.makeFunction(name: "backdropVertex"),
-              let fragment = library.makeFunction(name: "backdropSmoothFragment") else { return nil }
+              let fragment = library.makeFunction(name: "backdropSmoothFragment"),
+              let screenFragment = library.makeFunction(name: "backdropScreenFragment") else { return nil }
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = vertex
         descriptor.fragmentFunction = fragment
-        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        descriptor.colorAttachments[0].pixelFormat = Self.stageFormat
         descriptor.colorAttachments[1].pixelFormat = Self.stageFormat
-        descriptor.colorAttachments[2].pixelFormat = Self.stageFormat
-        guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
+        let screen = MTLRenderPipelineDescriptor()
+        screen.vertexFunction = vertex
+        screen.fragmentFunction = screenFragment
+        screen.colorAttachments[0].pixelFormat = .bgra8Unorm
+        guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor),
+              let screenPipeline = try? device.makeRenderPipelineState(descriptor: screen) else { return nil }
         let one = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
         one.textureType = .type2DArray
         one.usage = .shaderRead
         guard let blank = device.makeTexture(descriptor: one) else { return nil }
         self.queue = queue
         self.pipeline = pipeline
+        self.screenPipeline = screenPipeline
         self.device = device
         self.blank = blank
     }
@@ -185,7 +198,7 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
 
     private static let stageFormat = MTLPixelFormat.rgba16Float
 
-    /// The textures of the two stages, made again when the drawable changes size.
+    /// The textures of the two stages, made before the first frame.
     private func stageTextures(device: MTLDevice, size: CGSize) -> Bool {
         let width = Int(size.width), height = Int(size.height)
         if let first = stages.first, first.near.width == width, first.near.height == height { return true }
@@ -211,15 +224,18 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         last = now
         let frame = source()
         advance(dt: dt, frame: frame)
-        // Paused, the backdrop keeps drifting at a slower pace and at half the frame rate.
-        view.preferredFramesPerSecond = frame.playing ? 60 : 30
+        // Paused, the backdrop keeps drifting at a slower pace and at half the frame rate. Set only when it changes, since
+        // the view starts its display link again each time.
+        let rate = frame.playing ? 60 : 30
+        if view.preferredFramesPerSecond != rate { view.preferredFramesPerSecond = rate }
 
-        let size = view.drawableSize
+        let size = Self.pictureSize
         guard let device = view.device, stageTextures(device: device, size: size),
-              let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
+              let screenPass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let buffer = queue.makeCommandBuffer() else { return }
         let before = stages[drawn % 2], after = stages[(drawn + 1) % 2]
-        for (index, texture) in [(1, after.near), (2, after.far)] {
+        let pass = MTLRenderPassDescriptor()
+        for (index, texture) in [(0, after.near), (1, after.far)] {
             pass.colorAttachments[index].texture = texture
             pass.colorAttachments[index].loadAction = .dontCare
             pass.colorAttachments[index].storeAction = .store
@@ -227,20 +243,21 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         // The first frame and every frame with Reduce Motion show the colours as they are.
         let follow = drawn == 0 || still ? 1 : 1 - exp(-dt / Self.ease)
-        // Over a cover, the light has the cover's colours.
-        let overCover = coverNow != nil || coverBefore != nil && coverFade < 1
-        let lights = overCover ? coverLight : palette.colours
+        // Over a cover, the light has the cover's colours. The shader draws the dark base with the palette's, and fades from
+        // one to the other when only one of two songs has a cover.
+        let lights = coverLight, base = palette.colours
         let look = coverStyle ?? TVCoverBase()
         var u = Uniforms(
             res: SIMD2(Float(size.width), Float(size.height)), time: time, gain: gain,
             levels: light.value,
             c0: lights[0], c1: lights[1], c2: lights[2], c3: lights[3],
-            bg: palette.base, rec: SIMD4(record, 0), effect: Int32(shown),
+            bg: palette.base, rec: SIMD4(centre ?? record, 0), effect: Int32(shown),
             phase: Float(historyClock / Self.historyStep),
             previous: Int32(previous), fade: fade, follow: follow, frost: frost,
             coverFade: coverFade, coverHas: SIMD2(coverBefore == nil ? 0 : 1, coverNow == nil ? 0 : 1),
             coverLook: SIMD4(look.blur, look.light, look.movement, look.brightness), coverTone: SIMD4(look.colour, 0, 0, 0),
-            s0: swatches[0], s1: swatches[1], s2: swatches[2], s3: swatches[3], s4: swatches[4], s5: swatches[5]
+            s0: swatches[0], s1: swatches[1], s2: swatches[2], s3: swatches[3], s4: swatches[4], s5: swatches[5],
+            b0: base[0], b1: base[1], b2: base[2], b3: base[3]
         )
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
@@ -253,6 +270,13 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         encoder.setFragmentTexture(coverNow ?? blank, index: 3)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
+        screenPass.colorAttachments[0].loadAction = .dontCare
+        guard let screen = buffer.makeRenderCommandEncoder(descriptor: screenPass) else { return }
+        screen.setRenderPipelineState(screenPipeline)
+        screen.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
+        screen.setFragmentTexture(after.far, index: 0)
+        screen.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        screen.endEncoding()
         buffer.present(drawable)
         buffer.commit()
         drawn += 1
@@ -262,6 +286,7 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
     /// seconds and a fall of 0.25 for the last 12.8 seconds of them, which the looks that draw the waveform keep.
     private func advance(dt: Float, frame: Frame) {
         let blend = 1 - exp(-dt / 0.4)
+        centre = still ? record : centre.map { $0 + (record - $0) * blend } ?? record
         let frostTarget: Float = frosted ? 1 : 0
         let frostStep = dt / Self.frostLength
         frost = still ? frostTarget : frost + max(-frostStep, min(frostStep, frostTarget - frost))
@@ -310,6 +335,7 @@ final class TVBackdropRenderer: NSObject, MTKViewDelegate {
         var coverLook: SIMD4<Float>
         var coverTone: SIMD4<Float>
         var s0, s1, s2, s3, s4, s5: SIMD4<Float>
+        var b0, b1, b2, b3: SIMD4<Float>
     }
 }
 

@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// The backdrops behind the record on the TV. Each one is drawn into a small drawable (768 × 432) that the screen scales
-// up, because every look here is blurry: the scaling is the blur, and the GPU shades about 330 000 pixels a frame
-// instead of 8 million at 4K.
+// The backdrops behind the record on the TV. Each one is drawn into a small texture (768 × 432), because every look here
+// is blurry, and the GPU shades about 330 000 pixels a frame instead of 8 million at 4K. `backdropScreenFragment` then
+// scales the picture up to every pixel of the screen.
 //
 // Space: `p` has y from -0.5 at the bottom to 0.5 at the top and x scaled by the aspect ratio, so a circle is round.
 // The record's centre and radius come in that space too, so a look can flow out of the record or around it.
@@ -27,6 +27,7 @@ struct BackdropUniforms {
     float4 coverLook; // the cover's blur, the light's strength, the movement and the brightness, each 1 as designed
     float4 coverTone; // the strength of the cover's colours, then nothing
     float4 swatch[6]; // the cover's main colours in OKLab, each with its share of the cover, the most telling first
+    float4 base[4];  // the colours of the light over the dark base, as c0 to c3 are over a cover
 };
 
 struct BackdropOut {
@@ -49,6 +50,7 @@ struct Ctx {
     constant BackdropUniforms &u;
     constant uchar4 *wave;   // 256 entries: loudness, bass, mids, highs of the last 12.8 seconds, newest first
     float2 uv;
+    float3 c0, c1, c2, c3;   // the colours of the light: the cover's, or the palette's over the dark base
 };
 
 inline float aspect(Ctx c) { return c.u.res.x / c.u.res.y; }
@@ -64,10 +66,10 @@ inline float3 pal(Ctx c, float t) {
     t = fract(t);
     float3 a, b;
     float f;
-    if (t < 0.3) { a = c.u.c0.rgb; b = c.u.c1.rgb; f = t / 0.3; }
-    else if (t < 0.6) { a = c.u.c1.rgb; b = c.u.c2.rgb; f = (t - 0.3) / 0.3; }
-    else if (t < 0.8) { a = c.u.c2.rgb; b = c.u.c3.rgb; f = (t - 0.6) / 0.2; }
-    else { a = c.u.c3.rgb; b = c.u.c0.rgb; f = (t - 0.8) / 0.2; }
+    if (t < 0.3) { a = c.c0; b = c.c1; f = t / 0.3; }
+    else if (t < 0.6) { a = c.c1; b = c.c2; f = (t - 0.3) / 0.3; }
+    else if (t < 0.8) { a = c.c2; b = c.c3; f = (t - 0.6) / 0.2; }
+    else { a = c.c3; b = c.c0; f = (t - 0.8) / 0.2; }
     f = f * f * (3.0 - 2.0 * f);
     return mix(a, b, f);
 }
@@ -135,11 +137,11 @@ float3 threeBands(Ctx c, float2 p) {
     float4 L = c.u.levels; float T = c.u.time;
     float3 col = 0; float y = p.y - c.u.rec.y;
     float b = 0.12 * sin(p.x * 0.9 + T * 0.12) * (0.4 + L.x), wb = 0.07 + 0.12 * L.x;
-    col += c.u.c0.rgb * exp(-sq((y - b) / wb)) * (0.35 + 0.6 * L.x);
+    col += c.c0 * exp(-sq((y - b) / wb)) * (0.35 + 0.6 * L.x);
     float m = 0.1 * sin(p.x * 2.1 - T * 0.21 + 1.3) * (0.3 + L.y) + 0.03 * sin(p.x * 5.0 + T * 0.4), wm = 0.035 + 0.06 * L.y;
-    col += c.u.c1.rgb * exp(-sq((y - m) / wm)) * (0.3 + 0.6 * L.y);
+    col += c.c1 * exp(-sq((y - m) / wm)) * (0.3 + 0.6 * L.y);
     float h = 0.07 * sin(p.x * 4.3 + T * 0.33 + 2.4) * (0.3 + L.z) + 0.02 * sin(p.x * 11.0 + T * 0.9), wh = 0.014 + 0.03 * L.z;
-    col += c.u.c2.rgb * exp(-sq((y - h) / wh)) * (0.35 + 0.7 * L.z);
+    col += c.c2 * exp(-sq((y - h) / wh)) * (0.35 + 0.7 * L.z);
     return col * 1.15;
 }
 
@@ -289,10 +291,12 @@ inline float3 coverAt(constant BackdropUniforms &u, texture2d_array<float> befor
     float b = clamp(blur * u.coverLook.x, 0.0, 1.0) * 2.0;
     int slice = min(int(b), 1);
     float f = b - float(slice);
-    float3 b0 = toLab(u.bg.rgb), b1 = b0;
-    if (u.coverHas.x > 0.5 && u.coverFade < 1.0) b0 = mix(coverTexel(before, cuv, slice), coverTexel(before, cuv, slice + 1), f);
-    if (u.coverHas.y > 0.5) b1 = mix(coverTexel(now, cuv, slice), coverTexel(now, cuv, slice + 1), f);
-    return mix(b0, b1, sm(0.0, 1.0, u.coverFade));
+    // Where only one of the two covers exists, it is the whole picture, and `colour` fades it against the dark base.
+    bool old = u.coverHas.x > 0.5 && (u.coverFade < 1.0 || u.coverHas.y < 0.5), fresh = u.coverHas.y > 0.5;
+    float3 b0 = 0.0, b1 = 0.0;
+    if (old) b0 = mix(coverTexel(before, cuv, slice), coverTexel(before, cuv, slice + 1), f);
+    if (fresh) b1 = mix(coverTexel(now, cuv, slice), coverTexel(now, cuv, slice + 1), f);
+    return !old ? b1 : !fresh ? b0 : mix(b0, b1, sm(0.0, 1.0, u.coverFade));
 }
 
 // Slow waves bend the picture, and it breathes in and out by a few percent.
@@ -421,20 +425,25 @@ inline float3 coverRoom(Ctx c, constant BackdropUniforms &u, texture2d_array<flo
 
 inline float3 colour(BackdropOut in, constant BackdropUniforms &u, constant uchar4 *history,
                      texture2d_array<float> before, texture2d_array<float> now) {
-    Ctx c = { u, history, in.uv };
+    Ctx c = { u, history, in.uv, u.c0.rgb, u.c1.rgb, u.c2.rgb, u.c3.rgb };
     float2 p = float2((in.uv.x - 0.5) * aspect(c), in.uv.y - 0.5);
     // A song with another look blends into it: both looks are drawn until the old one has faded out.
     float shown = sm(0.0, 1.0, u.fade);
-    if (u.coverHas.x > 0.5 || u.coverHas.y > 0.5) {
-        float3 room = coverRoom(c, u, before, now, p, u.effect);
+    // How much of the picture is a cover: a song without one fades to the dark base, and back from it.
+    float covered = mix(u.coverHas.x, u.coverHas.y, sm(0.0, 1.0, u.coverFade));
+    float3 room = 0.0;
+    if (covered > 0.0) {
+        room = coverRoom(c, u, before, now, p, u.effect);
         if (u.fade < 1.0) room = mix(coverRoom(c, u, before, now, p, u.previous), room, shown);
-        return toSRGB(room);
+        room = toSRGB(room);
+        if (covered >= 1.0) return room;
     }
-    float3 light = look(c, p, u.effect);
-    if (u.fade < 1.0) light = mix(look(c, p, u.previous), light, shown);
+    Ctx d = { u, history, in.uv, u.base[0].rgb, u.base[1].rgb, u.base[2].rgb, u.base[3].rgb };
+    float3 light = look(d, p, u.effect);
+    if (u.fade < 1.0) light = mix(look(d, p, u.previous), light, shown);
     // Light adds up on the dark base and rolls off softly instead of clipping, then the corners darken a little.
     float3 col = 1.0 - exp(-(u.bg.rgb + light * u.gain) * 1.3);
-    return col * mix(0.5, 1.0, sm(1.3, 0.25, length(p * float2(0.82, 1.15))));
+    return mix(col * mix(0.5, 1.0, sm(1.3, 0.25, length(p * float2(0.82, 1.15)))), room, covered);
 }
 
 // Behind the enlarged lyrics, a grey veil lowers the contrast and the colour of the backdrop, so the lines read over any
@@ -445,9 +454,25 @@ inline float3 veil(float3 col, float frost) {
     return mix(col, mix(col, grey, 0.4) * 0.7 + 0.025, amount);
 }
 
-// A little noise keeps the dark gradients from banding once the picture is scaled up to the TV.
-inline float3 dither(float2 position, constant BackdropUniforms &u) {
-    return (h21(position + fract(u.time * 7.0)) - 0.5) / 255.0;
+// A little noise keeps the dark gradients from banding. It stays in place, since noise that changes on every frame
+// makes a dark screen shimmer.
+inline float3 dither(float2 position) {
+    return (h21(position) - 0.5) / 255.0;
+}
+
+// The picture between its pixels, as a smooth curve (a cubic B-spline in four linear samples). Linear scaling alone shows
+// the squares of a picture that is scaled up five times.
+inline float3 smoothly(texture2d<float> picture, float2 uv) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float2 size = float2(picture.get_width(), picture.get_height());
+    float2 at = uv * size - 0.5, f = fract(at);
+    at -= f;
+    float2 f2 = f * f, f3 = f2 * f;
+    float2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0, w3 = f3 / 6.0;
+    float2 left = w0 + w1, right = 1.0 - left;
+    float2 a = (at - 0.5 + w1 / left) / size, b = (at + 1.5 + w3 / right) / size;
+    return (picture.sample(s, a).rgb * left.x + picture.sample(s, float2(b.x, a.y)).rgb * right.x) * left.y
+         + (picture.sample(s, float2(a.x, b.y)).rgb * left.x + picture.sample(s, b).rgb * right.x) * right.y;
 }
 
 } // namespace backdrop
@@ -459,13 +484,12 @@ fragment float4 backdropFragment(BackdropOut in [[stage_in]],
                                  texture2d_array<float> coverBefore [[texture(2)]],
                                  texture2d_array<float> coverNow [[texture(3)]]) {
     using namespace backdrop;
-    return float4(veil(colour(in, u, history, coverBefore, coverNow), u.frost) + dither(in.position.xy, u), 1.0);
+    return float4(veil(colour(in, u, history, coverBefore, coverNow), u.frost) + dither(in.position.xy), 1.0);
 }
 
 struct SmoothOut {
-    float4 screen [[color(0)]];
-    float4 near [[color(1)]];
-    float4 far [[color(2)]];
+    float4 near [[color(0)]];
+    float4 far [[color(1)]];
 };
 
 /// The look as the TV shows it: every pixel eases toward its new colour through two stages, each with a time constant
@@ -503,8 +527,16 @@ fragment SmoothOut backdropSmoothFragment(BackdropOut in [[stage_in]],
     float3 n = mix(nearBefore, col, u.follow);
     float3 f = mix(farBefore, n, u.follow);
     SmoothOut o;
-    o.screen = float4(veil(f, u.frost) + dither(in.position.xy, u), 1.0);
     o.near = float4(n, 1.0);
     o.far = float4(f, 1.0);
     return o;
+}
+
+/// The eased picture on every pixel of the screen, with the veil behind the enlarged lyrics.
+fragment float4 backdropScreenFragment(BackdropOut in [[stage_in]],
+                                       constant BackdropUniforms &u [[buffer(0)]],
+                                       texture2d<float> picture [[texture(0)]]) {
+    using namespace backdrop;
+    float3 col = smoothly(picture, float2(in.uv.x, 1.0 - in.uv.y));
+    return float4(veil(col, u.frost) + dither(in.position.xy), 1.0);
 }
