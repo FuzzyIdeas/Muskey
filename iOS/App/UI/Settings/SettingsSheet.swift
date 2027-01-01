@@ -855,32 +855,18 @@ private struct SettingsMacRow: View {
     /// Pause on the songs face's pill holds the syncs of the Mac that holds the synced folder, until Resume here or there.
     private var paused: Bool { syncs && SyncActivity.shared.paused != nil }
 
-    /// The name, the status and the buttons on one line while they fit, or else the status under the name, so the
-    /// name is cut short only when even that doesn't fit.
+    /// The status is always under the name, so that every row of the list, an Apple TV's too, looks the same whatever
+    /// buttons it has.
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            row(stacked: false)
-            row(stacked: true)
-        }
-        .animation(.snappy(duration: 0.25), value: syncFailed)
-    }
-
-    private func row(stacked: Bool) -> some View {
         HStack(spacing: 10) {
             Button(action: select) {
                 HStack(spacing: 10) {
                     SettingsMacSymbol(name: (kind ?? .desktop).symbol, selected: current)
-                    if stacked {
-                        VStack(alignment: .leading, spacing: 3) {
-                            name
-                            statusText
-                        }
-                        Spacer(minLength: 6)
-                    } else {
+                    VStack(alignment: .leading, spacing: 3) {
                         name
-                        Spacer(minLength: 0)
                         statusText
                     }
+                    Spacer(minLength: 6)
                 }
                 .frame(minHeight: 44)
                 .contentShape(.rect)
@@ -904,6 +890,7 @@ private struct SettingsMacRow: View {
             }
             action
         }
+        .animation(.snappy(duration: 0.25), value: syncFailed)
     }
 
     private var name: some View {

@@ -160,12 +160,14 @@ private struct AppleTVRow: View {
     var body: some View {
         LabeledContent {
             HStack(spacing: 10) {
-                status
                 if row.paired, searches, pairing == nil { AppleTVSpeakerButton(tv: row.id) }
                 actions
             }
         } label: {
-            Text(verbatim: row.name)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: row.name)
+                status
+            }
             // The code is on the TV's screen, which the Mac can't show.
             if waitsForPIN { Text("PIN shown on the TV") }
             if let error = tvs.speakerErrors[row.id] { Text(error) }

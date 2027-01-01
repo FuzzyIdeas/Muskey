@@ -8992,16 +8992,21 @@
             icon.className = "icon";
             icon.style.setProperty("--symbol", "url(/api/symbol/appletv)");
             const name = document.createElement("span");
-            name.className = "grow row-label";
-            name.textContent = tv.name;
+            name.className = "grow tv-name";
+            const label = document.createElement("span");
+            label.className = "row-label";
+            label.textContent = tv.name;
+            name.append(label);
             row.append(icon, name);
             const phase = pairing?.phase;
-            if (phase === "connecting") row.append(tvStatus("", "Connecting", true));
-            else if (phase === "finishing") row.append(tvStatus("", "Pairing", true));
-            else if (phase === "failed") row.append(tvStatus("failed", "Pairing failed"), tvButton("Retry", "retry", () => pairTV(tv)));
-            else if (phase === "pin") row.append(tvButton("Cancel", "", cancelTVPairing));
+            if (phase === "connecting") name.append(tvStatus("", "Connecting", true));
+            else if (phase === "finishing") name.append(tvStatus("", "Pairing", true));
+            else if (phase === "failed") {
+                name.append(tvStatus("failed", "Pairing failed"));
+                row.append(tvButton("Retry", "retry", () => pairTV(tv)));
+            } else if (phase === "pin") row.append(tvButton("Cancel", "", cancelTVPairing));
             else if (tv.paired) {
-                row.append(tv.found ? tvStatus("paired", "Paired") : tvStatus("", "Not found"));
+                name.append(tv.found ? tvStatus("paired", "Paired") : tvStatus("", "Not found"));
                 if (tvSpeakers.length || tv.speaker) row.append(speakerButton(tv));
                 const unpair = tvButton("Unpair", "", () => unpairTV(tv));
                 unpair.disabled = tvUnpairing === tv.id;

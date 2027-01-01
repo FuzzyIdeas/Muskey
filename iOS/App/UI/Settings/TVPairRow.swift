@@ -27,12 +27,15 @@ struct TVPairRow: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 SettingsMacSymbol(name: "appletv")
-                Text(tv.name)
-                    .themeFont(16, .semibold)
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
+                // The status under the name, as on a Mac's row.
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(tv.name)
+                        .themeFont(16, .semibold)
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    status
+                }
                 Spacer(minLength: 6)
-                status
                 if tv.paired, pairing == nil, !speakers.isEmpty { speakerMenu }
                 action
             }
