@@ -254,7 +254,7 @@ final class TVFlowRemoteView: UIView {
     /// The script of `--mock-remote` runs once, also after Now Playing covered the library.
     private static var scripted = false
 
-    /// One step of `--mock-remote=right,up,down,select,swipe-left`, for the simulator, which has no Siri Remote: the
+    /// One step of `--mock-remote=right,up,down,select,swipe-left,roll-right`, for the simulator, which has no Siri Remote: the
     /// clicks go through the same handling as a press, and a swipe is a flick across about half of the touch surface.
     private func perform(_ step: String) async {
         let presses: [String: UIPress.PressType] = ["left": .leftArrow, "right": .rightArrow, "up": .upArrow, "down": .downArrow,
@@ -268,6 +268,19 @@ final class TVFlowRemoteView: UIView {
             _ = handle(.select)
             try? await Task.sleep(for: .seconds(Self.holdTime + 0.1))
             released(.select)
+            return
+        }
+        if step == "roll-left" || step == "roll-right" {
+            // A click on the edge of the clickpad, whose thumb rolls on toward the edge as it presses and then lifts.
+            let sign: CGFloat = step == "roll-left" ? -1 : 1
+            axis = nil
+            actions?.riffle(.down)
+            _ = handle(sign < 0 ? .leftArrow : .rightArrow)
+            for i in 1 ... 5 {
+                try? await Task.sleep(for: .milliseconds(12))
+                moved(CGPoint(x: sign * CGFloat(i) * 8, y: 0), at: CACurrentMediaTime())
+            }
+            lifted(at: CACurrentMediaTime())
             return
         }
         guard step == "swipe-left" || step == "swipe-right", let actions else { return }
@@ -356,10 +369,10 @@ final class TVFlowRemoteView: UIView {
         let tracks = actions.showsTracks()
         switch type {
         case .leftArrow:
-            if !tracks { actions.step(-1) }
+            if !tracks { clicked(-1) }
             return true
         case .rightArrow:
-            if !tracks { actions.step(1) }
+            if !tracks { clicked(1) }
             return true
         case .upArrow:
             if tracks { actions.moveTrack(-1) } else { actions.turn(true) }
@@ -392,6 +405,16 @@ final class TVFlowRemoteView: UIView {
         default:
             return false
         }
+    }
+
+    /// A click on the left or the right steps one album, and the rest of its touch does nothing. The thumb rolls as it
+    /// presses the edge of the clickpad, far enough for a swipe, which took the covers over in the middle of the step and
+    /// let them settle back on the album that they came from.
+    private func clicked(_ by: Int) {
+        axis = .spent
+        restCheck?.cancel()
+        ring.clicked()
+        actions?.step(by)
     }
 
     // MARK: Touches
@@ -433,63 +456,8 @@ final class TVFlowRemoteView: UIView {
         let t = pan.translation(in: self)
         let time = CACurrentMediaTime()
         switch pan.state {
-        case .began, .changed:
-            if axis == nil {
-                guard max(abs(t.x), abs(t.y)) > Self.decided else { return }
-                axis = abs(t.x) > abs(t.y) ? .along : .across
-                lastX = t.x
-                if axis == .along {
-                    rested = false
-                    restX = t.x
-                    watchRest()
-                }
-            }
-            if axis == .coasting {
-                let back = t.x - lastX
-                if abs(back) >= Self.decided, back.sign != coastSign {
-                    // The thumb comes back from the edge: it catches the flow and riffles it again.
-                    actions.riffle(.down)
-                    axis = .along
-                    rested = false
-                    restX = t.x
-                    watchRest()
-                    lastX = t.x
-                } else if back != 0, back.sign == coastSign {
-                    // Further toward the edge, where a later return starts from.
-                    lastX = t.x
-                }
-                return
-            }
-            if axis == .along, !actions.showsTracks() {
-                if rested {
-                    // A thumb that rests still trembles, which must not stop the covers on their way.
-                    guard abs(t.x - lastX) >= Self.decided else { return }
-                    rested = false
-                    restX = t.x
-                    watchRest()
-                    lastX = t.x
-                    return
-                }
-                if abs(t.x - restX) > Self.restTravel {
-                    restX = t.x
-                    watchRest()
-                }
-                // A finger that moves right brings the next albums to the front.
-                let delta = t.x - lastX
-                actions.riffle(.moved(delta, time))
-                lastX = t.x
-                if let x = ring.position?.x, abs(x) >= Self.edge, delta != 0, (x > 0) == (delta > 0) {
-                    coast(sign: delta.sign, at: time)
-                }
-            } else if axis == .across {
-                swipedAcross(t.y)
-            }
-        case .ended:
-            restCheck?.cancel()
-            if axis == .along, !rested { actions.riffle(.lifted(time)) } else { actions.riffle(.settle) }
-            if axis == .across { turnCover() }
-            dropTurn()
-            axis = nil
+        case .began, .changed: moved(t, at: time)
+        case .ended: lifted(at: time)
         case .cancelled, .failed:
             restCheck?.cancel()
             actions.riffle(.settle)
@@ -498,6 +466,70 @@ final class TVFlowRemoteView: UIView {
         default:
             break
         }
+    }
+
+    /// The thumb is at `t` from where its touch began.
+    private func moved(_ t: CGPoint, at time: TimeInterval) {
+        guard let actions else { return }
+        if axis == nil {
+            guard max(abs(t.x), abs(t.y)) > Self.decided else { return }
+            axis = abs(t.x) > abs(t.y) ? .along : .across
+            lastX = t.x
+            if axis == .along {
+                rested = false
+                restX = t.x
+                watchRest()
+            }
+        }
+        if axis == .coasting {
+            let back = t.x - lastX
+            if abs(back) >= Self.decided, back.sign != coastSign {
+                // The thumb comes back from the edge: it catches the flow and riffles it again.
+                actions.riffle(.down)
+                axis = .along
+                rested = false
+                restX = t.x
+                watchRest()
+                lastX = t.x
+            } else if back != 0, back.sign == coastSign {
+                // Further toward the edge, where a later return starts from.
+                lastX = t.x
+            }
+            return
+        }
+        if axis == .along, !actions.showsTracks() {
+            if rested {
+                // A thumb that rests still trembles, which must not stop the covers on their way.
+                guard abs(t.x - lastX) >= Self.decided else { return }
+                rested = false
+                restX = t.x
+                watchRest()
+                lastX = t.x
+                return
+            }
+            if abs(t.x - restX) > Self.restTravel {
+                restX = t.x
+                watchRest()
+            }
+            // A finger that moves right brings the next albums to the front.
+            let delta = t.x - lastX
+            actions.riffle(.moved(delta, time))
+            lastX = t.x
+            if let x = ring.position?.x, abs(x) >= Self.edge, delta != 0, (x > 0) == (delta > 0) {
+                coast(sign: delta.sign, at: time)
+            }
+        } else if axis == .across {
+            swipedAcross(t.y)
+        }
+    }
+
+    private func lifted(at time: TimeInterval) {
+        guard let actions else { return }
+        restCheck?.cancel()
+        if axis == .along, !rested { actions.riffle(.lifted(time)) } else { actions.riffle(.settle) }
+        if axis == .across { turnCover() }
+        dropTurn()
+        axis = nil
     }
 
     /// A swipe up turns the front cover over to its tracks, and one down turns it back: as the thumb lifts, or once it
@@ -621,6 +653,13 @@ final class TVRing {
         pad.dpad.valueChangedHandler = { [weak self] _, x, y in
             MainActor.assumeIsolated { self?.feed(CGFloat(x), CGFloat(y)) }
         }
+    }
+
+    /// A click of the same touch: a turn starts again from here.
+    func clicked() {
+        turned = 0
+        stepped = 0
+        turning = false
     }
 
     private func lift() {
