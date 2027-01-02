@@ -50,6 +50,7 @@ actor TVVolumeLink {
 
     private let name: String
     private let credentials: HAPCredentials
+    private let endpoint: NWEndpoint
     private var session: AirPlaySession?
     private var opening: Task<AirPlaySession, Error>?
     private var reader: Task<Void, Never>?
@@ -61,9 +62,10 @@ actor TVVolumeLink {
     /// The TV sends the volume of its speakers right after the session opens.
     private static let firstLevel = 2.5
 
-    init(name: String, credentials: HAPCredentials) {
+    init(name: String, credentials: HAPCredentials, endpoint: NWEndpoint? = nil) {
         self.name = name
         self.credentials = credentials
+        self.endpoint = endpoint ?? .service(name: name, type: "_airplay._tcp", domain: "local.", interface: nil)
     }
 
     /// The volume from 0 to 1, after it is set to `wanted` if that is given. Nil when the TV plays on a speaker whose volume
@@ -112,7 +114,7 @@ actor TVVolumeLink {
 
     private func connect() async throws -> AirPlaySession {
         let started = Date()
-        let new = AirPlaySession(.service(name: name, type: "_airplay._tcp", domain: "local.", interface: nil))
+        let new = AirPlaySession(endpoint)
         let timer = Task {
             try await Task.sleep(for: .seconds(8))
             await new.close()

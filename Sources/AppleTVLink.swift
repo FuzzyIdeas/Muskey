@@ -462,7 +462,8 @@ final class AppleTVBrowser: @unchecked Sendable {
 /// The credentials of each paired TV, as a generic password in the login Keychain: the account is the TV's identifier,
 /// and the TV's name is kept beside it, so the list of paired TVs is read without reading a secret.
 enum AppleTVKeychain {
-    private static let service = "com.lowtechguys.Muskey.apple-tv"
+    /// The self-test keeps its made-up pairings apart from the real ones.
+    private static let service = TestFlags.has("--tv-selftest") ? "com.lowtechguys.Muskey.apple-tv-selftest" : "com.lowtechguys.Muskey.apple-tv"
 
     struct Item: Identifiable, Equatable, Sendable {
         let id: String
@@ -480,6 +481,12 @@ enum AppleTVKeychain {
         }
         if status != errSecSuccess { log.error("keychain: saving the pairing of \(name, privacy: .public) failed with \(status)") }
         return status == errSecSuccess
+    }
+
+    /// Keeps the new name of a TV that was renamed after it was paired.
+    static func rename(_ id: String, to name: String) {
+        let status = SecItemUpdate(base(id) as CFDictionary, [kSecAttrGeneric as String: Data(name.utf8)] as CFDictionary)
+        if status != errSecSuccess { log.error("keychain: keeping the new name of a TV failed with \(status)") }
     }
 
     static func credentials(_ id: String) -> HAPCredentials? {
@@ -555,7 +562,19 @@ enum AppleTVKeychain {
     /// nil, since the Keychain item can carry another identifier than the one that the TV announces.
     private var finishedPairing: String?
 
-    private init() {}
+    /// Has a TV play on these speakers, as `TVSpeaker.select` does.
+    typealias Select = (_ speakers: [String], _ only: [String]?, _ name: String, _ credentials: HAPCredentials) async throws -> [String]
+    private let select: Select
+    private let volumeLink: (_ name: String, _ credentials: HAPCredentials) -> TVVolumeLink
+    private let browses: Bool
+
+    /// The self-test passes a made-up TV and doesn't browse, so nothing reaches the network.
+    init(select: @escaping Select = { try await TVSpeaker.select($0, only: $1, on: $2, credentials: $3, identity: .current) },
+         volumeLink: @escaping (String, HAPCredentials) -> TVVolumeLink = { TVVolumeLink(name: $0, credentials: $1) }, browses: Bool = true) {
+        self.select = select
+        self.volumeLink = volumeLink
+        self.browses = browses
+    }
 
     // MARK: Browsing
 
@@ -571,19 +590,19 @@ enum AppleTVKeychain {
     /// Browses while anything holds it: Settings while its pane shows, and the web remote's lookups.
     func startBrowsing() {
         holds += 1
+        guard browses else { return }
         UserDefaults.standard.set(true, forKey: Self.searchedKey)
         guard browser == nil else { return }
         paired = AppleTVKeychain.list()
         searching = true
         browseRun += 1
         let run = browseRun
-        let browser = AppleTVBrowser { devices in
+        let browser = AppleTVBrowser { [weak self] devices in
             Task { @MainActor in
                 // Results that arrive after the browse stopped are dropped.
-                let tvs = AppleTVs.shared
-                guard tvs.browseRun == run, tvs.browser != nil else { return }
-                tvs.found = devices
-                if !devices.isEmpty { tvs.searching = false }
+                guard let self, self.browseRun == run, self.browser != nil else { return }
+                self.take(devices)
+                if !devices.isEmpty { self.searching = false }
             }
         }
         self.browser = browser
@@ -592,6 +611,21 @@ enum AppleTVKeychain {
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { self.searching = false }
         }
+    }
+
+    /// The TVs on the network now. A paired TV that was renamed is kept under its new name, which Muskey on the TV and the
+    /// connection for its volume go by.
+    func take(_ devices: [AppleTVDevice]) {
+        found = devices
+        var renamed = false
+        for item in AppleTVKeychain.list() {
+            guard let name = devices.first(where: { $0.matches(item.id) })?.name, name != item.name else { continue }
+            AppleTVKeychain.rename(item.id, to: name)
+            volumeLinks[item.id] = nil
+            renamed = true
+            log.notice("\(item.name, privacy: .public) is named \(name, privacy: .public) now")
+        }
+        if renamed { paired = AppleTVKeychain.list() }
     }
 
     func stopBrowsing() {
@@ -606,13 +640,17 @@ enum AppleTVKeychain {
 
     /// The TV with this identifier, browsing for up to `timeout` seconds when it isn't in the list yet.
     func device(_ id: String, timeout: Double = 5) async -> AppleTVDevice? {
-        if let device = found.first(where: { $0.matches(id) }) { return device }
+        await device(timeout: timeout) { $0.matches(id) }
+    }
+
+    private func device(timeout: Double = 5, where wanted: (AppleTVDevice) -> Bool) async -> AppleTVDevice? {
+        if let device = found.first(where: wanted) { return device }
         startBrowsing()
         defer { stopBrowsing() }
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             try? await Task.sleep(for: .milliseconds(100))
-            if let device = found.first(where: { $0.matches(id) }) { return device }
+            if let device = found.first(where: wanted) { return device }
         }
         return nil
     }
@@ -692,6 +730,8 @@ enum AppleTVKeychain {
     func unpair(_ id: String) {
         AppleTVKeychain.delete(id)
         TVSpeaker.choose(nil, for: id)
+        TVSpeaker.keep(before: nil, on: id)
+        heldSpeakers[id] = nil
         speakerErrors[id] = nil
         volumeLinks[id] = nil
         musicOn.remove(id)
@@ -830,15 +870,17 @@ enum AppleTVKeychain {
     }
 
     private func changeSpeaker(of tv: String, name: String, credentials: HAPCredentials, back: Bool) async {
-        guard let speaker = TVSpeaker.chosen(for: tv) else { return }
+        let speaker = TVSpeaker.chosen(for: tv)
         let started = Date()
         do {
             if back {
-                guard let before = TVSpeaker.before(on: tv) else { return }
+                // The TV plays on the speaker that it was switched to, also after another one was picked during the song.
+                guard let before = TVSpeaker.before(on: tv), let held = heldSpeakers[tv] ?? speaker?.id else { return }
+                _ = try await select(before, [held], name, credentials)
                 TVSpeaker.keep(before: nil, on: tv)
-                try await TVSpeaker.select(before, only: [speaker.id], on: name, credentials: credentials, identity: .current)
             } else {
-                let before = try await TVSpeaker.select([speaker.id], on: name, credentials: credentials, identity: .current)
+                guard let speaker else { return }
+                let before = try await select([speaker.id], nil, name, credentials)
                 // A change from one speaker for music to another keeps the one from before both.
                 let ours = TVSpeaker.before(on: tv) != nil && heldSpeakers[tv].map { TVSpeaker.same(before, [$0]) } == true
                 if !before.isEmpty, !ours, !TVSpeaker.same(before, [speaker.id]) { TVSpeaker.keep(before: before, on: tv) }
@@ -848,34 +890,54 @@ enum AppleTVKeychain {
             log.notice("\(String(format: "the speaker of %@ was set %@ in %.2f s", name, back ? "back" : "for music", Date().timeIntervalSince(started)), privacy: .public)")
         } catch {
             let failure = error as? AppleTVError ?? .unreadable("\(error)")
-            if !back { speakerErrors[tv] = AppleTVError.speakerRefused(speaker.name).errorDescription }
+            if !back, let speaker { speakerErrors[tv] = AppleTVError.speakerRefused(speaker.name).errorDescription }
             log.error("the speaker of \(name, privacy: .public) wasn't set: \(failure.detail, privacy: .public)")
         }
     }
 
     /// Music starts or stopped in Muskey on the TV with this name, which Muskey there tells.
     func music(playing: Bool, on name: String) async {
-        guard let item = AppleTVKeychain.list().first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { return }
+        let earlier = musicLookup
+        let lookup = Task {
+            _ = await earlier?.value
+            return await pairedTV(named: name)
+        }
+        musicLookup = lookup
+        guard let item = await lookup.value else { return }
         if playing { musicOn.insert(item.id) } else { musicOn.remove(item.id) }
-        guard TVSpeaker.chosen(for: item.id) != nil, let credentials = AppleTVKeychain.credentials(item.id) else { return }
+        // A stop can come while the TV still switches, so only the change itself knows whether there is a way back.
+        guard !playing || TVSpeaker.chosen(for: item.id) != nil, let credentials = AppleTVKeychain.credentials(item.id) else { return }
         await selectSpeaker(of: item.id, name: name, credentials: credentials, back: !playing)
+    }
+
+    /// The search for the TV that last told about its music, which the next one waits for, so a stop never overtakes a start.
+    private var musicLookup: Task<AppleTVKeychain.Item?, Never>?
+
+    /// The paired TV with this name. One that was renamed since it was last seen is looked for on the network.
+    private func pairedTV(named name: String) async -> AppleTVKeychain.Item? {
+        let items = AppleTVKeychain.list()
+        func named(_ other: String) -> Bool { other.caseInsensitiveCompare(name) == .orderedSame }
+        if let item = items.first(where: { named($0.name) }) { return item }
+        guard !items.isEmpty, let device = await device(where: { named($0.name) }) else { return nil }
+        return items.first { device.matches($0.id) }
     }
 
     /// The paired TVs that play music in Muskey, as Muskey there last told.
     @Published private(set) var musicOn: Set<String> = []
-    private var volumeLinks: [String: TVVolumeLink] = [:]
+    private(set) var volumeLinks: [String: TVVolumeLink] = [:]
 
     /// The volume of the speaker that a paired TV plays on, from 0 to 1, set to `wanted` first if that is given. Nil when only
     /// the TV's own remote changes it, as with the speakers of a TV set.
     func volume(of id: String, setting wanted: Double? = nil) async throws -> Double? {
         guard let item = AppleTVKeychain.list().first(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame }),
               let credentials = AppleTVKeychain.credentials(item.id) else { throw AppleTVError.notPaired }
-        if let link = volumeLinks[item.id] { return try await link.level(setting: wanted) }
-        guard let device = await device(item.id) else { throw AppleTVError.notFound(item.name) }
-        let link = volumeLinks[item.id] ?? TVVolumeLink(name: device.name, credentials: credentials)
-        volumeLinks[item.id] = link
+        if volumeLinks[item.id] == nil {
+            guard let device = await device(item.id) else { throw AppleTVError.notFound(item.name) }
+            volumeLinks[item.id] = volumeLinks[item.id] ?? volumeLink(device.name, credentials)
+        }
+        guard let link = volumeLinks[item.id] else { throw AppleTVError.notPaired }
         do { return try await link.level(setting: wanted) } catch {
-            // The TV can have another name by the next time.
+            // The TV can have another name or another pairing by the next time.
             if volumeLinks[item.id] === link { volumeLinks[item.id] = nil }
             throw error
         }

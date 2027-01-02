@@ -487,9 +487,9 @@ A Mac can be paired with a TV from an iPhone, an iPad or the web remote, so a Ma
 
 - `GET /api/tv` lists the speakers that the Mac sees as `speakers`, and each TV has its `speaker` and the reason of the last failure.
 - `POST /api/tv/speaker` with `{"tv": id, "speaker": id, "name": name}` picks one, and without `speaker` the TV stays as it is. With `"now": "true"`, the TV switches at once.
-- `POST /api/tv/music` with `{"tv": name, "playing": "true"}` comes from Muskey on the TV when music starts there, and with `"false"` when it stopped. The Mac also sets the speaker when it opens Muskey on the TV.
+- `POST /api/tv/music` with `{"tv": name, "playing": "true"}` comes from Muskey on the TV when music starts there, and with `"false"` when it stopped. The Mac also sets the speaker when it opens Muskey on the TV. It keeps the name of a paired TV up to date whenever it sees the TV on the network, and looks there for a name that it doesn't know.
 
-No public API on a TV picks its speaker, so the Mac does it with the keys of the same pairing, over a remote control session of AirPlay (`AppleTVSpeaker.swift`). `--tv-selftest` checks its messages offline, and `--tv-speaker` sets the first paired TV to the speaker that it plays on already.
+No public API on a TV picks its speaker, so the Mac does it with the keys of the same pairing, over a remote control session of AirPlay (`AppleTVSpeaker.swift`). `--tv-selftest` checks its messages offline, and the switches of the speaker with a made-up TV. The flag `--tv-speaker` sets the first paired TV to the speaker that it plays on already.
 
 The volume of that speaker is read and set over the same kind of session, which stays open while it is used (`AppleTVVolume.swift`, `POST /api/tv/volume`). On the iPhone, `TVVolume.swift` has the ring around Play, the slides beside the record and the volume buttons change it while Muskey is in front. A TV set that only takes steps over HDMI reports no level, and then the ring stays away. `--tv-volume` sets the first paired TV to the level that it has already.
 

@@ -12,7 +12,123 @@ enum AppleTVSelfTest {
             print("\(ok ? "ok  " : "FAIL") \(line)")
             if !ok { failed += 1 }
         }
+        var finished = false
+        Task { @MainActor in
+            await musicChecks { ok, line in
+                print("\(ok ? "ok  " : "FAIL") \(line)")
+                if !ok { failed += 1 }
+            }
+            finished = true
+        }
+        let deadline = Date().addingTimeInterval(30)
+        while !finished, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        if !finished {
+            print("FAIL the checks of the speaker for music took longer than 30 seconds")
+            failed += 1
+        }
         return failed == 0 ? 0 : 1
+    }
+
+    /// The speaker for music and the volume of a made-up TV, through a new name and through picks during a song. The pairing
+    /// and the picks are kept apart from the real ones, and nothing reaches the network.
+    @MainActor private static func musicChecks(_ check: (Bool, String) -> Void) async {
+        let id = "5E1F7E57-0000-4000-8000-000000000001", key = Data(repeating: 1, count: 32)
+        let credentials = HAPCredentials(tvPublicKey: key, secretKey: key, tvID: Data(id.utf8), clientID: Data("selftest".utf8))
+        func device(_ name: String) -> AppleTVDevice {
+            AppleTVDevice(id: id.lowercased(), name: name, model: "AppleTV14,1", endpoint: .hostPort(host: "127.0.0.1", port: 1))
+        }
+        defer {
+            AppleTVKeychain.delete(id)
+            UserDefaults.standard.removePersistentDomain(forName: TVSpeaker.testStore)
+        }
+        AppleTVKeychain.delete(id)
+        UserDefaults.standard.removePersistentDomain(forName: TVSpeaker.testStore)
+        guard AppleTVKeychain.save(credentials, name: "Den") else { return check(false, "a made-up pairing is kept") }
+
+        // The made-up TV: what it plays on, its name, and whether it answers.
+        var playing = ["tv"], network = "Den", answers = true, linked: [String] = [], switched: [[String]] = []
+        let tvs = AppleTVs(select: { speakers, only, name, _ in
+            guard answers, name == network else { throw AppleTVError.timeout }
+            let before = playing
+            if let only, !TVSpeaker.same(before, only) { return before }
+            playing = speakers
+            switched.append(speakers)
+            return before
+        }, volumeLink: { name, credentials in
+            linked.append(name)
+            return TVVolumeLink(name: name, credentials: credentials, endpoint: .hostPort(host: "127.0.0.1", port: 1))
+        }, browses: false)
+        let pod = TVSpeaker(id: "pod", name: "Pod"), shelf = TVSpeaker(id: "shelf", name: "Shelf")
+
+        TVSpeaker.choose(pod, for: id)
+        await tvs.music(playing: true, on: "Den")
+        check(playing == ["pod"] && tvs.musicOn == [id], "music switches the TV to its speaker")
+        await tvs.music(playing: false, on: "Den")
+        check(playing == ["tv"] && tvs.musicOn.isEmpty && TVSpeaker.before(on: id) == nil, "the TV goes back after the music")
+
+        await tvs.music(playing: true, on: "Den")
+        TVSpeaker.choose(shelf, for: id)
+        await tvs.music(playing: false, on: "Den")
+        check(playing == ["tv"], "the TV goes back after another speaker was picked during the song")
+        await tvs.music(playing: true, on: "Den")
+        check(playing == ["shelf"], "the next song plays on the speaker that was picked")
+        TVSpeaker.choose(nil, for: id)
+        await tvs.music(playing: false, on: "Den")
+        check(playing == ["tv"], "the TV goes back after Set on the TV was picked during the song")
+
+        TVSpeaker.choose(pod, for: id)
+        await tvs.music(playing: true, on: "Den")
+        _ = await tvs.choose(shelf, for: id, now: false)
+        await tvs.music(playing: true, on: "Den")
+        await tvs.music(playing: false, on: "Den")
+        check(playing == ["tv"], "the TV goes back to the speaker from before both")
+
+        TVSpeaker.choose(pod, for: id)
+        await tvs.music(playing: true, on: "Den")
+        playing = ["headphones"]
+        await tvs.music(playing: false, on: "Den")
+        check(playing == ["headphones"], "a speaker that was picked on the TV during the song stays")
+
+        playing = ["tv"]
+        await tvs.music(playing: true, on: "Den")
+        answers = false
+        await tvs.music(playing: false, on: "Den")
+        answers = true
+        await tvs.music(playing: true, on: "Den")
+        await tvs.music(playing: false, on: "Den")
+        check(playing == ["tv"], "the TV goes back after a time when it didn't answer")
+
+        // The TV gets another name, which the network gives only after a moment.
+        let volume = { (try? await tvs.volume(of: id)) ?? nil }
+        tvs.take([device("Den")])
+        _ = await volume()
+        check(linked == ["Den"] && tvs.volumeLinks.isEmpty, "a connection for the volume that failed is opened anew")
+        tvs.take([])
+        network = "Attic"
+        let started = Task { @MainActor in await tvs.music(playing: true, on: "Attic") }
+        try? await Task.sleep(for: .milliseconds(300))
+        tvs.take([device("Attic")])
+        await started.value
+        check(playing == ["pod"] && tvs.musicOn == [id], "a renamed TV switches to its speaker")
+        let item = AppleTVKeychain.list().first { $0.id == id }
+        check(item?.name == "Attic" && AppleTVKeychain.credentials(id) == credentials, "a renamed TV keeps its pairing under the new name")
+        await tvs.music(playing: false, on: "Attic")
+        check(playing == ["tv"], "a renamed TV goes back after the music")
+        tvs.take([device("Attic")])
+        _ = await volume()
+        check(linked == ["Den", "Attic"], "the volume of a renamed TV is asked for under its new name")
+
+        // Renamed again, with a stop that comes while the TV is still looked for.
+        tvs.take([])
+        network = "Loft"
+        switched = []
+        let start = Task { @MainActor in await tvs.music(playing: true, on: "Loft") }
+        let stop = Task { @MainActor in await tvs.music(playing: false, on: "Loft") }
+        try? await Task.sleep(for: .milliseconds(300))
+        tvs.take([device("Loft")])
+        await start.value
+        await stop.value
+        check(switched == [["pod"], ["tv"]] && tvs.musicOn.isEmpty, "a start and a stop right after it keep their order")
     }
 
     /// `--tv-probe`: connects to a TV that pyatv paired with, proves the pairing, sends the system info, lists the apps

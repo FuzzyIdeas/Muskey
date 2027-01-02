@@ -479,31 +479,35 @@ struct TVSpeaker: Codable, Identifiable, Equatable, Sendable {
         return speakers(in: found.withLock { $0 })
     }
 
+    /// The self-test keeps its made-up picks apart from the real ones.
+    static let testStore = "com.lowtechguys.Muskey.tv-selftest"
+    private static let store = TestFlags.has("--tv-selftest") ? UserDefaults(suiteName: testStore) ?? .standard : .standard
+
     /// The speaker that music plays on, for each paired TV by its identifier. A TV without one keeps the speaker that it
     /// plays on.
     private static let key = "appleTVSpeakers"
 
     static func chosen(for tv: String) -> TVSpeaker? {
-        let all = UserDefaults.standard.dictionary(forKey: key) as? [String: [String: String]]
+        let all = store.dictionary(forKey: key) as? [String: [String: String]]
         guard let kept = all?[tv.uppercased()], let id = kept["id"], let name = kept["name"] else { return nil }
         return TVSpeaker(id: id, name: name)
     }
 
     static func choose(_ speaker: TVSpeaker?, for tv: String) {
-        var all = UserDefaults.standard.dictionary(forKey: key) as? [String: [String: String]] ?? [:]
+        var all = store.dictionary(forKey: key) as? [String: [String: String]] ?? [:]
         all[tv.uppercased()] = speaker.map { ["id": $0.id, "name": $0.name] }
-        UserDefaults.standard.set(all, forKey: key)
+        store.set(all, forKey: key)
     }
 
     /// The speakers that a TV played on before the one for music, which it goes back to.
     private static let beforeKey = "appleTVSpeakersBefore"
 
-    static func before(on tv: String) -> [String]? { (UserDefaults.standard.dictionary(forKey: beforeKey) as? [String: [String]])?[tv.uppercased()] }
+    static func before(on tv: String) -> [String]? { (store.dictionary(forKey: beforeKey) as? [String: [String]])?[tv.uppercased()] }
 
     static func keep(before speakers: [String]?, on tv: String) {
-        var all = UserDefaults.standard.dictionary(forKey: beforeKey) as? [String: [String]] ?? [:]
+        var all = store.dictionary(forKey: beforeKey) as? [String: [String]] ?? [:]
         all[tv.uppercased()] = speakers
-        UserDefaults.standard.set(all, forKey: beforeKey)
+        store.set(all, forKey: beforeKey)
     }
 
     static func same(_ a: [String], _ b: [String]) -> Bool { Set(a.map { $0.uppercased() }) == Set(b.map { $0.uppercased() }) }
