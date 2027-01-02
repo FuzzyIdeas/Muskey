@@ -21,8 +21,8 @@ struct HostedModel: Sendable {
                                      sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69", size: 1_624_555_275)
 
     /// Dettato's transcriber, which turns a stem into notes, as four zipped Core ML packages and the weights of the GRUs
-    /// that run between them, 33 MB in all. `make dettato-model` converts it from kobimusic/dettato at the commit in the
-    /// file name.
+    /// that run between them, 33 MB in all. `make dettato-model` converts it from kobimusic/dettato, and the
+    /// file name holds the commit that the hosted model was made from.
     static let dettato = HostedModel(url: URL(string: "https://files.lowtechguys.com/muskey/models/Dettato-9b72425.zip")!,
                                      sha256: "947abc9d1caf6932dcd7ed051745644d79497183ffd95ed6195b122f67276756", size: 33_437_377)
 

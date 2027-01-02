@@ -46,8 +46,8 @@ final class ModelDownload: NSObject, ObservableObject {
     )
 
     /// Dettato's transcriber, which turns a stem into notes, as four zipped Core ML packages and the weights of the GRUs
-    /// that run between them, 33 MB in all. `make dettato-model` converts it from kobimusic/dettato at the commit in the
-    /// file name.
+    /// that run between them, 33 MB in all. `make dettato-model` converts it from kobimusic/dettato, and the
+    /// file name holds the commit that the hosted model was made from.
     static let dettato = ModelDownload(
         name: "transcription model",
         hosted: .dettato,

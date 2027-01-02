@@ -393,8 +393,10 @@ winds-model: $(STEMS_VENV)/bin/python
 	cd Scripts/stems-model && $(STEMS_VENV)/bin/python convert.py "$(abspath $(CKPT))" "$(abspath $(YAML))" $(BUILD)/stems-model BSRoformerWinds woodwind,brass
 
 # dettato-model: Dettato's transcriber, which turns a stem into notes, cut at its GRUs into four Core ML models. AUDIO is
-# a 16 kHz mono WAV of a song, which the conversion is checked on. Upload the zip as Dettato-<commit>.zip.
-DETTATO_COMMIT := 9b724251794f2bbd5eaa43e54734e5a251829130
+# a 16 kHz mono WAV of a song, which the conversion is checked on. Upload the zip as Dettato-<commit>.zip, and only when
+# the weights changed, since everyone who has the model downloads a new file again. This commit is version 2.0.1, whose
+# weights and transcriber are the same as those of the hosted Dettato-9b72425.zip.
+DETTATO_COMMIT := 097b0bd3061ff367e36d4f9a1b9970aa0a62ae1a
 DETTATO_VENV := $(BUILD)/dettato-venv
 $(DETTATO_VENV)/bin/python:
 	$(MODEL_PYTHON) -m venv $(DETTATO_VENV) && $(DETTATO_VENV)/bin/pip install -q torch==2.7.1 coremltools==9.0 numpy==2.1.3 \
