@@ -1,3 +1,16 @@
+# 2.4.3
+
+**[Download Muskey 2.4.3 →](https://files.lowtechguys.com/releases/Muskey-2.4.3.dmg)**
+## Features
+
+- Allow choosing the speaker used for music on the Apple TV
+- Allow changing the Apple TV volume from the Mac and the web remote
+
+## Improvements
+
+- Update Sparkle framework to 2.11.2 for its security fixes
+- Updates set to *Install silently* now install while the screens sleep
+
 # 2.4.2
 
 **[Download Muskey 2.4.2 →](https://files.lowtechguys.com/releases/Muskey-2.4.2.dmg)**
