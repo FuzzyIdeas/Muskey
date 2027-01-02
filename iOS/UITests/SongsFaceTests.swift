@@ -2199,6 +2199,7 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
         shot("empty")
     }
 
+    #if !APPSTORE
     /// A link in the search bar reads as its title over its site and what it holds while nobody edits it, and a tap shows
     /// the address.
     func testLinkInTheBarReadsAsKindAndSite() {
@@ -2215,6 +2216,7 @@ final class SongsPhoneLinkTests: SongsFaceTestCase {
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(poll(3) { value.contains("music.youtube.com") }, value)
     }
+    #endif
 
     /// A search that played a song is listed under Recent searches when the search bar opens again with no text, and a
     /// tap on it searches again. Clear empties the list.
