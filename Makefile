@@ -176,9 +176,11 @@ LOG_LEVEL_KEY := :OSLogPreferences:com.lowtechguys.Muskey:DEFAULT-OPTIONS:Level
 KEEP_DEBUG_LOGS := /usr/libexec/PlistBuddy -c "Add $(LOG_LEVEL_KEY) dict" -c "Add $(LOG_LEVEL_KEY):Enable string Debug" \
 	-c "Add $(LOG_LEVEL_KEY):Persist string Debug"
 
+# actool passes the work to a process that stays open between builds and runs in the folder of the build that started it,
+# which can be another app's. The icon is named by its full path for that reason.
 $(BUILD)/obj/Assets.car: muskey.icon/icon.json muskey.icon/Assets/*
 	@mkdir -p $(@D)
-	xcrun actool muskey.icon --compile $(@D) --app-icon muskey --platform macosx --target-device mac \
+	xcrun actool "$(CURDIR)/muskey.icon" --compile $(@D) --app-icon muskey --platform macosx --target-device mac \
 		--minimum-deployment-target $(MACOS) --output-partial-info-plist $(@D)/icon.plist >/dev/null
 
 $(APP_BIN): $(DEV_FLAGS) $(FEEDBACK_KEY_SWIFT) Sources/*.swift Shared/*.swift Sources/*.h $(LAME_LIB) $(BUILD)/obj/ekshim.o $(BUILD)/obj/pitch.o $(BUILD)/obj/rubberband.o $(BUILD)/obj/xxhash.o \
